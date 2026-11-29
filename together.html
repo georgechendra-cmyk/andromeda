@@ -13515,23 +13515,8 @@ async function produce(msg, only, signal) {
 				const seen = await watchFilm(d, signal);
 				if (seen) {
 					d.watch = { visuals: seen.visuals, creativity: seen.creativity, clear: seen.clear, problems: seen.problems.length };
-					// (an engine film under the bar: made the full way once, and whichever the watcher rates higher is kept)
-					const engineTake = /FILM\.play\s*\(/.test(await (await vault.get(d.take)).text());
-					if (engineTake && !d.fullTried && (Number(seen.visuals) || 0) + (Number(seen.creativity) || 0) < (me && me.owner ? 18 : 17)) {
-						d.fullTried = true;
-						d.takeStatus = "Under the bar (" + (seen.visuals ?? "?") + " and " + (seen.creativity ?? "?") + " of 10): making it again the full way";
-						paint();
-						try {
-							const r2 = await animateFilm({ ...plan, full: true }, animators, msg, signal, FW, FH, null, null, !!d.deep, (st) => { d.takeStatus = st; paint(); });
-							if (r2 && r2.html) {
-								const was = { take: d.take };
-								d.take = await vault.put(new Blob([r2.html], { type: "text/html" }));
-								const seen2 = await watchFilm(d, signal).catch(() => null);
-								if (seen2 && (Number(seen2.visuals) || 0) + (Number(seen2.creativity) || 0) >= (Number(seen.visuals) || 0) + (Number(seen.creativity) || 0)) { note(shortName(seen2.by), "Watched the full-way film too: visuals " + (seen2.visuals ?? "?") + ", creativity " + (seen2.creativity ?? "?") + " (kept)"); seen.problems = seen2.problems; d.watch = { visuals: seen2.visuals, creativity: seen2.creativity, clear: seen2.clear, problems: seen2.problems.length }; }
-								else d.take = was.take;
-							}
-						} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
-					}
+					// (no full-way remake under the bar: the owner, Nov 29, "the remake, just turn it off" (it alone cost about $1);
+					// what the watch found is fixed with a targeted edit, below)
 					note(shortName(seen.by), "Watched the finished film with its sound: visuals " + (seen.visuals ?? "?") + ", creativity " + (seen.creativity ?? "?") + (seen.problems.length ? ", " + seen.problems.length + " thing" + (seen.problems.length > 1 ? "s" : "") + " to fix" : ""));
 					if (seen.problems.length) {
 						const change = "Watched the finished film with its sound; fix what a viewer would notice, keep everything else as it is: " + seen.problems.map((p) => (p.at != null ? p.at + " s: " : "") + p.what + (p.fix ? " (fix: " + p.fix + ")" : "")).join(" | ");
