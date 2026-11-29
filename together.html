@@ -4394,6 +4394,10 @@ function slimChats() {
 // and once chats filled it, nothing else could be saved: not even a sign-in, so the site forgot who you were.
 // (nothing is written before they've been read: an empty list then would write over them)
 let CHATS_READY = false;
+// (while a job runs: kept every 15 seconds, and whenever the page is hidden or closed)
+setInterval(() => { if (busy && CHATS_READY && current) save(); }, 15000);
+addEventListener("pagehide", () => { try { if (CHATS_READY && current) save(); } catch {} });
+document.addEventListener("visibilitychange", () => { try { if (document.hidden && CHATS_READY && current) save(); } catch {} });
 function saveChats(list) {
 	if (!CHATS_READY || LANE) return;
 	vault.open().then((db) => (db ? vault.set("chats", list) : store.set("convos", list)));
@@ -7803,6 +7807,8 @@ async function send(textOverride, fork, attsOverride) {
 	current.at = Date.now();
 	pinned = true;
 	render();
+	// (kept the moment it's sent: a reload mid-job never loses the question, or the chat)
+	save();
 	busy = new AbortController();
 	setBusy(true);
 	try {
@@ -15965,24 +15971,33 @@ async function teamFilm(plan, brief, cands, msg, signal, W, H, onStatus, runs, b
 }
 // ---- three studios pitch, a judge with the owner's eye picks (the owner, Nov 28: "take advantage of having all the models")
 async function conceptRound(brief, msg, onStatus) {
-	const labs = new Set(), makers = [];
-	for (const m of rank("write", "medium")) { const p = provider(m.id); if (labs.has(p)) continue; labs.add(p); makers.push(m); if (makers.length >= 3) break; }
-	if (makers.length < 2) return null;
-	onStatus("Three studios are pitching ideas: " + makers.map(shortName).join(", "));
+	// (three companies, the best of each first; a model that can't be reached hands its pitch to its company's next one)
+	const labs = new Map();
+	for (const m of rank("write", "medium")) { const p = provider(m.id); if (!labs.has(p)) { if (labs.size >= 3) continue; labs.set(p, []); } const g = labs.get(p); if (g.length < 3) g.push(m); }
+	const groups = [...labs.values()];
+	if (groups.length < 2) return null;
+	onStatus("Three studios are pitching ideas: " + groups.map((g) => shortName(g[0])).join(", "));
 	const ask = "Invent ONE concept for this film: your own, from this subject, never a stock move (no word wheels, no selection boxes, no rows of cards, no title cards, no diagrams of boxes and lines, never another creator's signature move).\n\n" + String(brief).slice(0, 5000) +
 		"\n\nReply with ONLY JSON: {\"title\": \"a few words\", \"hero\": \"the one visual idea on screen from the first second, and what it keeps becoming\", \"hook\": \"exactly what the first second shows\", \"beats\": [\"what happens, in order, every 2 to 3 seconds, each growing out of the last\"], \"payoff\": \"the ending and its last image\", \"why\": \"why a viewer keeps watching to the end\"}";
-	const ideas = (await Promise.all(makers.map(async (m) => {
-		try { const j = parseJSON(await once(m.id, [{ role: "user", content: ask }], { response_format: { type: "json_object" }, ...effortFor(m.id, capEffort(EFFORT.get(m.id) || "", "medium", m.id)) }, msg)); return j && j.hero ? { by: m, j } : null; }
-		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; }
+	const ideas = (await Promise.all(groups.map(async (g) => {
+		for (const m of g) {
+			try { const j = parseJSON(await once(m.id, [{ role: "user", content: ask }], { response_format: { type: "json_object" }, ...effortFor(m.id, capEffort(EFFORT.get(m.id) || "", "medium", m.id)) }, msg)); if (j && j.hero) return { by: m, j }; }
+			catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+		}
+		return null;
 	}))).filter(Boolean);
 	if (!ideas.length) return null;
 	if (ideas.length === 1) return { concept: ideas[0].j, note: shortName(ideas[0].by) + " pitched the concept" };
-	const judge = rank("reasoning", "medium").find((m) => !ideas.some((x) => provider(x.by.id) === provider(m.id))) || rank("reasoning", "medium")[0];
-	onStatus("A judge (" + shortName(judge) + ") is picking the strongest idea");
-	let pick = null;
-	try { pick = parseJSON(await once(judge.id, [{ role: "user", content: OWNER_EYE + "\n\nThree studios each pitched a concept for this film:\n" + ideas.map((x, i) => (i + 1) + ". " + JSON.stringify(x.j)).join("\n") + "\n\nThe brief:\n" + String(brief).slice(0, 2500) + "\n\nPick the one this owner and their family would rate highest for creativity and for keeping people watching, or join the best of two into one (never three). Reply with ONLY JSON: {\"pick\": 1, \"concept\": {the chosen or joined concept, the same fields}, \"why\": \"one sentence\"}" }], { response_format: { type: "json_object" } }, msg)); } catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
-	const chosen = pick && pick.concept && pick.concept.hero ? pick.concept : ideas[0].j;
-	return { concept: chosen, note: "Concepts: " + ideas.map((x) => shortName(x.by)).join(", ") + " each pitched one; " + shortName(judge) + " picked" + (pick && pick.why ? " (" + String(pick.why).slice(0, 140) + ")" : "") };
+	// (the judge: from another company, the next one when one can't be reached)
+	const all = rank("reasoning", "medium"), others = all.filter((m) => !ideas.some((x) => provider(x.by.id) === provider(m.id)));
+	let pick = null, judge = null;
+	for (const m of (others.length ? others : all).slice(0, 3)) {
+		onStatus("A judge (" + shortName(m) + ") is picking the strongest idea");
+		try { const p = parseJSON(await once(m.id, [{ role: "user", content: OWNER_EYE + "\n\nThree studios each pitched a concept for this film:\n" + ideas.map((x, i) => (i + 1) + ". " + JSON.stringify(x.j)).join("\n") + "\n\nThe brief:\n" + String(brief).slice(0, 2500) + "\n\nPick the one this owner and their family would rate highest for creativity and for keeping people watching, or join the best of two into one (never three). Reply with ONLY JSON: {\"pick\": 1, \"concept\": {the chosen or joined concept, the same fields}, \"why\": \"one sentence\"}" }], { response_format: { type: "json_object" } }, msg)); if (p && p.concept && p.concept.hero) { pick = p; judge = m; break; } }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	const chosen = pick ? pick.concept : ideas[0].j;
+	return { concept: chosen, note: "Concepts: " + ideas.map((x) => shortName(x.by)).join(", ") + " each pitched one; " + (judge ? shortName(judge) + " picked" + (pick.why ? " (" + String(pick.why).slice(0, 140) + ")" : "") : "the first was kept (no judge could be reached)") };
 }
 async function animateFilm(plan, cands, msg, signal, W, H, prev, change, deep, onStatus) {
 	// (the engine: a film that fits it, or a change to one made with it; plan.full forces the full way)
@@ -20764,6 +20779,16 @@ async function loadKept() {
 			if (!Array.isArray(back) || back.length !== convos.length) return;
 		}
 		try { localStorage.removeItem("andromeda.convos"); } catch {}
+		// (anything still running when the page closed: shown as cut off, never as still running; a film is planned again)
+		for (const c of convos) for (const m of (c && c.msgs) || []) {
+			if (!m || !m.streaming) continue;
+			m.streaming = false;
+			const d = m.kind === "studio" && m.data;
+			if (d && d.stage === "making" && !(d.scenes || []).some((x) => x && x.job)) { d.stage = "planned"; m.text = "**" + ((d.plan && d.plan.title) || "Your film") + "**: cut off when the page closed. Press Make it to make it again."; }
+			else if (!m.text && !m.kind) m.text = "_Cut off: the page closed before this answer finished._";
+		}
+		// (and the browser asked to keep this site's storage for good, never clearing it to make room)
+		try { if (navigator.storage && navigator.storage.persist && !/Firefox/i.test(navigator.userAgent)) navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {}); } catch {}
 		if (!account) {
 			const a = await vault.get("account");
 			if (a && a.token) { account = a; store.set("account", a); }
