@@ -13234,7 +13234,7 @@ function quickPlan(text) {
 	const t = String(text || ""), n0 = Number((t.match(/(\d{1,3})\s*-?\s*(?:s\b|secs?\b|seconds?\b|detik)/i) || [])[1]);
 	const want = Math.max(8, Math.min(60, n0 || (/\b(short|reels?|tiktok|story|stories)\b/i.test(t) ? 15 : 30)));
 	const mood = [...new Set((t.match(/\b(upbeat|energetic|enthusiastic|calm|elegant|epic|playful|cinematic|minimal|luxury|luxurious|warm|fun|modern|confident|inspiring|bold|chill)\b/gi) || []).map((x) => x.toLowerCase()))].join(", ") || "upbeat, modern, confident";
-	const name = (t.match(/\b(?:called|named)\s+([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*){0,3})/) || t.match(/\bfor (?:my |our )?(?:company |brand |app |shop |business )?([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*){0,3})/) || [])[1] || "The film";
+	const name = String((t.match(/\b(?:called|named)\s+([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*){0,3})/) || t.match(/\bfor (?:my |our )?(?:company |brand |app |shop |business )?([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*){0,3})/) || [])[1] || "The film").split(/[.,;:!?](?:\s|$)/)[0].replace(/[.,;:!?]+$/, "") || "The film";
 	const k = Math.ceil(want / 7.5), each = +(want / k).toFixed(2);
 	return { title: name, kind: "ad", aspect: deviceShape(t), look: "", scenes: Array.from({ length: k }, (_, i) => ({ seconds: each, draw: i ? "(continues)" : t.slice(0, 1400), motion: "drawn", caption: "" })), end: {}, music: { prompt: mood }, want };
 }
@@ -16041,9 +16041,9 @@ async function animateFilm(plan, cands, msg, signal, W, H, prev, change, deep, o
 	// (a new film: sketched first, imagination and storyboard, and the sketch shown while it's made)
 	SKETCH_NOW = null;
 	// (the team's lead sets the look from the director's plan while the sketch is drawn: it doesn't need the sketch)
-	const early = !prev ? filmLeadDesign(plan, brief, cands, msg, signal, best, null) : null;
+	const early = !prev && !ENG ? filmLeadDesign(plan, brief, cands, msg, signal, best, null) : null;
 	if (early) early.catch(() => {});
-	if (!prev) {
+	if (!prev && !ENG) {
 		try {
 			onStatus("Sketching it first: inventing the idea, then drawing the storyboard");
 			SKETCH_NOW = await sketchFilm(plan, brief, msg, signal);
@@ -16781,7 +16781,7 @@ async function renderStudio(m, i, box) {
 			'<figcaption><b>' + (n + 1) + "</b> " + esc(plan.scenes[n].caption || plan.scenes[n].vo || plan.scenes[n].shot).slice(0, 70) + '<span class="st">' + ({ waiting: "waiting", drawing: "drawing", animating: "animating", queued: "queued", rendering: "filming", fetching: "fetching", done: "✓", failed: "failed" }[s.state] || "") + "</span>" +
 			(fin || s.state === "failed" ? '<button class="mini" data-redo="' + n + '">Redo</button>' : "") + "</figcaption></figure>").join("") + "</div></details>") +
 		(d.music && d.music.state ? '<div class="help" style="margin-top:8px">Sound: ' + ({ composing: "composing the music and sound effects…", done: "music and sound effects ✓", failed: "couldn't be made this time" }[d.music.state] || esc(d.music.state)) + "</div>" : "");
-	if (sketchUrl) box.insertAdjacentHTML("beforeend", '<details class="sketch-fold"' + (fin ? "" : " open") + '><summary class="help">The sketch it was made from</summary><img src="' + sketchUrl + '" alt="The storyboard, sketched by hand" style="display:block;width:100%;max-width:720px;border-radius:12px;margin-top:8px;border:1px solid var(--line)"></details>');
+	if (false && sketchUrl) box.insertAdjacentHTML("beforeend", '<details class="sketch-fold"' + (fin ? "" : " open") + '><summary class="help">The sketch it was made from</summary><img src="' + sketchUrl + '" alt="The storyboard, sketched by hand" style="display:block;width:100%;max-width:720px;border-radius:12px;margin-top:8px;border:1px solid var(--line)"></details>');
 	if (live) liveFilm(d.take, vertical ? 405 : 720, vertical ? 720 : 405, plan.scenes.reduce((n, x) => n + (x.seconds || 0), 0) || 10).catch(() => {});
 	else if (d.take && LIVE.has(d.take)) liveStop(d.take);
 	const dl = $("[data-vdl]", box);
