@@ -15427,13 +15427,22 @@ const OWNER_EYE = "Watch it the way the owner of this product and their family w
 	"- Dec 2, final: a PC and a mobile ad on the 8/10's own line (\"Why pick one AI? Have the best of each.\"), black and white with the AIs' icons: visuals 7, creativity 5, engagement 5, smoothness 3; \"it felt too much like copying\"; the WhatsApp message had no icon. They will post their own 7 and 8 of 10 instead.\n" +
 	"- Dec 2: \"never overuse anything\": not the same element, move, font, colour theme or idea again and again, in a film or across films.\n" +
 	"- Their bar is 9 of 10 for both visuals and creativity, 8 at the very least for how engaging it is, and every film hyper smooth. Be as honest and as hard to please as they are: a film they'd score 6 is a 6.";
+// Celestin's own study of the films its owner rates highest (its own models watched them; kept on the server), for every
+// film's writer and its judge
+async function filmStudy() {
+	const had = store.get("filmStudy", null);
+	if (had && had.text && Date.now() - (had.at || 0) < 864e5) return had.text;
+	try { const j = await api("/api/craft/" + encodeURIComponent("filmcraft studied")); if (j && j.brief) { store.set("filmStudy", { text: String(j.brief).slice(0, 6000), at: Date.now() }); return String(j.brief).slice(0, 6000); } } catch {}
+	return (had && had.text) || "";
+}
 async function watchFilm(d, signal) {
 	const w = videoWatcher();
 	if (!w) return null;
 	const blob = await cut({ ...takeView(d), tier: "watch" }, () => {});
 	if (!blob || blob.size > 6e6) return null;
 	const data = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(blob); });
-	const ask = OWNER_EYE + "\n\nYou're the creative director of a top motion-design studio, watching this film with its sound before it goes out. The bar is 9 out of 10: smooth, beautiful, creative, clear, the level of the best product shorts people share. Watch all of it, frame by frame where it matters. Reply with ONLY JSON: {\"visuals\": 1 to 10, \"creativity\": 1 to 10, \"engaging\": 1 to 10 (would a stranger scrolling past stop, watch to the very end and feel something: surprise, a laugh, a want; 10 is impossible to scroll past, 5 is understood but boring), \"smooth\": 1 to 10 (every move, cut and word: 10 is glassy, never a judder, stutter, jump or pop), \"clear\": true or false (would a stranger understand what it shows and sells), \"problems\": [{\"at\": seconds, \"what\": \"exactly what's wrong: a frozen picture, a sound glitch or a sound out of time, words cut off, too small or overlapping, a jump or something popping in, anything that teleports instead of moving, an empty, ugly or confusing frame, a boring stretch or the moment a viewer would swipe away (say why), anything made up\", \"fix\": \"what to change\"}]}, the worst first, at most 6; nothing that's already good.";
+	const study = await filmStudy().catch(() => "");
+	const ask = OWNER_EYE + (study ? "\n\nHold it to Celestin's own study of the films this owner rates highest (how they are made, never what they show; a film needn't copy them, it must reach their craft or better):\n" + study : "") + "\n\nYou're the creative director of a top motion-design studio, watching this film with its sound before it goes out. The bar is 9 out of 10: smooth, beautiful, creative, clear, the level of the best product shorts people share. Watch all of it, frame by frame where it matters. Reply with ONLY JSON: {\"visuals\": 1 to 10, \"creativity\": 1 to 10, \"engaging\": 1 to 10 (would a stranger scrolling past stop, watch to the very end and feel something: surprise, a laugh, a want; 10 is impossible to scroll past, 5 is understood but boring), \"smooth\": 1 to 10 (every move, cut and word: 10 is glassy, never a judder, stutter, jump or pop), \"clear\": true or false (would a stranger understand what it shows and sells), \"problems\": [{\"at\": seconds, \"what\": \"exactly what's wrong: a frozen picture, a sound glitch or a sound out of time, words cut off, too small or overlapping, a jump or something popping in, anything that teleports instead of moving, an empty, ugly or confusing frame, a boring stretch or the moment a viewer would swipe away (say why), anything made up\", \"fix\": \"what to change\"}]}, the worst first, at most 6; nothing that's already good.";
 	const out = String(await stream(w.id, [{ role: "user", content: [{ type: "file", file: { file_data: data.replace(/^data:[^;,]*/, "data:video/mp4"), format: "video/mp4" } }, { type: "text", text: ask }] }], () => {}, signal, { max_tokens: 6000 }));
 	const j = parseJSON(out) || {};
 	// (not smooth enough: fixed like any problem a viewer would notice)
@@ -16192,6 +16201,8 @@ async function animateFilm(plan, cands, msg, signal, W, H, prev, change, deep, o
 		if (bestAt.length) brief += "\n\nWho's best at what right now (Celestin's own routing data; a quiz's answers and Auto's picks use ONLY these): " + bestAt.join("; ") + ".";
 	}
 	if (STORY) { const last = store.get("storyLast", null); brief += "\n\nThis is Celestin's own ad in a tall frame. Build its proven concept (below) with FILM.ad, never FILM.story (its AI-icon story is scrapped), and write every word yourself: a hook that stops someone scrolling past, short lines with wit, nothing generic." + (last && last.open ? "\nYour last film like this opened with \"" + last.open + "\", showed the work as \"" + last.work + "\"" + (last.first ? " and began \"" + last.first + "\"" : "") + ". Celestin never repeats itself: choose a different opening or a different way to show the work, and all-new words." : ""); }
+	// (Celestin's own study of the films its owner rates highest: the craft every film reaches, never copying them)
+	if (!prev) { const study = await filmStudy().catch(() => ""); if (study) brief += "\n\n" + study + "\n(How those films are made, never what they show: your film reaches that craft or better in its own way, and never overuses anything.)"; }
 	if (ENG && !prev && !(signal && signal.aborted)) {
 		if (msg && msg.adBudget) brief += "\n\n" + OWNER_EYE + "\n\n" + (/\bcelestin\b/i.test(String(plan.ask || "") + " " + plan.title) ? AD_PROVEN + "\n\n" : "") + AD_IDEATE;
 		else try { const c = await conceptRound(brief, msg, onStatus); if (c) { brief += "\n\nThe concept, chosen with the owner's eye (build exactly this idea, every beat of it, not a safer version; the craft is yours):\n" + JSON.stringify(c.concept); if (msg && msg.used) msg.used.push({ name: "Celestin", desc: c.note }); } }
