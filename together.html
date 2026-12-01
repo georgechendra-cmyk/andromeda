@@ -15438,14 +15438,6 @@ async function filmStudy() {
 // the umpire's references: films this owner rates highest (tall for 9:16 and square films, wide for 16:9), fetched once
 const UMPIRE_REFS = { tall: { src: "assets/ref/ref-tall.mp4", rated: "8/10" }, wide: { src: "assets/ref/ref-wide.mp4", rated: "7/10" } };
 const umpireCache = {};
-// Miles Holden's 2D app and UI shorts (made with Claude Opus 5.5 from his sketches; the owner rates them 9/10): not his 3D,
-// Blender, drone or glowing ones
-const UMPIRE_MH = ["3b7xDozisxg", "pdipUbWsKco", "AFRzGhYgzIU", "Ea12YjSXDn0", "mjXZMO4E4MQ", "3O6w0RHF7nM", "8l4bT-clsc8", "GYmmr4o7yuY", "KX1bYE4MhQQ", "J8Pe7nps7u0", "_RIHc_tEJ6g", "740GSkT_VWY", "wZnL-L73m6c", "p4xWGgE-mpc", "ZFdWOL4sxG8", "fEuICFSiI5Q", "goNaP4ZR-M8", "0iXU1urBbko", "XuZdDOodYBo", "QMFsadbKOvk", "fN0SWzb6aLI", "B7lxY0rYvTA", "dmq4KYqwJdg"];
-function umpireMH(d) {
-	const key = String((d.plan && (d.plan.ask || d.plan.title)) || "") + "|" + String((d.plan && d.plan.aspect) || "");
-	const id = UMPIRE_MH[[...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % UMPIRE_MH.length];
-	return { part: { type: "file", file: { file_id: "https://www.youtube.com/watch?v=" + id, format: "video/mp4" } }, rated: "9/10: a Miles Holden short, made with Claude Opus 5.5 from his sketches (the hand-drawn sketch he shows beside it is how he presents it, not part of the film to reach; its brand and subject are his, never ours)", id };
-}
 async function umpireRef(aspect) {
 	const r = UMPIRE_REFS[aspect === "16:9" ? "wide" : "tall"];
 	if (umpireCache[r.src]) return umpireCache[r.src];
@@ -15465,7 +15457,7 @@ async function watchFilm(d, signal) {
 	const data = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(blob); });
 	const study = await filmStudy().catch(() => "");
 	const own = await umpireRef(d.plan && d.plan.aspect).catch(() => null);
-	const refs = [umpireMH(d), own && { part: { type: "file", file: { file_data: own.data, format: "video/mp4" } }, rated: own.rated + " (the owner's own favourite Celestin ad)" }].filter(Boolean);
+	const refs = [own && { part: { type: "file", file: { file_data: own.data, format: "video/mp4" } }, rated: own.rated + " (the owner's own favourite Celestin ad)" }].filter(Boolean);
 	const umpOf = (ref) => ref ? "\n\nYou are the UMPIRE. Two videos: the FIRST is the reference, a film this owner rates " + ref.rated + ", the level to reach. The SECOND is Celestin's new film, the one you score. Watch both with their sound and rule whether the second reaches the first's craft (how smooth every move is, the easing and camera, the type, light and colour, how sound lands with picture, the creativity in the visuals) in its own way. Copying the reference is a fail, never a win: its layouts, words, story or signature moves showing up again is a problem to fix. Taking its craft into NEW animations is the goal. Every problem names what the second film does and how the reference's level would do it instead (\"ours snaps the phone in; the reference eases a push-in over about half a second\"). Score the second film only, against the reference's level." : "";
 	const askOf = (ump) => OWNER_EYE + ump + (study ? "\n\nHold it to Celestin's own study of the films this owner rates highest (how they are made, never what they show; a film needn't copy them, it must reach their craft or better):\n" + study : "") + "\n\nYou're the creative director of a top motion-design studio, watching this film with its sound before it goes out. The bar is 9 out of 10: smooth, beautiful, creative, clear, the level of the best product shorts people share. Watch all of it, frame by frame where it matters. Reply with ONLY JSON: {\"visuals\": 1 to 10, \"creativity\": 1 to 10, \"engaging\": 1 to 10 (would a stranger scrolling past stop, watch to the very end and feel something: surprise, a laugh, a want; 10 is impossible to scroll past, 5 is understood but boring), \"smooth\": 1 to 10 (every move, cut and word: 10 is glassy, never a judder, stutter, jump or pop), \"clear\": true or false (would a stranger understand what it shows and sells), \"problems\": [{\"at\": seconds, \"what\": \"exactly what's wrong: a frozen picture, a sound glitch or a sound out of time, words cut off, too small or overlapping, a jump or something popping in, anything that teleports instead of moving, an empty, ugly or confusing frame, a boring stretch or the moment a viewer would swipe away (say why), anything made up\", \"fix\": \"what to change\"}]}, the worst first, at most 6; nothing that's already good.";
 	const ours = { type: "file", file: { file_data: data.replace(/^data:[^;,]*/, "data:video/mp4"), format: "video/mp4" } };
@@ -15480,7 +15472,7 @@ async function watchFilm(d, signal) {
 	if (Number(j.smooth) > 0 && Number(j.smooth) < 9 && Array.isArray(j.problems) && !j.problems.some((p) => p && /smooth|judder|stutter|jump|pop|teleport|jerk/i.test(String(p.what || "")))) j.problems.unshift({ at: null, what: "It isn't perfectly smooth (" + j.smooth + " of 10): somewhere a move, cut or word judders, stutters, jumps or pops", fix: "make every move travel on an eased curve over at least a quarter second, cross-fade every change, and never let anything appear, vanish or change place in a single frame" });
 	// (a film that's understood but boring is a problem to fix like any other)
 	if (Number(j.engaging) > 0 && Number(j.engaging) < 8 && Array.isArray(j.problems) && !j.problems.some((p) => p && /boring|engag|swipe|scroll|interest|dull|flat/i.test(String(p.what || "")))) j.problems.push({ at: null, what: "It isn't engaging enough (" + j.engaging + " of 10): a viewer would understand it but could scroll past", fix: "make its opening a surprise or a question they want answered, and give it a payoff they feel" });
-	return { by: w, umpire: ref ? (ref.id ? "Miles Holden " + ref.id : "owner's film") : null, visuals: j.visuals, creativity: j.creativity, engaging: j.engaging, smooth: j.smooth, clear: j.clear, problems: (Array.isArray(j.problems) ? j.problems : []).filter((p) => p && p.what).slice(0, 6) };
+	return { by: w, umpire: ref ? "owner's film" : null, visuals: j.visuals, creativity: j.creativity, engaging: j.engaging, smooth: j.smooth, clear: j.clear, problems: (Array.isArray(j.problems) ? j.problems : []).filter((p) => p && p.what).slice(0, 6) };
 }
 function takeView(d) {
 	const p = d.plan, secs = p.scenes.reduce((n, x) => n + x.seconds, 0);
