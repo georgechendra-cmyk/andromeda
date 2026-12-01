@@ -15449,8 +15449,10 @@ async function umpireRef(aspect) {
 		return (umpireCache[r.src] = { data: data.replace(/^data:[^;,]*/, "data:video/mp4"), rated: r.rated });
 	} catch { return null; }
 }
+// the umpire is the owner's pick, Gemini 4 Argon (its scores matched theirs; under a cent a check)
+const UMPIRE_MODEL = "google/gemini-4-argon";
 async function watchFilm(d, signal) {
-	const w = videoWatcher();
+	const w = catalog.find((x) => x.id === UMPIRE_MODEL) || videoWatcher();
 	if (!w) return null;
 	const blob = await cut({ ...takeView(d), tier: "watch" }, () => {});
 	if (!blob || blob.size > 6e6) return null;
