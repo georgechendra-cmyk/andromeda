@@ -9023,6 +9023,7 @@ async function postTool(args, msg, log) {
 	if (!(await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post" }))) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
 	try {
 		const j = file ? await postVideoUp(to, blob, text, { name: vid, width: file.width, height: file.height }, (k, of) => { msg.status = "Sending the video to " + info.name + " (" + Math.round((k / of) * 100) + "%)"; updateLast(); }) : await api("/api/post", { method: "POST", body: JSON.stringify({ to, text }) });
+		if (j && j.id && msg.data) (msg.data.sent = msg.data.sent || []).push({ to, id: String(j.id) });
 		log("Posted to " + info.name + (file ? " with the video" : ""), j.url || "");
 		return "Posted to " + info.name + (file ? " with the video" : "") + (j.url ? ": " + j.url : "") + ".";
 	} catch (e) {
@@ -9888,6 +9889,8 @@ function renderAgent(m, i, box) {
 	const ask = (d.ask ? '<div class="ask"><b>Celestin wants to ' + esc(d.ask.what) + "</b>" + (d.ask.detail ? '<pre class="ag-diff">' + esc(d.ask.detail) + "</pre>" : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-askyes>' + esc(d.ask.yes || "Allow") + "</button>" + (d.ask.always ? "" : '<button class="btn" data-askall>Allow everything in this chat</button>') + '<button class="btn" data-askno>' + (d.ask.yes ? "Don\'t " + esc(d.ask.yes.toLowerCase()) : "Don\'t allow") + "</button></div></div>" : "")
 		// (accounts it needs, not connected yet; once some are, the launch goes out there too)
 		+ (() => { const need = [...new Set([...(d.connects || []), ...(d.connect ? [d.connect] : [])])].filter((k) => CONN_INFO[k] && !connOf(k)), more = d.launch && !m.streaming ? POST_KINDS.filter((k) => connOf(k) && !(d.launch.done || []).includes(k)) : []; return need.length || more.length ? '<div class="row ag-act">' + (more.length ? '<button class="btn dark" data-aglaunch>Post it on ' + esc(more.map((k) => CONN_INFO[k].name).join(", ")) + " too</button>" : "") + need.map((k) => '<button class="btn' + (need.length === 1 && !more.length ? " dark" : "") + '" data-agconn="' + k + '">Connect ' + esc(CONN_INFO[k].name) + "</button>").join("") + "</div>" : ""; })()
+		// (what it posted, each taken back with two clicks, and their next ad)
+		+ ((!m.streaming && ((d.sent || []).some((x) => !x.undone) || (d.launch && (d.launch.next || []).length))) ? '<div class="row ag-act">' + (d.launch && (d.launch.next || []).length ? '<button class="btn dark" data-agnext>Post the next ad: ' + esc(d.launch.next[0].title) + "</button>" : "") + (d.sent || []).filter((x) => !x.undone && CONN_INFO[x.to]).map((x) => '<button class="btn" data-agundo="' + esc(x.id) + '">Take it back from ' + esc(CONN_INFO[x.to].name) + "</button>").join("") + "</div>" : "")
 		// (anywhere else: shared from their phone, the video and the words in one tap)
 		+ (d.pay ? '<div class="ask pay"><b>Pay ' + esc(d.pay.amount) + " to " + esc(d.pay.payee) + "</b>" + (d.pay.note ? '<div class="help">' + esc(d.pay.note) + "</div>" : "") + (d.pay.qr && d.pay.qr.ok === false ? '<div class="help" style="color:#b42318">This QR code\'s checksum doesn\'t match: it may be damaged or fake. Check it before you pay.</div>' : "") + '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">' + (d.pay.link ? '<a class="btn dark" href="' + esc(d.pay.link) + '" target="_blank" rel="noopener noreferrer">Open to pay</a>' : "") + (d.pay.qr ? '<button class="btn dark" data-payqr>Save the QR</button>' : "") + '<button class="btn" data-paycopy>Copy the amount</button></div><div class="help" style="margin-top:6px">' + (d.pay.qr ? "Open OVO, GoPay, DANA or your bank's app, choose Pay or Scan, then pick this QR from your gallery." : "Your phone's own saved card, Apple Pay or Google Pay fills it in: Celestin never sees your card.") + "</div></div>" : "")
 		+ (d.share ? '<div class="ask share"><b>' + (d.share.media ? "Share the video" : "Share it") + " on Instagram, TikTok, YouTube, Facebook, LinkedIn or Threads</b>" + (d.share.text ? '<pre class="ag-diff">' + esc(d.share.text) + "</pre>" : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-shgo>Share</button>' + (d.share.text ? '<button class="btn" data-shcopy>Copy the words</button>' : "") + (d.share.media ? '<button class="btn" data-shdl>Download the video</button>' : "") + '</div><div class="help" style="margin-top:6px">On your phone, Share opens your apps. On a computer: download it, copy the words, then upload on <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">TikTok</a>, <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>, <a href="https://www.youtube.com/upload" target="_blank" rel="noopener">YouTube</a>, <a href="https://www.facebook.com/" target="_blank" rel="noopener">Facebook</a>, <a href="https://www.linkedin.com/feed/?shareActive=true" target="_blank" rel="noopener">LinkedIn</a> or <a href="https://www.threads.net/" target="_blank" rel="noopener">Threads</a>.</div></div>' : "");
@@ -9917,6 +9920,13 @@ function renderAgent(m, i, box) {
 	if (q("[data-agresume]")) q("[data-agresume]").onclick = () => resumeAct(i);
 	box.querySelectorAll("[data-agconn]").forEach((b) => (b.onclick = () => openConns(b.dataset.agconn)));
 	if (q("[data-aglaunch]")) q("[data-aglaunch]").onclick = () => launchMore(m);
+	if (q("[data-agnext]")) q("[data-agnext]").onclick = () => launchNext(m);
+	box.querySelectorAll("[data-agundo]").forEach((b) => (b.onclick = () => twice(b, async () => {
+		try { await api("/api/outbox/" + b.dataset.agundo + "/undo", { method: "POST" }); const x = (d.sent || []).find((y) => y.id === b.dataset.agundo); if (x) x.undone = true; toast("Taken back"); }
+		catch (e) { toast(e.message || String(e)); }
+		redrawMsg(i);
+		save();
+	}, "take it back")));
 	if (d.pay) {
 		if (q("[data-paycopy]")) q("[data-paycopy]").onclick = () => { const n = String(d.pay.amount).replace(/[^\d]/g, ""); navigator.clipboard.writeText(n || d.pay.amount).then(() => toast("Copied " + (n || d.pay.amount))).catch(() => toast(d.pay.amount)); };
 		if (q("[data-payqr]")) q("[data-payqr]").onclick = async () => {
@@ -11046,9 +11056,9 @@ const craftKey = (k) => String(k || "").toLowerCase().replace(/[^a-z0-9 &+-]/g, 
 // (the topic as it's kept, the same however it's worded: word order, "a", "the", "for", plurals; as the server keeps it)
 const TOPIC_STOP = new Set(["a", "an", "the", "for", "of", "my", "our", "your", "their", "at", "in", "on", "to", "with", "about", "some"]);
 const topicKey = (k) => {
-	const raw = String(k || ""), mood = /^\s*mood:/i.test(raw);
-	const words = [...new Set(raw.replace(/^\s*mood:/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
-	return ((mood ? "mood: " : "") + words.join(" ")).slice(0, 60);
+	const raw = String(k || ""), pre = (raw.match(/^\s*(mood|where):/i) || [])[1];
+	const words = [...new Set(raw.replace(/^\s*(mood|where):/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
+	return ((pre ? pre.toLowerCase() + ": " : "") + words.join(" ")).slice(0, 60);
 };
 var CRAFT_NOTE = "";
 const craftModels = () => bestFor("craft").slice(0, 3).map((m) => (m.m || m).id);
@@ -22512,8 +22522,66 @@ function videoOf(atts) {
 	const said = (atts || []).find((a) => a.media === names[0] && a.kind === "text");
 	return { media: names[0], desc: said ? String(said.data || "") : "" };
 }
-async function launchVideo(j, v) {
+// ---- "promote it with my ads" (Dec 7, the owner: in Together, "promote Celestin with the ads", ads made weeks before in
+// other chats): every finished film on this device, the ones about what's promoted first, then other ads, newest first
+function adsMade(brand) {
+	const words = String(brand || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !TOPIC_STOP.has(w) && !/^(and|app|apps|you|ads?|video|videos|film|films|promote|post|with|using)$/.test(w));
+	const seen = new Set(), out = [];
+	for (const c of convos) {
+		let ask = "";
+		for (const m of c.msgs || []) {
+			if (m.role === "user") { ask = String(m.text || ""); continue; }
+			const d = m.data || {}, p = d.plan;
+			if (!(m.kind === "studio" && d.kind === "video" && d.final && p) || seen.has(d.final)) continue;
+			seen.add(d.final);
+			const about = [p.title, ask, c.title, p.logline, p.brief].filter(Boolean).join(" ").toLowerCase();
+			out.push({ key: d.final, title: String(p.title || "video").slice(0, 80), aspect: p.aspect || "16:9", at: m.at || c.at || 0, ad: PRODUCT_AD_RE.test(about), hits: words.filter((w) => about.includes(w)).length, desc: (p.scenes || []).map((x) => x.vo || x.caption || "").filter(Boolean).join(" ").slice(0, 800) });
+		}
+	}
+	return out.sort((a, b) => b.hits - a.hits || b.ad - a.ad || b.at - a.at);
+}
+const adMedia = (a) => ({ name: (String(a.title).normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "ad") + ".mp4", key: a.key, kind: "video", original: a.title, width: a.aspect === "9:16" || a.aspect === "1:1" ? 1080 : 1920, height: a.aspect === "9:16" ? 1920 : 1080 });
+const ADS_EVERY = 2 * 864e5;
+// where this kind of product gets seen most: researched once, for everyone (the server's "where:" research), the platforms
+// best first; null when it can't be learned (then nothing is claimed, and the accounts they have decide)
+const PLAT_RE = { x: /^(x|twitter|x \(twitter\)|twitter \(x\))$/, bluesky: /^bluesky/, telegram: /^telegram/, discord: /^discord/, instagram: /^instagram/, tiktok: /^tik ?tok/, youtube: /^youtube/, linkedin: /^linkedin/, threads: /^threads/, facebook: /^facebook/, reddit: /^reddit/ };
+const PLAT_NAME = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", linkedin: "LinkedIn", threads: "Threads", facebook: "Facebook", reddit: "Reddit" };
+async function whereFor(what) {
+	const key = topicKey("where:" + craftKey(what));
+	if (key.length < 10 || !creditsMode() || !account) return null;
+	const all = store.get("craft", null) || {};
+	let j = all[key] && all[key].brief && Date.now() - (all[key].at || 0) < 45 * 864e5 ? all[key] : null;
+	try {
+		if (!j) j = await api("/api/craft/" + encodeURIComponent(key)).catch(() => null);
+		for (let t = 0; t < 3 && !(j && j.brief); t++) {
+			j = await api("/api/craft/research", { method: "POST", body: JSON.stringify({ key, models: craftModels() }) });
+			if (j && j.pending) await sleep(15000); else break;
+		}
+	} catch (e) { if (e.name === "AbortError") throw e; return null; }
+	if (!(j && j.brief)) return null;
+	all[key] = { brief: j.brief, lessons: j.lessons || [], at: Date.now() };
+	store.set("craft", all);
+	const line = (j.brief.match(/ORDER:\s*([^\n]+)/i) || [])[1] || "";
+	let order = line.split(/[,;]/).map((x) => x.trim().toLowerCase().replace(/[^a-z ()]/g, "").trim()).map((x) => Object.keys(PLAT_RE).find((k) => PLAT_RE[k].test(x))).filter(Boolean);
+	if (!order.length) order = Object.keys(PLAT_NAME).map((k) => [k, j.brief.search(new RegExp("\\b" + PLAT_NAME[k] + "\\b", "i"))]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]).map(([k]) => k);
+	return { order: [...new Set(order)], brief: j.brief.replace(/\n?ORDER:[^\n]*/i, "").trim() };
+}
+// the kind of product it is, in the words a marketer would search ("ai chat app"): the research is kept per kind
+async function productKind(j, text) {
+	const about = [j.name, j.brief, j.goal, j.what, j.topic].filter(Boolean).join(". ").slice(0, 1500) || String(text || "").slice(0, 600);
+	const ask = "What kind of product or business is this, in two to four plain lowercase words someone would search for (like \"ai chat app\", \"coffee shop\", \"online clothing store\", \"mobile game\")? Reply with the words only.\n\n" + about;
+	for (const id of jobModels().slice(0, 2)) {
+		try { const k = String(await once(id, [{ role: "user", content: ask }], { max_tokens: 60 })).trim().toLowerCase().replace(/[^a-z0-9 &+-]/g, "").replace(/\s+/g, " ").trim().slice(0, 40); if (k.length >= 3 && k.split(" ").length <= 6) return k; }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	return "";
+}
+async function launchVideo(j, v, where) {
+	if (v.ad && !v.media) { const md = adMedia(v.ad); v = { ...v, media: md.name, desc: v.desc || v.ad.desc, file: md }; }
 	const msg = { role: "assistant", member: "writer", kind: "agent", text: "", streaming: true, status: "Writing the post for your video", data: { id: uid(), project: "your video's launch", pkind: "launch", log: [], diffs: [], shots: [], running: true, launch: { media: v.media, text: "", done: [] } }, used: [] };
+	if (v.file) msg.data.media = [v.file];
+	if (v.ad) Object.assign(msg.data.launch, { title: v.ad.title, next: v.rest || [], j: { name: j.name, brief: j.brief, goal: j.goal, what: j.what, lang: j.lang }, at: Date.now() });
+	if (where && where.order && where.order.length) msg.data.where = { order: where.order, kind: where.kind || "" };
 	current.msgs.push(msg);
 	updateLast();
 	const log = (l, d, bad) => { msg.data.log.push({ label: l, detail: String(d || "").slice(0, 160), bad: !!bad }); updateLast(); };
@@ -22529,7 +22597,8 @@ async function launchVideo(j, v) {
 	log("Wrote the launch post", caption);
 	msg.data.launch.text = caption;
 	await syncConns();
-	const posted = [], missing = POST_KINDS.filter((k) => !connOf(k));
+	const posted = [];
+	let missing = POST_KINDS.filter((k) => !connOf(k));
 	for (const to of POST_KINDS) {
 		if (!connOf(to)) continue;
 		const r = await postTool({ to, text: caption, video: v.media }, msg, log);
@@ -22541,7 +22610,15 @@ async function launchVideo(j, v) {
 	msg.data.share = { media: v.media, text: caption };
 	msg.data.running = false;
 	msg.streaming = false;
-	msg.text = (posted.length ? "Your video is out on " + posted.join(", ") + ". " : "") + (missing.length ? "Connect " + missing.map((k) => CONN_INFO[k].name).join(", ") + " below and it goes out there too. " : "") + "For Instagram, TikTok, YouTube, Facebook, LinkedIn and Threads, press Share below on your phone: they only let apps they've approved post for you.";
+	const W = msg.data.where, best = W ? W.order.slice(0, 5) : [], phone = (W ? W.order.filter((k) => !POST_KINDS.includes(k) && k !== "reddit") : []).concat(["instagram", "tiktok", "youtube", "facebook", "linkedin", "threads"]).filter((k, n, a) => a.indexOf(k) === n), L = msg.data.launch;
+	// (with research, only the accounts it ranks near the top are worth connecting for this)
+	if (W) { missing = missing.filter((k) => W.order.indexOf(k) >= 0 && W.order.indexOf(k) < 5).sort((a, b) => W.order.indexOf(a) - W.order.indexOf(b)); msg.data.connects = missing; }
+	const and = (xs) => xs.join(", ").replace(/, ([^,]*)$/, " and $1");
+	msg.text = (posted.length ? (L.title ? "Your ad \u201c" + L.title + "\u201d is out on " : "Your video is out on ") + and(posted) + ". " : "") +
+		(best.length ? "Where " + (W.kind ? W.kind.replace(/\bai\b/g, "AI") + "s get" : "it gets") + " seen most, from research: " + best.map((k) => PLAT_NAME[k]).join(", ") + ". " : "") +
+		(missing.length ? "Connect " + missing.map((k) => CONN_INFO[k].name).join(", ") + " below and it goes out there too. " : "") +
+		"For " + phone.map((k) => PLAT_NAME[k]).join(", ").replace(/, ([^,]*)$/, " and $1") + ", press Share below on your phone: they only let apps they've approved post for you." +
+		((L.next || []).length ? " " + L.next.length + " more of your ads " + (L.next.length > 1 ? "are" : "is") + " ready: the next, \u201c" + L.next[0].title + "\u201d, is best out in two days (Post the next ad, below)." : "");
 	updateLast();
 	save();
 }
@@ -22559,6 +22636,25 @@ async function launchMore(m) {
 	} catch (e) { if (e.name !== "AbortError") toast(e.message || String(e)); }
 	finally { m.streaming = false; busy = null; updateLast(); save(); }
 }
+async function launchNext(m) {
+	const L = m.data && m.data.launch, a = L && (L.next || [])[0];
+	if (!a || busy) return;
+	const rest = L.next.slice(1);
+	L.next = [];
+	save();
+	busy = new AbortController();
+	try { await launchVideo(L.j || {}, { ad: a, rest }, m.data.where || null); }
+	catch (e) { if (e.name !== "AbortError") toast(e.message || String(e)); }
+	finally { busy = null; updateLast(); save(); }
+}
+setTimeout(function adsDue() {
+	setTimeout(adsDue, 3600e3);
+	if (LANE || !CHATS_READY) return;
+	for (const c of convos) for (const m of c.msgs || []) {
+		const L = m.data && m.data.launch;
+		if (L && (L.next || []).length && L.at && Date.now() - L.at > ADS_EVERY && !L.told) { L.told = Date.now(); save(); toast("Your next ad" + (L.j && L.j.name ? " for " + L.j.name : "") + " is ready: open \u201c" + (c.title || "its chat") + "\u201d and press Post the next ad", 9000); return; }
+	}
+}, 20000);
 async function runJobWay(plan, text, atts = []) {
 	const j = plan.job || {}, kind = j.kind === "desk" ? "desk" : j.kind === "agent" ? "agent" : JOB_INFO[j.kind] ? j.kind : /\b(owe[sd]?|unpaid|invoices?|tagih\w*|piutang|hutang|utang|collect (?:the )?(?:money|payments?|debts?))\b/i.test(text) ? "collect" : /market|post|social|instagram|tiktok|promo/i.test(text) ? "marketing" : /desk|recept|customer service|answer (my )?customers/i.test(text) ? "desk" : /rebook|win ?back|bring (my )?(customers|regulars)/i.test(text) ? "winback" : "agent";
 	if (j.kind === "setup" || (Array.isArray(j.kinds) && j.kinds.filter((k) => ["desk", "winback", "email", "marketing"].includes(k)).length > 1)) {
@@ -22583,7 +22679,29 @@ async function runJobWay(plan, text, atts = []) {
 	// enough to go on, started at once, the way an agent is, every part changeable after)
 	const posts = kind === "marketing" && /\b(post|promot|advertis|get the word out|spread the word|market (it|this|that|my|our)|promosi|iklan)/i.test(text), all = ["x", "bluesky", "telegram", "discord", "instagram", "tiktok", "linkedin", "threads", "facebook"];
 	const plats = kind === "marketing" && /\b(everywhere|every (platform|app|social)|all (the |my )?(platforms|socials|social media|apps))\b/i.test(text) ? all : Array.isArray(j.platforms) && j.platforms.length ? j.platforms.filter((p) => all.includes(p)) : undefined;
-	const pre = { name: j.name, brief: j.brief, goal: j.goal, topic: j.topic, platforms: plats, lang: j.lang, debts: Array.isArray(j.debts) ? j.debts.join("\n") : j.debts, pay: j.pay, ...(posts ? { auto: true } : {}) };
+	// (Dec 7, "promote X with my ads": no video given, so the ads they made, in any chat on this device: the best out now,
+	// the rest after; and with no platforms named, research on where this kind of product gets seen decides them)
+	let launchV = vid, where = null;
+	if (posts) {
+		const want = /\b(ads?|adverts?|videos?|films?|clips?|iklan|video)\b/i.test(text);
+		if (!vid) {
+			// (theirs about it, all of them; none named it: only the newest, and only when they said "with my ads", never a queue
+			// of ads that may be about something else; each is shown by name before it's posted)
+			const found = adsMade(j.name || text), mine = found.filter((a) => a.hits > 0), use = mine.length ? mine : want ? (found.filter((a) => a.ad).length ? found.filter((a) => a.ad) : found).slice(0, 1) : [];
+			if (use.length) launchV = { ad: use[0], rest: use.slice(1, 6) };
+			else if (want) { current.msgs.push({ role: "assistant", member: "writer", text: "I couldn't find a finished ad on this device yet: ask me to make one (\u201cmake an ad for " + (j.name || "it") + "\u201d) or attach the video, and I'll put it out." }); updateLast(); }
+		}
+		if (!plats || !plats.length) {
+			const hold = current.msgs[current.msgs.length - 1], was = hold.text;
+			hold.text = was + " Finding where " + (j.name || "it") + " gets seen most\u2026";
+			updateLast();
+			try { const k = await productKind(j, text); where = k ? await whereFor(k) : null; if (where) where.kind = k; } catch (e) { if (e.name === "AbortError") throw e; }
+			hold.text = was;
+			updateLast();
+		}
+	}
+	const platsTo = plats || (where && where.order.filter((p) => all.includes(p)).slice(0, 4).length ? where.order.filter((p) => all.includes(p)).slice(0, 4) : undefined);
+	const pre = { name: j.name, brief: j.brief, goal: j.goal, topic: j.topic, platforms: platsTo, lang: j.lang, debts: Array.isArray(j.debts) ? j.debts.join("\n") : j.debts, pay: j.pay, ...(posts ? { auto: true } : {}) };
 	if (kind === "marketing" && String(j.name || "").trim() && String(j.brief || "").trim().length >= 20 && creditsMode() && account) {
 		await syncConns();
 		openJob(kind, pre);
@@ -22596,12 +22714,12 @@ async function runJobWay(plan, text, atts = []) {
 			closeModal();
 			current.msgs[current.msgs.length - 1].text = "Your marketing for " + j.name + " is on: posts in your voice, " + (posts && (CONNS.conns || []).some((c) => POST_KINDS.includes(c.kind)) ? "put out by themselves on your connected accounts" : "ready for you to post") + " when your audience is on and your topic is hot. Change anything in Marketing.";
 			updateLast();
-			if (vid) await launchVideo(j, vid);
+			if (launchV) await launchVideo(j, launchV, where);
 		}
 		return;
 	}
 	openJob(kind, pre);
-	if (vid && kind === "marketing") { closeModal(); await launchVideo(j, vid); openJob(kind, pre); }
+	if (launchV && kind === "marketing") { closeModal(); await launchVideo(j, launchV, where); openJob(kind, pre); }
 }
 // tables don't get read: in an answer, each row becomes a card (its first column the title, the rest label and value)
 function untable(h) {

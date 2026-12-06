@@ -4130,9 +4130,9 @@ async function connTest(env, user, kind) {
 // (the same topic however it's worded: word order, "a", "the", "for", plurals; an occasion's look is "mood: ...")
 const TOPIC_STOP = new Set(["a", "an", "the", "for", "of", "my", "our", "your", "their", "at", "in", "on", "to", "with", "about", "some"]);
 const craftK = (k) => {
-	const raw = String(k || ""), mood = /^\s*mood:/i.test(raw);
-	const words = [...new Set(raw.replace(/^\s*mood:/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
-	return ((mood ? "mood: " : "") + words.join(" ")).slice(0, 60);
+	const raw = String(k || ""), pre = (raw.match(/^\s*(mood|where):/i) || [])[1];
+	const words = [...new Set(raw.replace(/^\s*(mood|where):/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
+	return ((pre ? pre.toLowerCase() + ": " : "") + words.join(" ")).slice(0, 60);
 };
 async function craftGet(env, key) {
 	const r = await env.DB.prepare("SELECT brief, lessons FROM craft WHERE k = ?").bind(craftK(key)).first().catch(() => null);
@@ -4169,7 +4169,7 @@ const researchDay = () => "research:" + new Date(now()).toISOString().slice(0, 1
 async function counter(env, k) { const r = await env.DB.prepare("SELECT v FROM config WHERE k = ?").bind(k).first().catch(() => null); return Number(r && r.v) || 0; }
 async function bump(env, k, by) { await env.DB.prepare("INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = CAST(v AS REAL) + ?").bind(k, String(by), by).run().catch(() => {}); }
 const lessonsOf = (r) => { try { return JSON.parse((r && r.lessons) || "[]") || []; } catch { return []; } };
-const topicName = (k) => String(k || "").replace(/^\s*mood:\s*/i, "").toLowerCase().replace(/[^a-z0-9 &+'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+const topicName = (k) => String(k || "").replace(/^\s*(mood|where):\s*/i, "").toLowerCase().replace(/[^a-z0-9 &+'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 const modelsIn = (b) => (Array.isArray(b.models) ? b.models : []).map(String).filter((m) => /^[\w.:\/@-]{3,120}$/.test(m)).slice(0, 3);
 // who pays: the person asking, through the public gateways (what's kept for everyone is made the way anyone's work is,
 // even when the owner asks)
@@ -4187,9 +4187,11 @@ async function researchAsk(env, ctx, payer, models, content, maxTokens) {
 const researchWeb = async (env, who, q) => { try { return (await searchFor(env, who, q, 5)).map((x, i) => "[" + (i + 1) + "] " + x.title + ": " + x.text).join("\n").slice(0, 6000); } catch { return ""; } };
 const CRAFT_ASK = (name, web) => "You are the most experienced professional in the world at making: " + name + ". From what you reliably know" + (web ? " and the search results below" : "") + ", write the craft brief a maker should follow to make one exceptionally well: (1) what the best ones do (structure, pacing, composition), and only what matters most for it to do its job brilliantly: never a list of extra features, options or sections to add; (2) the exact specifics that make it look professional and real (proportions and sizes, typography, colour, timing and motion, materials, wording); (3) the mistakes that make it look amateur or AI-made, to avoid; (4) a short checklist to verify before finishing (including: every part does a job the person can see, nothing added just to look thorough, the main thing always in plain view). Concrete numbers and rules, no filler; 350 words at most. Only craft knowledge: no links, no names of people, nothing about any one user. Only lasting knowledge, true for years and for every one of these: never this year's trends, prices, news, or anything about one business." + (web ? "\n\nSearch results:\n" + web : "");
 const MOOD_ASK = (name, web) => "You are a senior colourist and art director. The occasion or feeling: " + name + ". From what you reliably know" + (web ? " and the search results below" : "") + ", write what a designer needs to give anything this look: (1) what it should feel like, and where that comes from in the real world (its light, its materials, its time of day, its place); (2) four palettes that truly fit it, varied (light and dark, warmer and cooler), each as five hex colours with their roles (background, surface, text, accent, second) and why; (3) the character of the typefaces that fit it, described, not named (\"a rounded, friendly sans\", \"a breezy script, one word at most\"); (4) the colours and type that would be wrong for it, and why (dark red for a sunny beach morning reads heavy and formal); (5) any cultural meaning to respect. 300 words at most, no filler, no names of people, nothing about any one user. Only lasting knowledge, true for years and for every one of these: never this year's trends, prices, news, or anything about one business." + (web ? "\n\nSearch results:\n" + web : "");
+// (Dec 7: where a kind of product gets seen, for "promote it" in Together: the platforms, best first, and what works on each)
+const WHERE_ASK = (name, web) => "You are a senior growth marketer who has launched many products of this kind: " + name + ". From what you reliably know" + (web ? " and the search results below" : "") + ", write where to promote one on social media so the people who'd use it see it: (1) the platforms, best first, each with why its people fit and the format that works there (a short vertical video, a thread, a demo clip, a post in a community), only from: X, Bluesky, Telegram, Discord, Instagram, TikTok, YouTube, LinkedIn, Threads, Facebook, Reddit; (2) what makes a post about it work there (the first seconds, the hook, showing it working); (3) what gets it ignored or removed (spam, communities' rules on self-promotion); (4) how often to post. 300 words at most, no filler, no names of people, nothing about any one business. Only lasting knowledge, true for years: never this year's numbers, trends or news. End with one line: ORDER: those platform names, best first, separated by commas." + (web ? "\n\nSearch results:\n" + web : "");
 async function craftResearch(req, env, ctx, user) {
-	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
-	if (name.length < 3 || k.replace(/^mood: /, "").length < 3) throw fail(400, "Which kind of thing?");
+	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
+	if (name.length < 3 || k.replace(/^(mood|where): /, "").length < 3) throw fail(400, "Which kind of thing?");
 	const have = await env.DB.prepare("SELECT brief, lessons FROM craft WHERE k = ?").bind(k).first().catch(() => null);
 	// (researched already: nobody pays for it again)
 	if (have && have.brief) return json({ brief: have.brief, lessons: lessonsOf(have), kept: true });
@@ -4201,8 +4203,8 @@ async function craftResearch(req, env, ctx, user) {
 	await env.DB.prepare("INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(lock, String(now())).run().catch(() => {});
 	try {
 		const payer = researchPayer(user);
-		const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood design typography" : " professional best practices common mistakes"));
-		const got = await researchAsk(env, ctx, payer, models, (mood ? MOOD_ASK : CRAFT_ASK)(name, web), 1200);
+		const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood design typography" : where ? " marketing which social media platforms work best to promote, launch" : " professional best practices common mistakes"));
+		const got = await researchAsk(env, ctx, payer, models, (mood ? MOOD_ASK : where ? WHERE_ASK : CRAFT_ASK)(name, web), 1200);
 		const brief = got.out.slice(0, 4000);
 		if (brief.length < 200) return json({ brief: null, lessons: lessonsOf(have), broke: !!got.broke });
 		await env.DB.prepare("INSERT INTO craft (k, brief, lessons, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET brief = excluded.brief, updated_at = excluded.updated_at").bind(k, brief, JSON.stringify(lessonsOf(have)), now()).run();
@@ -4210,7 +4212,7 @@ async function craftResearch(req, env, ctx, user) {
 	} finally { await env.DB.prepare("DELETE FROM config WHERE k = ?").bind(lock).run().catch(() => {}); }
 }
 async function craftRecheck(req, env, ctx, user) {
-	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
+	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
 	const complaint = String(b.complaint || "").replace(/\s+/g, " ").trim().slice(0, 300);
 	if (name.length < 3 || complaint.length < 2) throw fail(400, "What's wrong with it?");
 	const made = String(b.made || "").replace(/\s+/g, " ").trim().slice(0, 600);
@@ -4224,7 +4226,7 @@ async function craftRecheck(req, env, ctx, user) {
 	await bump(env, topic, 1);
 	const payer = researchPayer(user);
 	const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood " : " ") + complaint.slice(0, 80));
-	const got = await researchAsk(env, ctx, payer, models, "You keep Celestin's knowledge about " + (mood ? "giving anything the look of this occasion: " : "making this kind of thing: ") + name + ". Someone who used it criticised what was made with it: \"" + complaint + "\"" + (made ? "\nWhat was made: " + made : "") + "\n\nWhat Celestin knows now:\n" + have.brief + (web ? "\n\nFresh search results:\n" + web : "") +
+	const got = await researchAsk(env, ctx, payer, models, "You keep Celestin's knowledge about " + (mood ? "giving anything the look of this occasion: " : where ? "where to promote this kind of product, and how: " : "making this kind of thing: ") + name + ". Someone who used it criticised what was made with it: \"" + complaint + "\"" + (made ? "\nWhat was made: " + made : "") + "\n\nWhat Celestin knows now:\n" + have.brief + (web ? "\n\nFresh search results:\n" + web : "") +
 		"\n\nJudge it honestly, for this kind of thing in general, not one person's taste: is what Celestin knows wrong, or missing something, in a way that led to this? A vague criticism (\"it looks bad\", \"meh\") counts when the knowledge really led to it; when the knowledge is right and it was only used badly, it isn't wrong. Keep only lasting knowledge, true for years and for every one of these. Reply with ONLY this JSON: {\"right\": true or false, \"why\": \"one sentence\", \"brief\": \"only when right: the whole corrected version, in the same form, 350 words at most\", \"lesson\": \"only when right: the general rule, one line\"}", 1500);
 	const j = jsonIn(got.out) || {}, right = j.right === true || j.right === "true";
 	let brief = have.brief, lessons = lessonsOf(have);
@@ -5686,7 +5688,7 @@ async function postNow(req, env, user) {
 	await env.DB.prepare("INSERT INTO outbox (id, user_id, kind, to_key, payload, src, why, send_at, status, created_at) VALUES (?, ?, 'post', ?, ?, ?, '', ?, 'sending', ?)").bind(oid, user.id, "post:" + to, payload, src, t, t).run();
 	const done = await outSend(env, { id: oid, user_id: user.id, kind: "post", payload, src }, true);
 	if (!done) { const r = await env.DB.prepare("SELECT why FROM outbox WHERE id = ?").bind(oid).first(); throw fail(502, (r && r.why) || "It couldn't go out."); }
-	return json({ ok: true, url: typeof done === "string" ? done : null });
+	return json({ ok: true, url: typeof done === "string" ? done : null, id: oid });
 }
 // ---- a video, posted: passed through to the platform as it arrives, never kept on this server
 const VIDEO_MAX = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6 }, VIDEO_TEXT = { x: 280, bluesky: 300, telegram: 1024, discord: 1900 };
@@ -5719,10 +5721,10 @@ async function connOfUser(env, user, to) {
 	if (!row) throw fail(404, "No " + PLAT[to] + " account is connected.");
 	return { row, c: await unseal(env, row.secret) };
 }
-async function videoSent(env, user, to, text, name, url) {
-	const t = now();
-	await env.DB.prepare("INSERT INTO outbox (id, user_id, kind, to_key, payload, src, why, send_at, status, created_at) VALUES (?, ?, 'post', ?, ?, ?, '', ?, 'sent', ?)").bind(id(), user.id, "post:" + to, JSON.stringify({ to, text, video: name }), JSON.stringify({ type: "chat" }), t, t).run();
-	return json({ ok: true, url: url || null });
+async function videoSent(env, user, to, text, name, url, undo) {
+	const t = now(), oid = id();
+	await env.DB.prepare("INSERT INTO outbox (id, user_id, kind, to_key, payload, src, why, send_at, status, created_at) VALUES (?, ?, 'post', ?, ?, ?, '', ?, 'sent', ?)").bind(oid, user.id, "post:" + to, JSON.stringify({ to, text, video: name, url: url ? String(url).slice(0, 400) : "", undo: undo || null }), JSON.stringify({ type: "chat" }), t, t).run();
+	return json({ ok: true, url: url || null, id: oid });
 }
 // Telegram, Discord and Bluesky: the whole video in one request (X: piece by piece, below)
 async function postVideo(req, env, user) {
@@ -5741,14 +5743,14 @@ async function postVideo(req, env, user) {
 		const j = await r.json().catch(() => ({}));
 		if (!j.ok) throw fail(400, "Telegram said: " + (j.description || r.status));
 		const meta2 = JSON.parse(row.meta || "{}");
-		return videoSent(env, user, to, text, name, /^@/.test(meta2.chat || "") ? "https://t.me/" + meta2.chat.slice(1) + "/" + j.result.message_id : "");
+		return videoSent(env, user, to, text, name, /^@/.test(meta2.chat || "") ? "https://t.me/" + meta2.chat.slice(1) + "/" + j.result.message_id : "", j.result && j.result.message_id ? { mid: j.result.message_id } : null);
 	}
 	if (to === "discord") {
 		const { body, length } = await wrapBody(req, mpHead(B, [["payload_json", JSON.stringify({ content: text, allowed_mentions: { parse: [] } })]], "files[0]", name, "video/mp4"), mpTail(B));
 		const r = await fetch(c.hook + "?wait=true", { method: "POST", headers: { "Content-Type": "multipart/form-data; boundary=" + B, "Content-Length": String(length) }, body, signal: AbortSignal.timeout(170000) });
 		const j = await r.json().catch(() => ({}));
 		if (!r.ok) throw fail(400, "Discord said: " + (j.message || r.status));
-		return videoSent(env, user, to, text, name, "");
+		return videoSent(env, user, to, text, name, "", j.id ? { mid: j.id } : null);
 	}
 	// Bluesky: a token for its video service from their own server, the upload, its processing, then the post
 	const ses = await bskySession(c), pds = String(((((ses.didDoc || {}).service || []).find((s) => /atproto_pds/.test(s.id || "")) || {}).serviceEndpoint) || "https://bsky.social").replace(/\/+$/, "");
@@ -5775,7 +5777,7 @@ async function postVideo(req, env, user) {
 	const r = await fetch("https://bsky.social/xrpc/com.atproto.repo.createRecord", { method: "POST", headers: { Authorization: "Bearer " + ses.accessJwt, "Content-Type": "application/json" }, body: JSON.stringify({ repo: ses.did, collection: "app.bsky.feed.post", record: { $type: "app.bsky.feed.post", text, createdAt: new Date().toISOString(), ...(facets.length ? { facets } : {}), embed: { $type: "app.bsky.embed.video", video: blob, ...ar } } }), signal: AbortSignal.timeout(15000) });
 	const j = await r.json().catch(() => ({}));
 	if (!j.uri) throw fail(400, "Bluesky said: " + (j.message || r.status));
-	return videoSent(env, user, to, text, name, "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop());
+	return videoSent(env, user, to, text, name, "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop(), { uri: j.uri });
 }
 // X: started with its size, sent in pieces of up to 5 MB (each a request of its own), then finished: processed, posted
 async function postVideoX(req, env, user, step) {
@@ -5812,7 +5814,7 @@ async function postVideoX(req, env, user, step) {
 	}
 	if (info && !/succeeded/i.test(info.state || "")) throw fail(504, "X is still processing the video: try again in a minute.");
 	const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text, media: { media_ids: [mid] } });
-	return videoSent(env, user, "x", text, name, "https://x.com/i/web/status/" + (j.data && j.data.id));
+	return videoSent(env, user, "x", text, name, "https://x.com/i/web/status/" + (j.data && j.data.id), j.data && j.data.id ? { mid: j.data.id } : null);
 }
 async function outboxStopAll(env, user) {
 	const r = await env.DB.prepare("UPDATE outbox SET status = 'held', why = 'You stopped everything going out: it waits for you' WHERE user_id = ? AND status = 'wait'").bind(user.id).run();
