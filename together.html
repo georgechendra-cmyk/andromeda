@@ -10553,7 +10553,7 @@ function renderTogetherWelcome() {
 			(ms.length
 				? '<h1 class="greet"><span class="g1">' + hello + '</span><span class="g2">Here\'s your team.</span></h1>' +
 					'<div class="tgh-grid">' + ms.map((x, k) => '<button class="tgh-card" data-hqm="' + k + '">' + tgAv(x, "tgw-av") + '<span class="tgh-t"><b>' + esc(x.name) + "</b><small>" + esc(x.role || "") + '</small></span><span class="tgh-s"><i class="' + (x.need ? "need" : x.on ? "on" : "off") + '"></i>' + esc(x.status) + "</span></button>").join("") +
-					'<button class="tgh-card add" id="tghNew"><span class="tgw-av">+</span><span class="tgh-t"><b>New agent</b><small>Describe a job in your own words</small></span></button></div>' +
+					'<button class="tgh-card add" id="tghNew"><span class="tgw-av">+</span><span class="tgh-t"><b>New agent</b><small>A name and a job: it does the rest</small></span></button></div>' +
 					'<div class="tgh-go"><button class="btn dark" id="tghTalk">Team chat</button></div>' +
 					'<p class="w-other">Your team keeps working, even with this page closed.' + (repeat.length ? ' <a href="#" id="hqPause">' + (running.length ? "Pause everyone" : "Resume everyone") + "</a> ·" : "") + ' Just want to chat? <a href="./#app">Celestin AI →</a></p>'
 				: '<h1 class="greet"><span class="g1">Make your first agent.</span><span class="g2">Then it works for you.</span></h1>' +
@@ -22134,6 +22134,42 @@ function drawJob(kind, edit, pre) {
 // ---- a whole team in one sentence ("Jim for marketing, Cindy for finance, …"): each one planned from its role by the best
 // at writing a brief, started under the name given, and on HQ; any of them can be changed after (the owner, Nov 14: "make me an
 // agent called Jim who handles marketing, Cindy who handles finance, etc")
+async function hireAgent(s, about, text) {
+	if (!CONNS.at) await syncConns();
+	const have = POST_KINDS.filter((k) => connOf(k));
+	const p = await planAgent((s.name ? "Its name: " + s.name + ". " : "") + "Its job: " + s.role + (about ? ". " + about : "") + (text ? ". What the owner asked for, in their words: " + text : "") + ". Their accounts it could post to (connected now): " + (have.join(", ") || "none yet"));
+	if (!p) throw new Error("its plan didn't come back");
+	const name = String(s.name || p.name || s.role).slice(0, 60);
+	const r = await api("/api/agents", { method: "POST", body: JSON.stringify({ name, goal: p.goal, every: Number(p.every) || 0, sources: Array.isArray(p.sources) ? p.sources : [], notify: p.notify || "", email: false, send: [], emails: ["ask", "auto"].includes(p.emails) ? p.emails : "", posts: (Array.isArray(p.posts) ? p.posts : []).filter((k) => POST_KINDS.includes(k)), tz: -new Date().getTimezoneOffset(), tzName: TZ_NAME, active: true, ...agentModels() }) });
+	return { id: r && r.agent && r.agent.id, name };
+}
+// the hire screen: its name, its job (or one of the common ones), Hire. It plans its own work from the job and starts
+function drawHire(box) {
+	const jobs = ["Head of ads", "Social media manager", "Customer support", "Sales follow-up", "Researcher", "News scout"];
+	box.innerHTML = '<div class="field"><label for="hiName">Its name</label><input class="inp" id="hiName" maxlength="60" placeholder="Max" autocomplete="off"></div>'
+		+ '<div class="field"><label for="hiJob">Its job</label><input class="inp" id="hiJob" maxlength="300" placeholder="Head of ads" autocomplete="off"></div>'
+		+ '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' + jobs.map((j) => '<button class="btn" data-hijob="' + esc(j) + '" style="font-size:12.5px">' + esc(j) + "</button>").join("") + "</div>"
+		+ '<div class="status" id="agStatus" role="status"></div><div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><a href="#" id="hiDescribe">Or describe the job in your own words</a><span class="row" style="gap:8px">' + (AGENTS.agents.length ? '<button class="btn" id="agBack">Cancel</button>' : "") + '<button class="btn dark" id="hiGo">Hire</button></span></div>';
+	$$("[data-hijob]").forEach((b) => (b.onclick = () => { $("#hiJob").value = b.dataset.hijob; $("#hiJob").focus(); }));
+	$("#hiDescribe").onclick = (e) => { e.preventDefault(); drawAgents("describe"); };
+	if ($("#agBack")) $("#agBack").onclick = () => drawAgents();
+	const go = async () => {
+		const name = $("#hiName").value.trim(), job = $("#hiJob").value.trim();
+		if (!job) { $("#hiJob").focus(); return; }
+		$("#hiGo").disabled = true;
+		$("#agStatus").className = "status";
+		$("#agStatus").innerHTML = '<span class="spin"></span> Hiring ' + esc(name || "them") + " as " + esc(job) + "…";
+		try {
+			const a = await hireAgent({ name, role: job }, "", "");
+			await syncAgents(true);
+			toast(a.name + " is on it: what it does shows on its page");
+			drawAgents(a.id ? "@" + a.id : null);
+		} catch (e) { if ($("#agStatus")) { $("#agStatus").className = "status bad"; $("#agStatus").textContent = e.message || String(e); } if ($("#hiGo")) $("#hiGo").disabled = false; }
+	};
+	$("#hiGo").onclick = go;
+	for (const id of ["#hiName", "#hiJob"]) $(id).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (id === "#hiName") $("#hiJob").focus(); else go(); } };
+	setTimeout(() => $("#hiName") && $("#hiName").focus(), 60);
+}
 async function hireTeam(staff, j, text) {
 	const msg = { role: "assistant", member: "lead", text: "", streaming: true, status: "Hiring " + staff.length + " agents" };
 	current.msgs.push(msg);
@@ -22143,9 +22179,7 @@ async function hireTeam(staff, j, text) {
 		msg.status = "Hiring " + (s.name || "someone") + " for " + s.role;
 		updateLast();
 		try {
-			const p = await planAgent((s.name ? "Its name: " + s.name + ". " : "") + "Its job: " + s.role + (about ? ". " + about : "") + ". What the owner asked for, in their words: " + text);
-			if (!p) throw new Error("its plan didn't come back");
-			await api("/api/agents", { method: "POST", body: JSON.stringify({ name: String(s.name || p.name || s.role).slice(0, 60), goal: p.goal, every: Number(p.every) || 0, sources: Array.isArray(p.sources) ? p.sources : [], notify: p.notify || "", email: false, send: [], emails: ["ask", "auto"].includes(p.emails) ? p.emails : "", posts: Array.isArray(p.posts) ? p.posts : [], tz: -new Date().getTimezoneOffset(), tzName: TZ_NAME, active: true, ...agentModels() }) });
+			await hireAgent(s, about, text);
 			made.push({ name: String(s.name || p.name || s.role).slice(0, 60), role: String(s.role).length > 80 ? String(s.role).slice(0, 78).trimEnd() + "…" : String(s.role) });
 		} catch (e) {
 			if (e.name === "AbortError") throw e;
@@ -22521,7 +22555,7 @@ async function syncAgents(quiet) {
 	railBadges();
 	const n = agentUnseen();
 	if (n > before && !quiet) toast(n - before === 1 ? "An agent has something for you" : "Your agents have " + (n - before) + " new reports");
-	if ($("#agBox") && !$("#agBox").contains(document.activeElement) && !$("#agAsk") && !$("#agSave")) drawAgents(AG_ONLY ? "@" + AG_ONLY : undefined);
+	if ($("#agBox") && !$("#agBox").contains(document.activeElement) && !$("#agAsk") && !$("#agSave") && !$("#hiGo")) drawAgents(AG_ONLY ? "@" + AG_ONLY : undefined);
 	if ($(".tgw")) renderTogetherWelcome();
 }
 function openAgents(edit, ask) {
@@ -22534,6 +22568,7 @@ function openAgents(edit, ask) {
 async function planAgent(text) {
 	const ask = "Turn this into an AI agent that runs by itself on a server, again and again, while its owner is away.\nWhat they want: " + text +
 		'\n\nIt can: read pages, the news, feeds and the owner\'s Gmail inbox; use its own web browser on our server for sites that need a real one (open, click, type, read, see; public pages only, never logging in or paying); keep a Google Sheet, write Google Docs and read the owner\'s Google Calendar (through their Google connection); research before it acts; write and send email from their Gmail; post to their X, Bluesky, Telegram or Discord; run once in the background or again and again.' +
+		'\n\nWhen all they gave is a name and a job title (Head of ads, Social media manager, Customer support…), it takes on that whole role the way the best person in that job would: it decides its own work each time (finds what is worth doing, researches, writes, posts where it may, follows up), works as often as the role needs, and reports what it did and what came of it. It posts only to accounts that are connected; when posting is part of the role and none are, it writes the posts ready to go and says which account to connect.' +
 		'\n\nReply with ONLY JSON: {"name": "2 to 4 words", "goal": "its job, written out fully and clearly in the language they wrote in: what to do each time, what good work looks like, what to include in a report", "every": one of 0, 10, 30, 60, 180, 360, 720, 1440 (minutes; 0 = do it once, now, in the background, for a one-time job; otherwise as often as the job truly needs: prices or tickets 10 to 30, an inbox 10 to 30, news 60 to 180, a daily brief or daily writing 1440), "sources": [{"type": "url" or "news" or "rss" or "hn" or "gmail", "value": "a full https link for url or rss, search words for news or hn, or a Gmail search for gmail (e.g. is:unread)"}] (what it should keep an eye on; use only links they gave or that you are sure exist; [] when it just does something), "notify": "when it should tell them, in a few words", "emails": "" or "ask" or "auto" (ask when the job means sending email and they didn\'t say to send without asking; auto only when they did), "posts": [the accounts it should post to, when posting is the job: x, bluesky, telegram, discord]}';
 	for (const m of bestFor("spec").slice(0, 3)) {
 		try { const p = parseJSON(await once(m.id, [{ role: "user", content: ask }], { response_format: { type: "json_object" }, ...effortExtra(m.id) })); if (p && p.goal) return p; } catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
@@ -22558,6 +22593,9 @@ var AG_ONLY = null;
 function drawAgents(edit, ask) {
 	const box = $("#agBox");
 	if (!box) return;
+	// 0. hire: a name and a job, and it starts; "describe" is the old way, in their own words
+	if (edit === "new" && !ask) { drawHire(box); return; }
+	if (edit === "describe") edit = "new";
 	// 1. describe it
 	if (edit === "new") {
 		const ex = ["Watch my competitor's menu prices and tell me when they change", (LOC.id ? "Every morning at 7, the 5 news stories that matter for a small coffee shop in Bandung" : "Every morning at 7, the 5 news stories that matter for my barbershop"), "Tell me the moment concert tickets for my favourite band go on sale", "Every day, write 3 Instagram post ideas for my bakery", "Follow AI news and tell me only what's actually big"];
