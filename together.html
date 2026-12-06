@@ -8991,7 +8991,7 @@ function payCardTool(args, msg, log) {
 	log("Ready to pay: " + amount + " to " + payee, link ? link.replace(/^https:\/\//, "").slice(0, 60) : "QRIS");
 	return "A card to pay it is shown under your answer: " + (link ? "its button opens the payment page, where their phone's own saved card, Apple Pay or Google Pay fills it in" : "it saves the QR for their e-wallet or bank app") + (qr && qr.ok === false ? ". The QR's checksum doesn't match: warn them it may be damaged or fake" : "") + ". Tell them in one line; never say it's paid.";
 }
-async function postTool(args, msg, log) {
+async function postTool(args, msg, log, pre) {
 	const to = String(args.to || "").toLowerCase(), text = String(args.text || "").trim(), info = CONN_INFO[to], vid = String(args.video || "").trim();
 	let file = null;
 	if (vid) {
@@ -9020,7 +9020,7 @@ async function postTool(args, msg, log) {
 		if (!blob) return "The video " + vid + " isn't on this device any more.";
 		if (blob.size > VIDEO_LIMITS[to]) return "The video is " + mbText(blob.size) + " and " + info.name + " takes " + mbText(VIDEO_LIMITS[to]) + " at most: post the words there without the video, and share the video from their phone (to: elsewhere).";
 	}
-	if (!(await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post" }))) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
+	if (!(pre && pre.asked) && !(await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post" }))) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
 	try {
 		const j = file ? await postVideoUp(to, blob, text, { name: vid, width: file.width, height: file.height }, (k, of) => { msg.status = "Sending the video to " + info.name + " (" + Math.round((k / of) * 100) + "%)"; updateLast(); }) : await api("/api/post", { method: "POST", body: JSON.stringify({ to, text }) });
 		if (j && j.id && msg.data) (msg.data.sent = msg.data.sent || []).push({ to, id: String(j.id) });
@@ -9055,7 +9055,7 @@ function approve(msg, what, detail, o = {}) {
 	return new Promise((done) => {
 		const id = uid();
 		ASKS.set(id, (ok) => { msg.data.ask = null; ASKS.delete(id); updateLast(); done(ok); });
-		msg.data.ask = { id, what, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always };
+		msg.data.ask = { id, what, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always, talk: !!o.talk };
 		msg.status = "Waiting for you to allow it";
 		updateLast();
 		if (talk && talk.on) toast("Celestin is asking to " + what);
@@ -10103,11 +10103,42 @@ function noAskFrom(text) {
 	if (!settings.noAsk && NO_ASK_RE.test(t)) { settings.noAsk = true; saveSettings(); toast("Got it: Celestin won't stop to ask. It says what it assumed instead (Settings turns this back)"); }
 	else if (settings.noAsk && ASK_RE.test(t)) { settings.noAsk = false; saveSettings(); toast("Got it: Celestin asks again when something's unclear"); }
 }
+// ---- answering in words (Dec 7, the owner: "like Claude Duet and Grok Bot: i just have to say yeah post or yeah"): what's
+// waiting for their yes takes what they type: yes ("yeah", "yeah post", "iya", "gas"), no ("nah", "jangan"), or, where
+// it can be changed, what to change. Their words show in the chat as their reply, and the work goes on below them
+function typedYes(said) {
+	const t = String(said || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim(), n = t.split(" ").length;
+	if (!t || n > 6) return null;
+	if (/\b(but|tapi|change|ganti|instead|make it|shorter|longer|without|tanpa)\b/.test(t)) return null;
+	if (/^(no|nope|nah|na|don'?t|do not|stop|cancel|not now|later|wait|jangan|gak|ga|nggak|ngga|enggak|tidak|batal|skip)( |$)/.test(t)) return false;
+	if (/^(y|ya|yah|yeah|yea|ye|yep|yup|yes|yess|yesss|sure|ok|okay|oke|okey|okk?|k|go|go ahead|do it|post|post it|send|send it|iya|iyaa|iy|boleh|gas|gass|gasss|lanjut|sip|siap|setuju|mantap|kirim|posting|alright|alr|aight|bet|lets go|let's go|absolutely|of course|for sure|yeah post)( |$)/.test(t)) return true;
+	return null;
+}
+function answerTyped(said, fromBox) {
+	if (!said || !current) return false;
+	const w = current.msgs.slice().reverse().find((m) => m.data && m.data.ask && ASKS.has(m.data.ask.id));
+	if (!w) return false;
+	const yn = typedYes(said);
+	if (yn === null && !w.data.ask.talk) return false;
+	const go = ASKS.get(w.data.ask.id);
+	if (fromBox) { $("#input").value = ""; store.set("draft", ""); autosize(); }
+	// (the question stays where it was asked, their answer under it, and the work goes on below)
+	const at = current.msgs.indexOf(w);
+	current.msgs.splice(at, 1, { role: "assistant", member: w.member, text: w.text });
+	current.msgs.push({ role: "user", text: said });
+	w.text = "";
+	current.msgs.push(w);
+	go(yn === null ? said : yn);
+	render();
+	save();
+	return true;
+}
 async function send(textOverride, fork, attsOverride) {
 	// (sound for a film: started by this very click or key, while the browser still counts it as the person's)
 	try { if (!busy && (STUDIO_AUDIO.ctx || /\b(video|film|animat\w*|trailer|clip|movie|reel|tiktok|shorts?|ad|commercial|vlog)\b/i.test(String(textOverride ?? $("#input").value)))) (STUDIO_AUDIO.ctx ||= new AudioContext()).resume(); } catch {}
 	// typed while Celestin works: waits just above the box, and is read as soon as it's done (another way of sending
 	// something meanwhile, a button or a suggestion, isn't)
+	if (answerTyped(String(textOverride ?? $("#input").value).trim(), textOverride == null)) return;
 	if (busy) { if (textOverride == null) queueTyped(); return; }
 	let text = (textOverride ?? $("#input").value).trim();
 	// a slash command: one that just does something (a mode, the memory) clears the box; the rest shape this message
@@ -22596,12 +22627,39 @@ async function launchVideo(j, v, where) {
 	caption = caption.length > 270 ? caption.slice(0, 267).replace(/\s+\S*$/, "") + "…" : caption;
 	log("Wrote the launch post", caption);
 	msg.data.launch.text = caption;
-	await syncConns();
+	// (Dec 7, the owner: "like Claude Duet and Grok Bot: it does it for me and i just have to say yeah post or yeah": one
+	// question for all of it, answered in words or with the button: yes posts it everywhere it's connected, no doesn't,
+	// anything else is what to change, and the post is rewritten and asked again)
+	const nm = (ks) => ks.map((k) => CONN_INFO[k].name).join(", ").replace(/, ([^,]*)$/, " and $1");
+	let go = false;
+	for (let round = 0; round < 8; round++) {
+		await syncConns();
+		const to = POST_KINDS.filter((k) => connOf(k)), W0 = msg.data.where, top = W0 ? W0.order.slice(0, 4).map((k) => PLAT_NAME[k]) : [];
+		const want = POST_KINDS.filter((k) => !connOf(k) && (!W0 || (W0.order.indexOf(k) >= 0 && W0.order.indexOf(k) < 5)));
+		msg.data.connects = to.length ? [] : want.length ? want : ["x"];
+		msg.text = (v.ad ? "I found your ad “" + v.ad.title + "”" + ((v.rest || []).length ? " (and " + v.rest.length + " more for after)" : "") : "Your video's ready") + ", and wrote its post. " +
+			(top.length ? (W0.kind ? W0.kind.replace(/\bai\b/g, "AI") + "s get" : "It gets") + " seen most on " + top.join(", ").replace(/, ([^,]*)$/, " and $1") + ". " : "") +
+			(to.length ? "I'll put it on " + nm(to) + " now. Post it? Say yeah, or tell me what to change." : "Nothing's connected for me to post it on yet: connect " + nm(msg.data.connects) + " below, then say yeah.");
+		const ans = await approve(msg, to.length ? "post it on " + nm(to) : "post it once an account is connected", caption, { always: true, yes: "Post", talk: true });
+		if (ans === false) break;
+		if (ans === true) { if (to.length) { go = true; break; } continue; }
+		// (what to change: the post rewritten their way, then asked again)
+		const change = String(ans || "").trim().slice(0, 600);
+		if (!change) continue;
+		msg.status = "Changing the post";
+		updateLast();
+		for (const id of jobModels()) {
+			try { const t = String(await once(id, [{ role: "user", content: "This is a social media post for " + (j.name || "a brand") + "'s video:\n" + caption + "\n\nThe owner says: " + change + "\n\nRewrite the post the way they asked, still under 240 characters, in the language they wrote in, two hashtags at most, and nothing claimed that isn't in the post or what they said. Reply with the post only." }], { max_tokens: 400 })).trim().replace(/^["“']+|["”']+$/g, ""); if (t) { caption = t.length > 270 ? t.slice(0, 267).replace(/\s+\S*$/, "") + "…" : t; break; } }
+			catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+		}
+		msg.data.launch.text = caption;
+		log("Changed the post", change);
+	}
 	const posted = [];
 	let missing = POST_KINDS.filter((k) => !connOf(k));
-	for (const to of POST_KINDS) {
+	for (const to of go ? POST_KINDS : []) {
 		if (!connOf(to)) continue;
-		const r = await postTool({ to, text: caption, video: v.media }, msg, log);
+		const r = await postTool({ to, text: caption, video: v.media }, msg, log, { asked: true });
 		if (/^Posted/.test(r)) { posted.push(CONN_INFO[to].name); msg.data.launch.done.push(to); }
 		// (why it didn't go there, when it's not already in the steps: too big for it, too long)
 		else if (!/^They chose|^It couldn't/.test(r)) log(r.split(":")[0], r.slice(r.indexOf(":") + 1), true);
@@ -22614,7 +22672,7 @@ async function launchVideo(j, v, where) {
 	// (with research, only the accounts it ranks near the top are worth connecting for this)
 	if (W) { missing = missing.filter((k) => W.order.indexOf(k) >= 0 && W.order.indexOf(k) < 5).sort((a, b) => W.order.indexOf(a) - W.order.indexOf(b)); msg.data.connects = missing; }
 	const and = (xs) => xs.join(", ").replace(/, ([^,]*)$/, " and $1");
-	msg.text = (posted.length ? (L.title ? "Your ad \u201c" + L.title + "\u201d is out on " : "Your video is out on ") + and(posted) + ". " : "") +
+	msg.text = (go ? "" : "OK, it's not posted. It's ready below whenever you want it out. ") + (posted.length ? (L.title ? "Your ad \u201c" + L.title + "\u201d is out on " : "Your video is out on ") + and(posted) + ". " : "") +
 		(best.length ? "Where " + (W.kind ? W.kind.replace(/\bai\b/g, "AI") + "s get" : "it gets") + " seen most, from research: " + best.map((k) => PLAT_NAME[k]).join(", ") + ". " : "") +
 		(missing.length ? "Connect " + missing.map((k) => CONN_INFO[k].name).join(", ") + " below and it goes out there too. " : "") +
 		"For " + phone.map((k) => PLAT_NAME[k]).join(", ").replace(/, ([^,]*)$/, " and $1") + ", press Share below on your phone: they only let apps they've approved post for you." +
