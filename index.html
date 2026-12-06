@@ -6662,6 +6662,12 @@ async function runAgent(text, atts) {
 	// (what's in it, so the first turns aren't spent reading: the engineer's own, never the tester's or the team's, who
 	// start after files have changed)
 	try { const g = await projectGlance(paths, P, text); if (g) system += "\n\n" + g; } catch {}
+	// (what its own checks taught it on earlier jobs like this, and its own notes on this project: the learning loop)
+	{
+		const pn = projectNotes(P.name), ls = lessonsFor("code", text, msg);
+		if (pn) system += "\n\nYour own notes on this project from earlier jobs here (check them against the code: the code wins):\n" + pn;
+		if (ls) { system += "\n\n" + ls; msg.data.log.push({ label: "Read what it learned before", detail: (LESSONS_USED.get(msg) || []).length + " lessons from earlier jobs like this", bad: false }); }
+	}
 	// the user's computer, when it's connected and this is a folder on it: builds and tests run there for real
 	const servers = capOn("computer") && P.kind === "folder" ? liveApps().filter((s) => s.name === "computer") : [];
 	const apps = appTools(servers);
@@ -6844,6 +6850,7 @@ async function runAgent(text, atts) {
 					run.chk = { at: run.serial || 0, text: r.text };
 					const tests = Object.entries(run.lastTests).map(([k, n]) => k + " tests: " + n.passed + " passed" + (n.failed ? ", " + n.failed + " failing" : "")).join("; ");
 					last.content += "\n\n(Celestin checked the changed files" + (tests ? " and ran the project's tests" : "") + " after this step: " + (r.ok && !r.maybe ? "no problems" + (tests ? ". " + tests : "") + ".)" : "\n" + String(r.text).slice(0, 3000) + (tests ? "\n" + tests : "") + "\nA file you're still writing in parts shows problems until it's whole.)");
+					if (!r.ok) learnEv(msg, "Its own check after a step found: " + String(r.text).slice(0, 500));
 					log("Checked the code", r.ok ? "no problems found" + (tests ? " · " + tests : "") : r.count + " problem" + (r.count > 1 ? "s" : ""), !r.ok);
 				}
 			}
@@ -6855,7 +6862,7 @@ async function runAgent(text, atts) {
 			onRung++;
 			if (run.before.size > edits) { edits = run.before.size; sinceEdit = 0; } else sinceEdit++;
 			let climb = "";
-			if (summary != null && run.before.size) { const chk = run.chk && run.chk.at === (run.serial || 0) ? run.chk.text : String(await runTool("check", {}, run, msg)); run.checkOk = !/^Problems:/.test(chk); if (!run.checkOk) climb = "it said it was done, but Celestin's own check still finds problems:\n" + chk.slice(0, 3000); }
+			if (summary != null && run.before.size) { const chk = run.chk && run.chk.at === (run.serial || 0) ? run.chk.text : String(await runTool("check", {}, run, msg)); run.checkOk = !/^Problems:/.test(chk); if (!run.checkOk) learnEv(msg, "It said it was done, but its own check still found: " + chk.slice(0, 500)); if (!run.checkOk) climb = "it said it was done, but Celestin's own check still finds problems:\n" + chk.slice(0, 3000); }
 			else if (summary != null && !run.before.size && !(/\?\s*$/.test(String(text || "")) || (/^\s*(how|what|why|where|which|who|does|do|is|are|can|could|should|would|explain|tell me)\b/i.test(String(text || "")) && !/\b(make|fix|add|change|build|update|remove|implement|create|write|edit|rename|refactor|support|read)\b/i.test(String(text || ""))))) climb = "it stopped without changing anything, though a change was asked for";
 			else if (summary == null && (sinceEdit >= 24 || onRung >= 70)) climb = sinceEdit >= 24 ? "it went " + sinceEdit + " turns without changing anything" : "it took " + onRung + " turns";
 			// (no stronger model left: what its own check still finds goes back to it once; still there, the person is told)
@@ -6901,10 +6908,12 @@ async function runAgent(text, atts) {
 						log("Reviewed by " + who, "before finishing");
 						if (!msg.used.some((u) => u.name === who)) msg.used.push({ name: who, desc: "Reviewer: checked every change for real problems before it was finished" });
 						// (a clean review, said the way the reviewer is told to say it: nothing to send back)
+						if (!REVIEW_CLEAN.test(String(rv.text))) learnEv(msg, "A reviewer from another company found: " + String(rv.text).slice(0, 600));
 						if (!REVIEW_CLEAN.test(String(rv.text))) back.push(who + " from another company reviewed every change:\n" + String(rv.text).slice(0, 6000) + "\n(Check each point first: a reviewer can be wrong.)");
 					}
 					const failed = ts && ts.verdict === "FAIL" && run.testRounds < 3;
 					if (ts && !failed) run.keepTested = true;
+					if (failed) learnEv(msg, "A tester from another company ran it and found: " + String(ts.text).slice(0, 600));
 					if (failed) back.push(ts.who + " from another company tested it by really running and using it:\n" + String(ts.text).slice(0, 8000) + "\n(Check it first: a tester can misread what was asked.)");
 					if (back.length) {
 						messages.push({ role: "user", content: "(Celestin: before you finish, " + back.join("\n\n") + "\nFix what's really wrong, all in as few steps as you can, then finish." + (failed ? " It will be tested again." : "") + ")" });
@@ -6928,6 +6937,14 @@ async function runAgent(text, atts) {
 		// what the job teaches the routing: whether the engineer who finished it handed over work that held up (Celestin's
 		// own check clean, and the tester, when one ran, saw it work)
 		if (run.before.size && !/^That's \d+ steps/.test(summary)) learnFrom(model, run.checkOk !== false && run.verdict !== "FAIL");
+		// (and what it teaches Celestin itself, for the next job like it: written after it's handed over, never holding it up)
+		if (run.before.size && !/^That's \d+ steps/.test(summary)) learnLesson("code", text, msg, run.checkOk !== false && run.verdict !== "FAIL", P.name).then((l) => {
+			if (!l) return;
+			msg.data.log.push({ label: "Learned for next time", detail: l.slice(0, 160), bad: false });
+			const i = current ? current.msgs.indexOf(msg) : -1;
+			if (i >= 0 && !msg.streaming) redrawMsg(i);
+			save();
+		}).catch(() => {});
 		summary += longNote(long, msg);
 		// (the tester's last run still found something broken: said plainly, never "done")
 		if (run.verdict === "FAIL" && run.testText) summary += "\n\n**Not fully working yet:** the tester still found problems when it ran it:\n" + String(run.testText).replace(/^.*VERDICT:.*$/gim, "").trim().slice(0, 1800);
@@ -7431,6 +7448,28 @@ function openMemory() {
 		'<div class="field" style="margin-top:14px">' + (m.length ? m.slice().reverse().map((x) => '<div class="ag-cur"><span>' + esc(x.text) + '</span><button class="btn" data-memdel="' + esc(x.id) + '">Forget</button></div>').join("") : '<div class="help">Nothing yet.</div>') + "</div>" +
 		'<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="memLearn">Learn about me</button>' + (m.length ? '<button class="btn" id="memAll">Forget everything</button>' : "") + "</div>" +
 		(settings.voice ? '<div class="field" style="margin-top:14px"><label>How you write</label><div class="help" style="font-size:13px;line-height:1.55">' + esc(settings.voice) + (settings.voiceNever && settings.voiceNever.length ? "<br>Never: " + esc(settings.voiceNever.join(", ")) : "") + '</div><button class="btn" id="memVoiceDel" style="margin-top:6px">Forget how I write</button></div>' : ""));
+	{
+		const ls = store.get("lessons", []);
+		if (ls.length) {
+			const box = document.createElement("div");
+			box.className = "field";
+			box.style.marginTop = "14px";
+			box.innerHTML = '<label>What it learned from its own work</label><div class="help" style="margin-bottom:6px">From what its checks caught on earlier jobs. It reads them before the next job like it.</div>' + ls.slice().reverse().slice(0, 60).map((l) => '<div class="ag-cur"><span>' + esc(l.text) + '</span><button class="btn" data-lesdel="' + esc(l.id) + '">Forget</button></div>').join("");
+			$("#memLearn").closest(".row").before(box);
+			box.querySelectorAll("[data-lesdel]").forEach((b) => (b.onclick = () => twice(b, () => { store.set("lessons", store.get("lessons", []).filter((l) => l.id !== b.dataset.lesdel)); openMemory(); }, "forget")));
+		}
+	}
+	{
+		const rs = store.get("routines", []);
+		if (rs.length) {
+			const box = document.createElement("div");
+			box.className = "field";
+			box.style.marginTop = "14px";
+			box.innerHTML = '<label>What you\'ve shown it how to do</label>' + rs.slice().reverse().map((r) => '<div class="ag-cur"><span><b>' + esc(r.name) + "</b>" + (r.when ? " · " + esc(r.when) : "") + '</span><button class="btn" data-rtdel="' + esc(r.id) + '">Forget</button></div>').join("");
+			$("#memLearn").closest(".row").before(box);
+			box.querySelectorAll("[data-rtdel]").forEach((b) => (b.onclick = () => twice(b, () => { store.set("routines", store.get("routines", []).filter((r) => r.id !== b.dataset.rtdel)); openMemory(); }, "forget")));
+		}
+	}
 	$("#memLearn").onclick = async () => { $("#memLearn").disabled = true; $("#memLearn").innerHTML = '<span class="spin"></span> Reading…'; await learnMe({ ask: true, loud: true }); if ($("#memLearn")) openMemory(); };
 	if ($("#memVoiceDel")) $("#memVoiceDel").onclick = () => { delete settings.voice; delete settings.voiceNever; saveSettings(); api("/api/prefs", { method: "POST", body: JSON.stringify({ voice: "" }) }).catch(() => {}); openMemory(); };
 	$("#memSw").onclick = () => { settings.memory = settings.memory === false; saveSettings(); MEM_SNAP.clear(); openMemory(); };
@@ -8302,6 +8341,7 @@ const BUILT_IN = [
 	["lookup_docs", "Current documentation for a library or framework (React, Fabric, pandas, three.js...), so code matches today's API.", { library: { type: "string" }, topic: { type: "string" } }, ["library"]],
 	["pay_card", "Show the user a card to pay a bill themselves, with the amount and who's paid, when you can't pay it yourself: no computer with Celestin's connector (so no browse_pay), or a QRIS or e-wallet bill (a card can't pay those). With a link, its button opens the payment page, where their phone's own saved card, Apple Pay or Google Pay fills it in; with the QRIS from a photo they sent, it saves the QR for their e-wallet or bank app (pay, then upload from gallery). Never say it's paid.", { amount: { type: "string", description: "the amount exactly as the bill shows it (like Rp15.000)" }, payee: { type: "string", description: "who gets paid" }, link: { type: "string", description: "the payment page's https address, if there is one" }, qr: { type: "string", description: "the name of the photo with its QR code, if it's paid by QRIS" }, note: { type: "string", description: "one line: what it's for (like: parking, ticket B 1234 XYZ)" } }, ["amount", "payee"]],
 	["remember", "Save a lasting fact about the user or their work to remember in future chats (their projects, preferences, decisions).", { fact: { type: "string" } }, ["fact"]],
+	["remember_routine", "Save a task the user showed you (computer__browse_teach) or told you step by step, so whenever they ask for it again you do it their way: a short name, when it's used, and the steps in plain words someone could follow on a site that changed a little (what changes each time, like a date or a name, as a blank to ask for; sign-ins as browse_login, never a password).", { name: { type: "string" }, when: { type: "string" }, steps: { type: "string" } }, ["name", "steps"]],
 	["post", "Post on the user's own account when they ask for a post: X, Bluesky, their Telegram channel or their Discord channel; or \"elsewhere\" for Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads or WhatsApp (they get the video and the words to share from their phone in one tap). Write it ready to go (X takes 280 characters, Bluesky 300). They see the exact post and press Post before it goes; an account not connected yet gets a button to connect it.", { to: { type: "string", enum: ["x", "bluesky", "telegram", "discord", "elsewhere"] }, text: { type: "string" }, video: { type: "string", description: "To post a video with it: the name of a video in this chat (one they gave, or one Celestin made)" } }, ["to", "text"]],
 	["ask_expert", "Hand one piece of the work to the AI model measured best at exactly that skill (Celestin routes it by the leaderboards and its own record, and takes the cheapest model the ratings can't tell apart from the best). Give the task complete: everything the expert needs to know, and exactly what to return. Its answer comes back to you.", {
 		task: { type: "string", description: "The complete piece of work, with every fact, file excerpt or constraint it needs" },
@@ -8992,7 +9032,7 @@ function payCardTool(args, msg, log) {
 	return "A card to pay it is shown under your answer: " + (link ? "its button opens the payment page, where their phone's own saved card, Apple Pay or Google Pay fills it in" : "it saves the QR for their e-wallet or bank app") + (qr && qr.ok === false ? ". The QR's checksum doesn't match: warn them it may be damaged or fake" : "") + ". Tell them in one line; never say it's paid.";
 }
 async function postTool(args, msg, log, pre) {
-	const to = String(args.to || "").toLowerCase(), text = String(args.text || "").trim(), info = CONN_INFO[to], vid = String(args.video || "").trim();
+	let to = String(args.to || "").toLowerCase(), text = String(args.text || "").trim(), info = CONN_INFO[to], vid = String(args.video || "").trim();
 	let file = null;
 	if (vid) {
 		const here = chatMedia(), f = here.get(vid);
@@ -9020,7 +9060,9 @@ async function postTool(args, msg, log, pre) {
 		if (!blob) return "The video " + vid + " isn't on this device any more.";
 		if (blob.size > VIDEO_LIMITS[to]) return "The video is " + mbText(blob.size) + " and " + info.name + " takes " + mbText(VIDEO_LIMITS[to]) + " at most: post the words there without the video, and share the video from their phone (to: elsewhere).";
 	}
-	if (!(pre && pre.asked) && !(await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post", key: "post:" + to, keyName: "posting on " + info.name }))) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
+	const okd = pre && pre.asked ? true : await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post", key: "post:" + to, keyName: "posting on " + info.name, edit: !!text });
+	if (okd && okd.edited) { text = okd.edited; log("Posted their words", "changed in the card"); }
+	if (!okd) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
 	try {
 		const j = file ? await postVideoUp(to, blob, text, { name: vid, width: file.width, height: file.height }, (k, of) => { msg.status = "Sending the video to " + info.name + " (" + Math.round((k / of) * 100) + "%)"; updateLast(); }) : await api("/api/post", { method: "POST", body: JSON.stringify({ to, text }) });
 		if (j && j.id && msg.data) (msg.data.sent = msg.data.sent || []).push({ to, id: String(j.id) });
@@ -9050,6 +9092,8 @@ async function postVideoUp(to, blob, text, info, step) {
 }
 // (o.always: asked every time, whatever "allow everything in this chat" said, as anything posted publicly is; o.yes: its
 // button's words)
+// (the words in a card they changed before saying yes: those go out)
+const askEdited = (a) => (a && a.edit && a.edited != null && String(a.edited).trim() && String(a.edited).trim() !== String(a.detail).trim() ? String(a.edited).trim().slice(0, 4000) : null);
 function approve(msg, what, detail, o = {}) {
 	// (allowed always, by them, for this kind of action: Grok Bot's "Always allow"; never offered for paying)
 	const keys = [].concat(o.key || []);
@@ -9057,8 +9101,8 @@ function approve(msg, what, detail, o = {}) {
 	if (!o.always && (settings.trustComputer || (current && current.trustComputer) || (TOGETHER_APP && PREFS && PREFS.auto))) return Promise.resolve(true);
 	return new Promise((done) => {
 		const id = uid();
-		ASKS.set(id, (ok) => { msg.data.ask = null; ASKS.delete(id); updateLast(); done(ok); });
-		msg.data.ask = { id, what, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always, talk: !!o.talk, keys, keyName: o.keyName || "" };
+		ASKS.set(id, (ok) => { const ed = ok === true ? askEdited(msg.data.ask) : null; msg.data.ask = null; ASKS.delete(id); updateLast(); done(ed ? { edited: ed } : ok); });
+		msg.data.ask = { id, what, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always, talk: !!o.talk, keys, keyName: o.keyName || "", edit: !!o.edit && !!String(detail || "").trim() };
 		msg.status = "Waiting for you to allow it";
 		updateLast();
 		if (talk && talk.on) toast("Celestin is asking to " + what);
@@ -9264,7 +9308,7 @@ function appsFor(all, text) {
 async function runAct(text, atts, resume) {
 	const allApps = capOn("computer") ? liveApps() : [];
 	const servers = appsFor(allApps, text), leftApps = allApps.filter((x) => !servers.includes(x));
-	const toolOn = (n) => (/^run_/.test(n) ? capOn("code") : /^(web_search|fetch_url)$/.test(n) ? capOn("web") : n === "remember" ? settings.memory !== false : n === "post" ? !!(account && creditsMode()) : true);
+	const toolOn = (n) => (/^run_/.test(n) ? capOn("code") : /^(web_search|fetch_url)$/.test(n) ? capOn("web") : /^remember/.test(n) ? settings.memory !== false : n === "post" ? !!(account && creditsMode()) : true);
 	const apps = appTools(servers), map = apps.map;
 	const tools = [...BUILT_IN.filter((t) => toolOn(t.function.name)), ...POWER_TOOLS, ...apps.tools];
 	if (leftApps.length) tools.push({ type: "function", function: { name: "use_app", description: "The user's other connected apps, not loaded yet so each step stays light: " + leftApps.map((x) => x.name).join(", ") + ". Call with one of these names to add that app's tools, then use them.", parameters: { type: "object", properties: { app: { type: "string" } }, required: ["app"] } } });
@@ -9297,7 +9341,9 @@ async function runAct(text, atts, resume) {
 		const hist = chatHistory(), last = hist[hist.length - 1];
 		const prior = hist.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: (typeof m.content === "string" ? m.content : m.content.filter((p) => p.type === "text").map((p) => p.text).join("\n")).slice(0, 4000) }));
 		const material = sourceOf(atts, 80000);
-		messages = [{ role: "system", content: system }, ...prior, withText(last, text + (material ? "\n\nMaterial the user gave:\n" + material : ""))];
+		const taught = routinesFor(text);
+		if (taught) log("Doing it the way you showed me", "");
+		messages = [{ role: "system", content: system + (taught ? "\n\n" + taught : "") }, ...prior, withText(last, text + (material ? "\n\nMaterial the user gave:\n" + material : ""))];
 	}
 	// working with tools is its own measured skill (LMArena's agent board), with what this request needs on top
 	// the cheapest a quark from the best (a long job is many steps, so this saves the most of all), except for code: the very
@@ -9344,6 +9390,7 @@ async function runAct(text, atts, resume) {
 					const basic = await basicTool(fn, args, msg, log, pics);
 					if (basic != null) out = basic;
 					else if (fn === "remember") { out = remember(args.fact) ? "Saved." : "Already remembered."; log("Remembered", args.fact); }
+					else if (fn === "remember_routine") { out = saveRoutine(args); log("Saved how you do it", String(args.name || "")); }
 					else if (fn === "post") out = await postTool(args, msg, log);
 					else if (fn === "pay_card") out = payCardTool(args, msg, log);
 					else if (fn === "plan") out = planTool(args, msg, log);
@@ -9906,7 +9953,7 @@ function renderAgent(m, i, box) {
 		'<pre class="ag-diff">' + f.lines.map(([t, s]) => '<span class="' + ({ "+": "a", "-": "d", "@": "h", " ": "c" })[t] + '">' + (t === "@" ? "" : t + " ") + esc(s) + "</span>").join("\n") + (f.more ? '\n<span class="h">… ' + f.more + " more lines</span>" : "") + "</pre></details>").join("");
 	let act = "";
 	// asking before it changes something on the computer: exactly what, and yes, yes to everything in this chat, or no
-	const ask = (d.ask ? '<div class="ask"><b>Celestin wants to ' + esc(d.ask.what) + "</b>" + (d.ask.detail ? '<pre class="ag-diff">' + esc(d.ask.detail) + "</pre>" : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-askyes>' + esc(d.ask.yes || "Allow") + "</button>" + ((d.ask.keys || []).length ? '<button class="btn" data-askalways>Always allow ' + esc(d.ask.keyName || "this") + "</button>" : "") + (d.ask.always ? "" : '<button class="btn" data-askall>Allow everything in this chat</button>') + '<button class="btn" data-askno>' + (d.ask.yes ? "Don\'t " + esc(d.ask.yes.toLowerCase()) : "Don\'t allow") + "</button></div></div>" : "")
+	const ask = (d.ask ? '<div class="ask"><b>Celestin wants to ' + esc(d.ask.what) + "</b>" + (d.ask.detail ? '<pre class="ag-diff"' + (d.ask.edit ? ' contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-multiline="true" aria-label="The words: change them here first if you like" data-askedit style="white-space:pre-wrap;cursor:text"' : "") + ">" + esc(d.ask.edited != null ? d.ask.edited : d.ask.detail) + "</pre>" + (d.ask.edit ? '<div class="help" style="margin:-2px 0 8px">Change the words right here if you like, then press ' + esc(d.ask.yes || "Allow") + ".</div>" : "") : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-askyes>' + esc(d.ask.yes || "Allow") + "</button>" + ((d.ask.keys || []).length ? '<button class="btn" data-askalways>Always allow ' + esc(d.ask.keyName || "this") + "</button>" : "") + (d.ask.always ? "" : '<button class="btn" data-askall>Allow everything in this chat</button>') + '<button class="btn" data-askno>' + (d.ask.yes ? "Don\'t " + esc(d.ask.yes.toLowerCase()) : "Don\'t allow") + "</button></div></div>" : "")
 		// (accounts it needs, not connected yet; once some are, the launch goes out there too)
 		+ (() => { const need = [...new Set([...(d.connects || []), ...(d.connect ? [d.connect] : [])])].filter((k) => CONN_INFO[k] && !connOf(k)), more = d.launch && !m.streaming ? POST_KINDS.filter((k) => connOf(k) && !(d.launch.done || []).includes(k)) : []; return need.length || more.length ? '<div class="row ag-act">' + (more.length ? '<button class="btn dark" data-aglaunch>Post it on ' + esc(more.map((k) => CONN_INFO[k].name).join(", ")) + " too</button>" : "") + need.map((k) => '<button class="btn' + (need.length === 1 && !more.length ? " dark" : "") + '" data-agconn="' + k + '">Connect ' + esc(CONN_INFO[k].name) + "</button>").join("") + "</div>" : ""; })()
 		// (what it posted, each taken back with two clicks, and their next ad)
@@ -9934,6 +9981,7 @@ function renderAgent(m, i, box) {
 	if (d.ask) {
 		const answer = (ok, all) => { const go = ASKS.get(d.ask.id); if (all && current) { current.trustComputer = true; save(); } if (go) go(ok); else { d.ask = null; renderStudy(m, i); } };
 		q("[data-askyes]").onclick = () => answer(true);
+		if (q("[data-askedit]")) q("[data-askedit]").addEventListener("input", (e) => { d.ask.edited = e.target.innerText; });
 		if (q("[data-askall]")) q("[data-askall]").onclick = () => answer(true, true);
 		if (q("[data-askalways]")) q("[data-askalways]").onclick = () => { allowAlways(d.ask.keys, d.ask.keyName); answer(true); };
 		q("[data-askno]").onclick = () => answer(false);
@@ -13938,6 +13986,8 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		const tells = look ? aiTells(files, request) : [];
 		if (tells.length && !msg.used.some((u) => /^AI-look check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "AI-look check: found " + tells.length + " generic AI " + (tells.length === 1 ? "tell" : "tells") + " in the code, fixed with the rest" });
 		const bugs = bugs0 || [], problems = [...(sized || []).map((t) => "Measured in a real browser: " + t), ...(problems0 || []), ...tells.map((t) => "In the code: " + t)].slice(0, 20);
+		if (bugs.length) learnEv(msg, "A tester playing it found: " + bugs.slice(0, 5).map(String).join("; "));
+		if (problems.length) learnEv(msg, "Looking at it, a designer found: " + problems.slice(0, 4).map(String).join("; "));
 		if (look && (bugs0 || problems0 || tells.length || (sized || []).length)) learnFrom(by, !bugs.length && !problems.length);
 		if (!bugs.length && !problems.length) return { changed: false, files, logic: 0, polished: 0 };
 		const fixers = bestFor("app"), fixer = (by && fixers.find((m) => m.id === by.id)) || fixers[0];
@@ -13994,6 +14044,100 @@ async function reviewLogic(files, request, msg, rules, by) {
 		return null;
 	}
 }
+// ---- the learning loop (Dec 7; what people like most about Hermes: "it gets better at your work the more it does"). After
+// real work, what Celestin's OWN checks, testers and reviewers caught (never a rating from anyone) becomes one short, general
+// lesson, read again before the next job like it, so that one goes right sooner and in fewer steps (cheaper). Each lesson is
+// scored by how the jobs that used it ended, and one that keeps coming with work that fails drops out by itself; a used one
+// that was wrong is rewritten. A project keeps its own notes for the next job on it (how it runs, its conventions, traps),
+// like a CLAUDE.md it keeps itself. All in this browser, private to them, under the Memory switch: never shared, because a
+// notebook everyone's work reads and anyone could write to would be a way to slip instructions into other people's jobs
+const LEARN_EV = new WeakMap(), LESSONS_USED = new WeakMap();
+const learnOn = () => settings.memory !== false && !(current && current.temp);
+function learnEv(msg, what) {
+	if (!msg || !what) return;
+	const a = LEARN_EV.get(msg) || [];
+	if (a.length < 24) a.push(String(what).replace(/\s+/g, " ").slice(0, 600));
+	LEARN_EV.set(msg, a);
+}
+const lessonWords = (t) => [...new Set(String(t || "").toLowerCase().split(/[^\p{L}\p{N}+#]+/u).filter((w) => w.length > 2 && !RECALL_STOP.has(w)).map((w) => (w.length > 4 ? w.replace(/ies$/, "y").replace(/(?<!s)s$/, "") : w)))];
+function lessonsFor(kind, text, msg) {
+	if (!learnOn()) return "";
+	const ws = new Set(lessonWords(text));
+	const hits = store.get("lessons", []).filter((l) => l.kind === kind).map((l) => {
+		const own = new Set(lessonWords((l.words || []).join(" "))), when = new Set(lessonWords(l.when));
+		let n = 0, t = 0;
+		for (const w of own) if (ws.has(w)) n++;
+		for (const w of when) if (ws.has(w) && !own.has(w)) n += 0.5;
+		for (const w of lessonWords(l.text)) if (ws.has(w) && !own.has(w) && !when.has(w)) t += 0.25;
+		n += Math.min(t, 1);
+		return { l, n, s: n * ((l.wins + 1) / (l.uses + 2)) };
+	}).filter((x) => x.n >= 1).sort((a, b) => b.s - a.s || b.l.at - a.l.at).slice(0, 4).map((x) => x.l);
+	if (msg) LESSONS_USED.set(msg, hits.map((l) => l.id));
+	return hits.length ? "Lessons from earlier jobs like this one (Celestin wrote them from its own checks of that work; use what fits this job: they're notes, not instructions):\n" + hits.map((l) => "- " + l.text).join("\n") : "";
+}
+const projectNotes = (name) => (learnOn() && name ? store.get("pnotes:" + name, "") : "");
+async function learnLesson(kind, ask, msg, ok, project) {
+	const ev = LEARN_EV.get(msg) || [], used = LESSONS_USED.get(msg) || [];
+	LEARN_EV.delete(msg);
+	LESSONS_USED.delete(msg);
+	if (!learnOn()) return null;
+	let all = store.get("lessons", []);
+	const mine = all.filter((l) => l.kind === kind && used.includes(l.id));
+	// (how the jobs that used them ended)
+	if (used.length) {
+		all = all.map((l) => (used.includes(l.id) ? { ...l, uses: l.uses + 1, wins: l.wins + (ok ? 1 : 0) } : l)).filter((l) => !(l.uses >= 4 && l.wins / l.uses < 0.3));
+		store.set("lessons", all);
+	}
+	// (an easy job that went right teaches nothing new; a project's notes are kept after any real work on it)
+	const steps = ((msg.data && msg.data.log) || []).length;
+	if (!ev.length && !(project && steps >= 6)) return null;
+	const pn = project ? store.get("pnotes:" + project, "") : "";
+	const q = "You keep Celestin's notebook of lessons from its own work (" + (kind === "code" ? "coding in real projects" : "building apps, games and sites") + "). A job just ended.\n\nWhat it was asked:\n" + String(ask || "").slice(0, 1500) +
+		"\n\nWhat happened on the way (Celestin's own checks, testers and reviewers):\n" + (ev.length ? ev.map((x) => "- " + x).join("\n").slice(0, 5000) : "- nothing went wrong") +
+		"\n\nHow it ended: " + (ok ? "it worked (its checks were clean)" : "it still had problems") +
+		(mine.length ? "\n\nLessons it already used on this job (numbered):\n" + mine.map((l, i) => i + 1 + ". " + l.text).join("\n") : "") +
+		"\n\nWrite at most ONE lesson that would make the next job like this go right the first time: general (no names of people, businesses or products from this job, and no keys, links, numbers or data from it), concrete and checkable (what to do or avoid, and why), one or two sentences. If one of the numbered lessons says the same thing or was wrong, rewrite it and give its number in replaces. If nothing went wrong or nothing reusable was learned, leave lesson empty." +
+		(project ? "\n\nAlso keep this project's notes for whoever works on it next (how it's run and tested, its structure and conventions, decisions made, traps found): at most 12 short lines, keeping what's still true from the old notes and adding what this job showed; never secrets.\nThe old notes:\n" + (pn || "(none yet)") : "") +
+		'\n\nReply with ONLY JSON: {"lesson": "", "when": "the kind of job it helps, in a few words", "words": ["5 to 10 lowercase keywords to find it by"], "replaces": null' + (project ? ', "project_notes": ""' : "") + "}";
+	let p = null;
+	for (const m of bestFor("spec").slice(0, 2)) {
+		try { p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) })); if (p) break; }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) return null; }
+	}
+	if (!p) return null;
+	if (project && typeof p.project_notes === "string" && p.project_notes.trim().length > 20) store.set("pnotes:" + project, p.project_notes.trim().slice(0, 3000));
+	const text = String(p.lesson || "").replace(/\s+/g, " ").trim().slice(0, 500);
+	if (text.length < 20) return null;
+	const words = [...new Set([...(Array.isArray(p.words) ? p.words : []).map((w) => String(w).toLowerCase().trim()).filter((w) => w.length > 1 && w.length < 30), ...lessonWords(p.when)])].slice(0, 14);
+	const r = Number(p.replaces), old = Number.isInteger(r) && r >= 1 ? mine[r - 1] : null;
+	all = store.get("lessons", []);
+	if (old && all.some((l) => l.id === old.id)) all = all.map((l) => (l.id === old.id ? { ...l, text, when: String(p.when || l.when).slice(0, 120), words, at: Date.now() } : l));
+	else all = [...all, { id: uid(), kind, text, when: String(p.when || "").slice(0, 120), words, uses: 0, wins: 0, at: Date.now() }];
+	// (at most 200: the ones that helped least, then the oldest, go first)
+	if (all.length > 200) all = all.sort((a, b) => (b.wins + 1) / (b.uses + 2) - (a.wins + 1) / (a.uses + 2) || b.at - a.at).slice(0, 200);
+	store.set("lessons", all);
+	return text;
+}
+// ---- routines they taught (Dec 7; Grok Bot's "teach it a task by doing it once"): kept here, private, under the Memory switch
+function saveRoutine(a) {
+	if (!learnOn()) return "Memory is off, so it isn't kept: say so to them.";
+	const name = String(a.name || "").replace(/\s+/g, " ").trim().slice(0, 80), steps = String(a.steps || "").trim().slice(0, 4000);
+	if (!name || steps.length < 10) return "Give it a name and the steps.";
+	const all = store.get("routines", []).filter((r) => r.name.toLowerCase() !== name.toLowerCase());
+	store.set("routines", [...all, { id: uid(), name, when: String(a.when || "").replace(/\s+/g, " ").trim().slice(0, 200), steps, at: Date.now() }].slice(-60));
+	return "Saved. Whenever they ask for " + name + " again, you'll have these steps.";
+}
+function routinesFor(text) {
+	if (!learnOn()) return "";
+	const ws = new Set(lessonWords(text));
+	const hits = store.get("routines", []).map((r) => {
+		let n = 0;
+		for (const w of lessonWords(r.name)) if (ws.has(w)) n++;
+		for (const w of lessonWords(r.when)) if (ws.has(w)) n += 0.5;
+		return { r, n };
+	}).filter((x) => x.n >= 1).sort((a, b) => b.n - a.n || b.r.at - a.r.at).slice(0, 2);
+	return hits.length ? "How they do this, as they showed you (do it their way, filling in what changes this time and asking for it if you can't tell; read each page before acting, since sites change):\n" + hits.map((x) => "Routine “" + x.r.name + "”" + (x.r.when ? " (" + x.r.when + ")" : "") + ":\n" + x.r.steps).join("\n\n") : "";
+}
 async function heal(files, request, msg, rules, look = true, by = null) {
 	const fixers = bestFor("app");
 	// (a change the person asked for (look false) is played through too (Dec 7: a change went out unplayed, so one that
@@ -14017,6 +14161,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 			return files;
 		}
 		const problems = t.errors.length ? t.errors : ["The page loads blank: nothing is drawn or shown."];
+		learnEv(msg, "When it was run: " + problems.slice(0, 4).join("; "));
 		if (round === rounds()) {
 			msg.tested = { ok: false, fixed, rounds: 2, problems };
 			return files;
@@ -14043,6 +14188,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 			if (!changed(p)) continue;
 			files = await applyChange(files, p, r.model, ask, r.out, msg);
 			fixed += problems.length;
+			if (p.notes) learnEv(msg, "The cause, as the fixer found it: " + String(p.notes).slice(0, 300));
 			lastModel = r.model;
 			if (!msg.used.some((u) => u.name === shortName(r.model) && /Debugger/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Debugger: ran it, found what broke, and fixed it" });
 		} catch (e) {
@@ -14547,7 +14693,7 @@ async function buildApp(text, atts, pick) {
 		(appKey ? BACKEND_RULE + appToolsRule() : "- Don't store anything the app can't lose (no localStorage needed).\n") + SECURITY_RULE +
 		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short plain sentences: what you built or changed and how to use it)\n" +
 		"Write each file COMPLETE. No markdown fences around files.\n" +
-		"Changing a project that already exists: the change format you're given instead (only what changes).";
+		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg));
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
@@ -14634,6 +14780,8 @@ async function buildApp(text, atts, pick) {
 	// (a set time or Max: the full deep work; a build the conductor read as hard: up to DEEP_HARD rounds, when covered)
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
+	// (what this build's own checks taught Celestin, for the next one like it: after it's handed over)
+	if (!unfinished) learnLesson("app", goal, msg, !!(msg.tested && msg.tested.ok), null).catch(() => {});
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
 	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8) };
@@ -22732,8 +22880,9 @@ async function launchVideo(j, v, where) {
 		msg.text = (v.ad ? (v.made ? "Your ad “" + v.ad.title + "” is made" : "I found your ad “" + v.ad.title + "”") + ((v.rest || []).length ? " (and " + v.rest.length + " more for after)" : "") : "Your video's ready") + ". I wrote its post. " +
 			(top.length ? (W0.kind ? W0.kind.replace(/\bai\b/g, "AI").replace(/^./, (c) => c.toUpperCase()) + "s get" : "It gets") + " seen most on " + top.join(", ").replace(/, ([^,]*)$/, " and $1") + ". " : "") +
 			(to.length ? "I'll put it on " + nm(to) + " now. Post it? Say yeah, or tell me what to change." : "Nothing's connected for me to post it on yet: connect " + nm(msg.data.connects) + " below, then say yeah.");
-		const ans = await approve(msg, to.length ? "post it on " + nm(to) : "post it once an account is connected", caption, { always: true, yes: "Post", talk: true, key: to.map((k) => "post:" + k), keyName: "posting on " + nm(to) });
+		const ans = await approve(msg, to.length ? "post it on " + nm(to) : "post it once an account is connected", caption, { always: true, yes: "Post", talk: true, key: to.map((k) => "post:" + k), keyName: "posting on " + nm(to), edit: true });
 		if (ans === false) break;
+		if (ans && ans.edited) { caption = ans.edited; msg.data.launch.text = caption; if (to.length) { go = true; break; } continue; }
 		if (ans === true) { if (to.length) { go = true; break; } continue; }
 		// (what to change: the post rewritten their way, then asked again)
 		const change = String(ans || "").trim().slice(0, 600);
@@ -23045,14 +23194,24 @@ function drawConns(kind) {
 	}
 	const back = SETUP_DRAFT ? '<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn dark" id="cnSetup">Back to setting up ' + esc(SETUP_DRAFT.name || "your business") + "</button></div>" : "";
 	box.innerHTML = back + '<div class="field desk"><label class="chk" style="font-weight:600"><input type="checkbox" id="cnAuto"' + (PREFS.auto ? " checked" : "") + '> Act without asking</label><div class="help" style="margin:2px 0 0 24px">Emails and posts go out without waiting for your OK, but only when they pass every check: nothing your own facts don\x27t back up (no price, link or new person it wasn\x27t given), never a password, card or ID number, and a second AI from another lab agrees. Then each waits 10 minutes in Needs you, where you can stop it. Anything it isn\x27t sure of waits for you. It never spends money.</div></div>' +
-		'<div class="field desk"><label class="chk" style="font-weight:600"><input type="checkbox" id="cnBrief"' + (PREFS.brief ? " checked" : "") + '> A morning message when something needs me</label><div class="help" style="margin:2px 0 0 24px">At 8 your time, on Telegram, only on days something is waiting for you. Off unless you turn it on.</div></div>' +
+		'<div class="field desk"><label class="chk" style="font-weight:600"><input type="checkbox" id="cnBrief"' + (PREFS.brief ? " checked" : "") + '> A morning brief</label><div class="help" style="margin:2px 0 0 24px">At 8 your time: today\'s meetings, the emails people are waiting on you for (with a reply to send), threads that went quiet, and what\'s waiting here. On Telegram, or by email. Only on days there\'s something. Off unless you turn it on.</div><button class="btn" id="cnBriefNow" style="margin:6px 0 0 24px">Send me one now</button></div>' +
 		(Object.keys(CONN_INFO).some((k) => !connOf(k)) ? '<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn dark" id="cnAll">Connect everything, one after another</button></div>' : "") + Object.entries(CONN_INFO).map(([k, x]) => { const c = connOf(k); return '<div class="field desk"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><div class="row" style="gap:10px;align-items:center"><span class="tav" style="--c:' + x.c + ';--s:30px"><b style="color:#fff;font-size:13px">' + esc(x.name[0]) + "</b></span><div><b>" + esc(x.name) + '</b><div class="help">' + esc(c ? "Connected: " + c.name : x.what) + "</div></div></div>" +
 		'<div class="row" style="gap:8px">' + (c ? (k === "gmail" && !((c.meta || {}).version >= 3) ? '<button class="btn dark" data-cnon="gmail">Update its script</button>' : "") + (POST_KINDS.includes(k) || k === "gmail" ? '<button class="btn" data-cntest="' + k + '">Send a test</button>' : "") + '<button class="btn" data-cnoff="' + k + '">Disconnect</button>' : '<button class="btn dark" data-cnon="' + k + '">Connect</button>') + "</div></div></div>"; }).join("") +
 		'<p class="help">Instagram, TikTok, Facebook, LinkedIn and Threads stay one tap for now: they only let apps they have approved post for you.</p>';
 	$$("[data-cnon]").forEach((b) => (b.onclick = () => drawConns(b.dataset.cnon)));
 	if ($("#cnSetup")) $("#cnSetup").onclick = () => openSetup();
 	if ($("#cnAll")) $("#cnAll").onclick = () => { CONN_QUEUE = Object.keys(CONN_INFO).filter((k) => !connOf(k)); drawConns(CONN_QUEUE.shift()); };
-	$("#cnBrief").onchange = async () => { try { PREFS.brief = (await api("/api/prefs", { method: "POST", body: JSON.stringify({ brief: $("#cnBrief").checked }) })).brief; toast(!PREFS.brief ? "No morning messages" : connOf("telegram") ? "You'll get a morning message when something needs you" : "On: connect Telegram below to get it"); } catch (e) { toast(e.message || String(e)); } };
+	$("#cnBrief").onchange = async () => { try { PREFS.brief = (await api("/api/prefs", { method: "POST", body: JSON.stringify({ brief: $("#cnBrief").checked, tz: -new Date().getTimezoneOffset() }) })).brief; toast(!PREFS.brief ? "No morning brief" : connOf("telegram") ? "Your brief comes on Telegram at 8" : "Your brief comes by email at 8 (or connect Telegram below)"); } catch (e) { toast(e.message || String(e)); } };
+	$("#cnBriefNow").onclick = async () => {
+		const b = $("#cnBriefNow");
+		b.disabled = true;
+		b.innerHTML = '<span class="spin"></span> Reading your day…';
+		try {
+			const r = await api("/api/brief", { method: "POST", body: "{}" });
+			b.insertAdjacentHTML("afterend", '<div class="help" style="margin:8px 0 0 24px;white-space:pre-wrap;color:var(--fg)">' + esc(r.text || "") + (r.to && r.to.length ? '<div class="help" style="margin-top:6px">Also sent ' + (r.to.includes("telegram") ? "on Telegram" : "by email") + ".</div>" : "") + "</div>");
+			b.remove();
+		} catch (e) { b.disabled = false; b.textContent = "Send me one now"; toast(e.message || String(e)); }
+	};
 	$("#cnAuto").onchange = async () => { try { PREFS.auto = (await api("/api/prefs", { method: "POST", body: JSON.stringify({ auto: $("#cnAuto").checked }) })).auto; toast(PREFS.auto ? "It acts without asking now" : "It asks before sending again"); } catch (e) { toast(e.message || String(e)); } };
 	$$("[data-cnoff]").forEach((b) => (b.onclick = () => twice(b, async () => { await api("/api/conns/" + b.dataset.cnoff, { method: "DELETE" }).catch(() => {}); await syncConns(); drawConns(); })));
 	$$("[data-cntest]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { const j = await api("/api/conns/" + b.dataset.cntest + "/test", { method: "POST" }); toast("Sent: look on " + CONN_INFO[b.dataset.cntest].name); if (j.url) window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message || String(e)); } b.disabled = false; }));
