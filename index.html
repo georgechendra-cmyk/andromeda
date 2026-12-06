@@ -6610,7 +6610,7 @@ const AGENT_W = { "agent:overall": 0.3, "agent_outcome:overall": 0.12, "agent_ho
 // the project at a glance for the engineer's first message: whole when it's small (about 30,000 characters of text), else
 // the map of its code; a GitHub repo only from the files already fetched (never a burst of reads to show it)
 const GLANCE_CODE = /\.(py|pyi|m?js|cjs|tsx?|jsx|go|rs|java|cs|kt|kts|swift|c|cc|cpp|cxx|h|hh|hpp|rb|php|lua|sh|bash|scala|dart|groovy)$/i;
-async function projectGlance(paths, P, ask) {
+async function projectGlance(paths, P, ask, mapOnly) {
 	const named = new Set(String(ask || "").match(/[A-Za-z_$][\w$]{2,}/g) || []);
 	const skip = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock)$/;
 	const pick = paths.filter((p) => PROJ_TEXT.test(p) && !NOT_RUN_DIRS.test(p) && !/(^|\/)\.git\//.test(p) && !skip.test(p) && !(P.files.get(p)?.size > 200000) && (P.kind !== "github" || P.cache.has(p)));
@@ -6625,7 +6625,7 @@ async function projectGlance(paths, P, ask) {
 		if (total > 600000) break;
 	}
 	if (!texts.length) return "";
-	if (total <= 30000) return "The project's files as they are now (no need to read these first; read a file again after you change it):\n" + texts.map(([p, t]) => "=== " + p + " ===\n" + t).join("\n");
+	if (total <= 30000 && !mapOnly) return "The project's files as they are now (no need to read these first; read a file again after you change it):\n" + texts.map(([p, t]) => "=== " + p + " ===\n" + t).join("\n");
 	const lines = [];
 	let size = 0;
 	for (const [p, t] of texts) {
@@ -6661,7 +6661,7 @@ async function runAgent(text, atts) {
 	const about = system.slice(AGENT_RULES.length);
 	// (what's in it, so the first turns aren't spent reading: the engineer's own, never the tester's or the team's, who
 	// start after files have changed)
-	try { const g = await projectGlance(paths, P, text); if (g) system += "\n\n" + g; } catch {}
+	try { const g = await projectGlance(paths, P, text); if (g) { system += "\n\n" + g; if (/^The project's files as they are now/.test(g)) run.glance = g; } } catch {}
 	// (what its own checks taught it on earlier jobs like this, and its own notes on this project: the learning loop)
 	{
 		const pn = projectNotes(P.name), ls = lessonsFor("code", text, msg);
@@ -6853,6 +6853,13 @@ async function runAgent(text, atts) {
 					if (!r.ok) learnEv(msg, "Its own check after a step found: " + String(r.text).slice(0, 500));
 					log("Checked the code", r.ok ? "no problems found" + (tests ? " · " + tests : "") : r.count + " problem" + (r.count > 1 ? "s" : ""), !r.ok);
 				}
+			}
+			// (the copy of the whole project from the start, once files change: out of date, and re-sent with every paid step;
+			// swapped for the code map, a fraction of the size)
+			if (run.glance && run.before.size && calls.some((c) => /^(edit_file|write_file|append_file|delete_file|team)$/.test(c.function?.name || "")) && typeof messages[0].content === "string" && messages[0].content.includes(run.glance)) {
+				const map = await projectGlance(projectPaths(), P, text, true).catch(() => "");
+				messages[0].content = messages[0].content.replace(run.glance, () => "(The copy of the project's files you were given at the start was taken out once you began changing them: it was out of date. Read a file again (read_file, read_function, outline) when you need it.)" + (map ? "\n\n" + map : ""));
+				run.glance = null;
 			}
 			if (cutNote) messages.push({ role: "user", content: cutNote });
 			if (pics.length) shots = pics.slice(-3);
