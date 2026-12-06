@@ -22147,7 +22147,7 @@ async function hireAgent(s, about, text) {
 }
 // the hire screen: its name, its job (or one of the common ones), Hire. It plans its own work from the job and starts
 function drawHire(box) {
-	const jobs = ["Head of ads", "Social media manager", "Customer support", "Sales follow-up", "Researcher", "News scout"];
+	const jobs = ["Chief of staff", "Head of ads", "Social media manager", "Customer support", "Sales follow-up", "Researcher", "News scout"];
 	box.innerHTML = '<div class="field"><label for="hiName">Its name</label><input class="inp" id="hiName" maxlength="60" placeholder="Max" autocomplete="off"></div>'
 		+ '<div class="field"><label for="hiJob">Its job</label><input class="inp" id="hiJob" maxlength="300" placeholder="Head of ads" autocomplete="off"></div>'
 		+ '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' + jobs.map((j) => '<button class="btn" data-hijob="' + esc(j) + '" style="font-size:12.5px">' + esc(j) + "</button>").join("") + "</div>"
