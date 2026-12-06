@@ -9117,6 +9117,21 @@ const LONG_MAX_MS = 24 * 3600e3, LONG_ROUNDS = 12, LONG_WRAP_STEPS = 12;
 const LONG_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, half: 0.5, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, setengah: 0.5 };
 const LONG_RE = /\b(?:(?:work|keep (?:going|working|at it)|continue|go on|kerjakan|kerja)\b[^.!?\n]{0,30}?\b(?:for|selama)|spend|take|selama)\s+(?:about |around |up to |at least |roughly |sekitar )?(\d+(?:[.,]\d+)?|half an?|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|setengah|satu|dua|tiga|empat|lima)\s*(hours?|hrs?|h|minutes?|mins?|jam|menit|days?|hari|weeks?|minggu|months?|bulan)\b/i;
 // { ms } for a set time (0: "all the time it needs", until the reviewer has nothing big left), or null
+// ---- a budget in money (Dec 7, the owner: "code better with more time and money, WAY better"; GTA 5 looks for $1, GTA 6 for
+// $2): "spend $5 on it", "budget 50k", "habiskan Rp100.000": the work goes on, round after round of a critic playing it
+// and a builder making it better, until that's spent or nothing big is left, the way a set time does
+const MONEY_RE = /\b(?:spend|budget(?: of)?|invest|habiskan|anggaran|modal)\s+(?:up to |about |around |of |sampai |sekitar )?(?:(?:\$|usd\s?)(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s?(?:dollars?|usd|bucks)\b|rp\.?\s?(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s?(k|rb|ribu)\b)?|(\d+(?:[.,]\d+)?)\s?(k|rb|ribu)\b)/i;
+const MONEY_FOR_RE = /\bfor (?:\$\s?(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s?(?:dollars?|bucks)\b)/i;
+function moneyOf(text) {
+	const t = String(text || ""), num = (x) => parseFloat(String(x).replace(",", "."));
+	let m = t.match(MONEY_RE), usd = 0;
+	if (m) usd = m[1] || m[2] ? num(m[1] || m[2]) : m[3] ? (parseFloat(m[3].replace(/[.,]/g, "")) * (m[4] ? 1000 : 1)) / 16000 : m[5] ? (num(m[5]) * 1000) / 16000 : 0;
+	// ("a GTA for $2": a price only when nothing in it is sold or priced)
+	else if ((m = t.match(MONEY_FOR_RE)) && !/\b(prices?|costs?|sells?|selling|sold|shop|store|items?|menu|harga|jual|tickets?|subscriptions?|plans?|buy|checkout|cart)\b/i.test(t)) usd = num(m[1] || m[2]);
+	return usd >= 0.05 && usd <= 500 ? usd : 0;
+}
+// (the budget in what the run counts: credits, at what a credit costs the person, the owner's own at what it costs them)
+const budgetCredits = (usd) => (creditsMode() ? (me && me.owner ? (usd * 16000) / OWNER_RP_PER_CREDIT : usd / creditUsd()) : usd);
 function longRunOf(text) {
 	const t = String(text || ""), m = t.match(LONG_RE);
 	if (m) {
@@ -9126,7 +9141,8 @@ function longRunOf(text) {
 		// (one run goes up to LONG_MAX_MS: asked is what they asked for, said back to them when it's more)
 		if (ms >= 60e3) return { ms: Math.min(ms, LONG_MAX_MS), asked: ms };
 	}
-	return deepWanted(t) ? { ms: 0 } : null;
+	const usd = moneyOf(t);
+	return usd ? { ms: 0, money: usd } : deepWanted(t) ? { ms: 0 } : null;
 }
 // What a long run will likely cost, from the models the routing would use for it: building (an app made better round
 // after round: about a build's worth each round, about 12 rounds an hour, or DEEP_ROUNDS with no set time) or working
@@ -9139,6 +9155,7 @@ function longEstimate(way, lr) {
 		if (!b) return null;
 		const round = appCredits(b, speed() === "max" ? undefined : "xhigh", 8000, 15000) * 1.15;
 		const rounds = lr.ms ? Math.min(60, Math.max(1, Math.round(lr.ms / LONG_ROUND_MS))) : DEEP_ROUNDS;
+		if (lr.money) { const cap = budgetCredits(lr.money); return { lo: Math.round(Math.min(cap, round * 2)), hi: Math.round(cap), by: b }; }
 		return { lo: Math.round(round * Math.max(1, Math.round(rounds / 3))), hi: Math.round(round * rounds), by: b };
 	}
 	const m = bestFirst(arenaRank("code", { "agent:overall": 0.3, "text:coding": 0.7 }))[0];
@@ -9154,7 +9171,7 @@ function confirmLong(way, text) {
 		const owner = !!(me && me.owner), have = me && !me.owner ? me.credits : null;
 		// (an app is made better in rounds, at most 60 however long it's given: said, so a day isn't promised when it's done sooner)
 		const capped = way === "app" && lr.ms > 60 * LONG_ROUND_MS;
-		const when = lr.ms ? "for " + (capped ? "up to " : "about ") + longMins(lr.ms) + (lr.ms >= 3 * 3600e3 ? " (until " + new Date(Date.now() + lr.ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) + ")" : "") + (capped ? ", in up to 60 rounds of improvements (usually done well before)" : "") : "until it's really done (it stops itself when a lead from another lab has nothing big left to add)";
+		const when = lr.money ? "until it has spent about $" + (lr.money < 10 ? lr.money.toFixed(2) : Math.round(lr.money)) + (owner ? " (≈ Rp" + Math.round(lr.money * 16000).toLocaleString("id-ID") + ")" : "") + " making it better, or nothing big is left to do" : lr.ms ? "for " + (capped ? "up to " : "about ") + longMins(lr.ms) + (lr.ms >= 3 * 3600e3 ? " (until " + new Date(Date.now() + lr.ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) + ")" : "") + (capped ? ", in up to 60 rounds of improvements (usually done well before)" : "") : "until it's really done (it stops itself when a lead from another lab has nothing big left to add)";
 		openModal("<h2>A long run</h2><p class=\"sub\">Celestin will keep working on this " + esc(when) + ", with this tab open, checking and improving it as it goes.</p>" +
 			(lr.asked && lr.asked > lr.ms ? '<div class="field"><div class="help">One run goes up to ' + longMins(LONG_MAX_MS) + ": you asked for " + longMins(lr.asked) + ", so it does the first " + longMins(LONG_MAX_MS) + ". Then ask it to carry on.</div></div>" : "") +
 			'<div class="field"><div class="help"><b>Likely cost: about ' + creditsText(est.lo) + "–" + creditsText(est.hi) + " credits</b>" + (owner ? " (≈ " + rp(est.lo) + "–" + rp(est.hi) + ")" : "") + ", mostly " + esc(shortName(est.by)) + ". It shows what it has spent as it works, stops when the time's up" + (owner ? "" : " or your credits run low") + ", and you can stop it any time." + (have != null && have < est.hi ? " You have " + creditsText(Math.max(0, Math.floor(have))) + " credits now, so it may stop early." : "") + "</div></div>" +
@@ -10106,12 +10123,15 @@ function noAskFrom(text) {
 // ---- answering in words (Dec 7, the owner: "like Claude Duet and Grok Bot: i just have to say yeah post or yeah"): what's
 // waiting for their yes takes what they type: yes ("yeah", "yeah post", "iya", "gas"), no ("nah", "jangan"), or, where
 // it can be changed, what to change. Their words show in the chat as their reply, and the work goes on below them
+// (a plain yes is only yes-words, "yeah", "yeah post", "ok go", "iya gas"; a yes with more in it, "yeah, show the latte art",
+// is what they want, passed on where it can be used)
+const YES_WORDS = new Set("y ya yah yeah yea ye yep yup yes yess yesss sure ok okay oke okey okk k go ahead do it post send iya iyaa iy boleh gas gass gasss lanjut sip siap setuju mantap kirim posting alright alr aight bet lets let's absolutely of course for please pls now them all make bro man dude sounds good great perfect nice cool lfg bang that's thats".split(" "));
 function typedYes(said) {
-	const t = String(said || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim(), n = t.split(" ").length;
-	if (!t || n > 6) return null;
-	if (/\b(but|tapi|change|ganti|instead|make it|shorter|longer|without|tanpa)\b/.test(t)) return null;
+	const t = String(said || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim(), w = t.split(" ");
+	if (!t || w.length > 6) return null;
+	if (/\b(but|tapi|change|ganti|instead|make it \w+|shorter|longer|without|tanpa)\b/.test(t) && !/^make it$/.test(t)) return null;
 	if (/^(no|nope|nah|na|don'?t|do not|stop|cancel|not now|later|wait|jangan|gak|ga|nggak|ngga|enggak|tidak|batal|skip)( |$)/.test(t)) return false;
-	if (/^(y|ya|yah|yeah|yea|ye|yep|yup|yes|yess|yesss|sure|ok|okay|oke|okey|okk?|k|go|go ahead|do it|post|post it|send|send it|iya|iyaa|iy|boleh|gas|gass|gasss|lanjut|sip|siap|setuju|mantap|kirim|posting|alright|alr|aight|bet|lets go|let's go|absolutely|of course|for sure|yeah post)( |$)/.test(t)) return true;
+	if (/^(y|ya|yah|yeah|yea|ye|yep|yup|yes|yess|yesss|sure|ok|okay|oke|okey|okk?|k|go|do|post|send|iya|iyaa|iy|boleh|gas|gass|gasss|lanjut|sip|siap|setuju|mantap|kirim|posting|alright|alr|aight|bet|lets|let's|absolutely|of|for|make|sounds|great|perfect|nice|cool|lfg|please|pls|that's|thats)$/.test(w[0]) && w.every((x) => YES_WORDS.has(x))) return true;
 	return null;
 }
 function answerTyped(said, fromBox) {
@@ -13714,8 +13734,9 @@ async function critiqueApp(files, request, msg, by) {
 	if (!critics.length) return null;
 	msg.status = "Deep work: a critic is playing it, looking for what would make it much better";
 	updateLast();
-	const content = [{ type: "text", text: "You lead a top game and product studio. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis is what has been built so far" + (shots.length ? " (pictures of it running are below: as it opens, and after its main button and keys were pressed)" : "") + ":\n\n" + code.slice(0, 150000) +
-		"\n\nPlay it in your head for real, start to finish, as the person who asked would. What would make it much better at what they asked for? In this order: (1) anything they asked for that's missing or only faked; (2) anything that doesn't really work: a control, option, meter or setting that changes nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label), and anything they need to see that's hidden (behind a character, the HUD, a panel, or the camera's angle); (3) how it feels (controls, speed, weight, responsiveness, feedback on every action); (4) how it looks and sounds (one art direction carried through everywhere, type and colour that belong to it, an ending); (5) clutter to cut: features, options, panels, readouts, numbers or jargon nobody asked for that don't make what they asked better (taking them out is an upgrade). Depth (levels, a story, menus, progression) only when what they asked for is a whole game that needs it. Never an extra just to seem thorough. Each change concrete enough to build, the most important first.\n\nReply with ONLY this JSON:\n{\"ship\": true only if it's already excellent and nothing big is missing, \"upgrades\": [\"what to change, add or take out, where, and how it should work\"]}\nAt most 6 upgrades." },
+	const game = GAME_ASK.test(String(request || ""));
+	const content = [{ type: "text", text: (game ? "You lead a first-party console game studio: the bar is a game with the polish of a Sony first-party title, one nobody could tell was made in a browser. Judge it against that bar, never against other browser or hobby games." + (/lib\/ck\.js/.test(code) ? " It's built on Celestin Kit 3D (its city, cars, people, guns, sky and post-processing are already done and tested): name what the game's own code should add or change (missions, set pieces, the camera, feel and juice, the HUD, sound moments, the sky and time of day, a denser or different city), never rewriting what the kit does." : "") : "You lead a top game and product studio.") + " Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis is what has been built so far" + (shots.length ? " (pictures of it running are below: as it opens, and after its main button and keys were pressed)" : "") + ":\n\n" + code.slice(0, 150000) +
+		"\n\nPlay it in your head for real, start to finish, as the person who asked would. What would make it much better at what they asked for? In this order: (1) anything they asked for that's missing or only faked; (2) anything that doesn't really work: a control, option, meter or setting that changes nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label), and anything they need to see that's hidden (behind a character, the HUD, a panel, or the camera's angle); (3) how it feels (controls, speed, weight, responsiveness, feedback on every action); (4) how it looks and sounds (one art direction carried through everywhere, type and colour that belong to it, an ending); (5) clutter to cut: features, options, panels, readouts, numbers or jargon nobody asked for that don't make what they asked better (taking them out is an upgrade). Depth (levels, a story, menus, progression) only when what they asked for is a whole game that needs it. Never an extra just to seem thorough. Each change concrete enough to build, the most important first.\n\nReply with ONLY this JSON:\n{\"ship\": true only if it's already excellent" + (game ? " at that bar" : "") + " and nothing big is missing, \"upgrades\": [\"what to change, add or take out, where, and how it should work\"]}\nAt most 6 upgrades." },
 		...shots.slice(0, 4).map((url) => ({ type: "image_url", image_url: { url } }))];
 	const r = await askFirst(critics.slice(0, 3), [{ role: "user", content }], msg, undefined, "high");
 	const j = parseJSON(r.out) || {};
@@ -13741,9 +13762,13 @@ async function deepRounds(files, request, msg, rules, by, cap) {
 	const deep = { rounds: 0, upgrades: 0 };
 	// (given a set time, "work on it for 2 hours": round after round until the time is up, unless the critic has nothing
 	// big left first)
-	const lr = longRunOf(request), until = lr && lr.ms ? Date.now() + lr.ms : 0, most = until ? 60 : cap || DEEP_ROUNDS;
+	const lr = longRunOf(request), until = lr && lr.ms ? Date.now() + lr.ms : 0, capC = lr && lr.money ? budgetCredits(lr.money) : 0, most = until || capC ? 60 : cap || DEEP_ROUNDS;
+	let lastRound = 0, prev = msg.cost || 0;
 	for (let round = 1; round <= most; round++) {
 		if (busy && busy.signal.aborted) break;
+		if (round > 1) { lastRound = (msg.cost || 0) - prev; prev = msg.cost || 0; }
+		// (a budget: another round only while it still fits in what's left)
+		if (capC && (msg.cost || 0) + lastRound * 0.9 > capC) { deep.spent = true; break; }
 		if (until && Date.now() > until) { deep.timeUp = true; break; }
 		let c = null;
 		try { c = await critiqueApp(files, request, msg, by); } catch (e) { if (e.name === "AbortError" || e.status === 401) throw e; if (e.status === 503 || e.status === 429) deep.busy = true; }
@@ -13751,7 +13776,7 @@ async function deepRounds(files, request, msg, rules, by, cap) {
 		const fixers = bestFor("app"), builder = (by && fixers.find((m) => m.id === by.id)) || fixers[0];
 		const room = await roundCap(builder, files, "max");
 		if (room.need) { deep.short = true; break; }
-		msg.status = "Deep work, round " + round + (until ? " (" + longMins(Math.max(0, until - Date.now())) + " left)" : " of " + DEEP_ROUNDS) + ": building " + c.upgrades.length + " improvement" + (c.upgrades.length === 1 ? "" : "s") + (msg.cost >= 1 ? " · " + spentSoFar(msg.cost) : "");
+		msg.status = "Deep work, round " + round + (until ? " (" + longMins(Math.max(0, until - Date.now())) + " left)" : capC ? " (" + spentSoFar(msg.cost || 0) + ", of the budget)" : " of " + DEEP_ROUNDS) + ": building " + c.upgrades.length + " improvement" + (c.upgrades.length === 1 ? "" : "s") + (msg.cost >= 1 ? " · " + spentSoFar(msg.cost) : "");
 		updateLast();
 		const have = Object.entries(files).map(([p, x]) => "=== FILE: " + p + " ===\n" + x).join("\n\n").slice(0, 160000);
 		msg.cut = false;
@@ -14549,7 +14574,7 @@ async function buildApp(text, atts, pick) {
 	else files = await heal(files, goal, msg, rules, !prev, by);
 	// (a set time or Max: the full deep work; a build the conductor read as hard: up to DEEP_HARD rounds, when covered)
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
-	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, hard ? DEEP_HARD : 0);
+	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
 	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8) };
@@ -22637,8 +22662,8 @@ async function launchVideo(j, v, where) {
 		const to = POST_KINDS.filter((k) => connOf(k)), W0 = msg.data.where, top = W0 ? W0.order.slice(0, 4).map((k) => PLAT_NAME[k]) : [];
 		const want = POST_KINDS.filter((k) => !connOf(k) && (!W0 || (W0.order.indexOf(k) >= 0 && W0.order.indexOf(k) < 5)));
 		msg.data.connects = to.length ? [] : want.length ? want : ["x"];
-		msg.text = (v.ad ? "I found your ad “" + v.ad.title + "”" + ((v.rest || []).length ? " (and " + v.rest.length + " more for after)" : "") : "Your video's ready") + ", and wrote its post. " +
-			(top.length ? (W0.kind ? W0.kind.replace(/\bai\b/g, "AI") + "s get" : "It gets") + " seen most on " + top.join(", ").replace(/, ([^,]*)$/, " and $1") + ". " : "") +
+		msg.text = (v.ad ? (v.made ? "Your ad “" + v.ad.title + "” is made" : "I found your ad “" + v.ad.title + "”") + ((v.rest || []).length ? " (and " + v.rest.length + " more for after)" : "") : "Your video's ready") + ". I wrote its post. " +
+			(top.length ? (W0.kind ? W0.kind.replace(/\bai\b/g, "AI").replace(/^./, (c) => c.toUpperCase()) + "s get" : "It gets") + " seen most on " + top.join(", ").replace(/, ([^,]*)$/, " and $1") + ". " : "") +
 			(to.length ? "I'll put it on " + nm(to) + " now. Post it? Say yeah, or tell me what to change." : "Nothing's connected for me to post it on yet: connect " + nm(msg.data.connects) + " below, then say yeah.");
 		const ans = await approve(msg, to.length ? "post it on " + nm(to) : "post it once an account is connected", caption, { always: true, yes: "Post", talk: true });
 		if (ans === false) break;
@@ -22693,6 +22718,28 @@ async function launchMore(m) {
 		m.data.connects = POST_KINDS.filter((k) => !connOf(k));
 	} catch (e) { if (e.name !== "AbortError") toast(e.message || String(e)); }
 	finally { m.streaming = false; busy = null; updateLast(); save(); }
+}
+// (Dec 7, the owner: "make celestin together actually able to promote something ... it does it for me and i just have to
+// say yeah": nothing made for it yet, so it offers to make the ad, and with their yes makes it and posts it; what they say
+// instead of yes is what the ad should be)
+async function offerAd(j, text) {
+	const name = String(j.name || "").trim() || "it";
+	const msg = { role: "assistant", member: "writer", kind: "agent", text: "I don't have an ad for " + name + " yet. Want me to make a short one (vertical, for TikTok, Reels and Shorts) and post it? Say yeah, or tell me what it should show.", streaming: true, data: { id: uid(), log: [], diffs: [], shots: [], running: true }, used: [] };
+	current.msgs.push(msg);
+	updateLast();
+	const ans = await approve(msg, "make an ad for " + name + " and post it", "", { always: true, yes: "Make it", talk: true });
+	msg.streaming = false;
+	msg.data.running = false;
+	if (ans === false) { msg.text = "OK, no ad: your marketing posts go out without one."; updateLast(); return null; }
+	msg.text = "Making the ad for " + name + ".";
+	updateLast();
+	const ask = "Make a short vertical ad (about 15 seconds) for " + name + (j.brief ? ": " + String(j.brief).slice(0, 1200) : "") + (typeof ans === "string" ? "\nWhat it should show, from the owner: " + ans.slice(0, 600) : "");
+	const was = current.msgs.length;
+	await runVideo(ask, [], null);
+	const fm = current.msgs.slice(was).reverse().find((m) => m.kind === "studio" && m.data && m.data.final);
+	if (!fm) return null;
+	const p = fm.data.plan || {};
+	return { ad: { key: fm.data.final, title: String(p.title || name + " ad").slice(0, 80), aspect: p.aspect || "9:16", desc: (p.scenes || []).map((x) => x.vo || x.caption || "").filter(Boolean).join(" ").slice(0, 800), at: Date.now() }, rest: [], made: true };
 }
 async function launchNext(m) {
 	const L = m.data && m.data.launch, a = L && (L.next || [])[0];
@@ -22752,7 +22799,7 @@ async function runJobWay(plan, text, atts = []) {
 			// of ads that may be about something else; each is shown by name before it's posted)
 			const found = adsMade(j.name || text), mine = found.filter((a) => a.hits > 0), use = mine.length ? mine : want ? (found.filter((a) => a.ad).length ? found.filter((a) => a.ad) : found).slice(0, 1) : [];
 			if (use.length) launchV = { ad: use[0], rest: use.slice(1, 6) };
-			else if (want) { current.msgs.push({ role: "assistant", member: "writer", text: "I couldn't find a finished ad on this device yet: ask me to make one (\u201cmake an ad for " + (j.name || "it") + "\u201d) or attach the video, and I'll put it out." }); updateLast(); }
+			else launchV = await offerAd(j, text);
 		}
 		if (!plats || !plats.length) {
 			const hold = current.msgs[current.msgs.length - 1], was = hold.text;
