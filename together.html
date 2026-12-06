@@ -6316,12 +6316,13 @@ const AGENT_TOOLS = [
 ].map(([name, description, properties, required]) => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } }));
 // (one reply's worth of writing: the gateway gives a reply about 100 seconds, so a whole big file in one reply can be cut off
 // before it arrives)
+const LOOKUP_TOOLS = /^(list_files|read_file|outline|read_function|search|docs|web_search|fetch_url|find_videos|watch_video|read_wikis|ask_expert)$/;
 const CUT_NOTE = "(Celestin: your last reply took too long and was cut off before it arrived (a reply gets about 100 seconds). Do that step again in smaller pieces: at most about 300 lines of code in one reply; a big new file goes in parts, write_file with the first part, then append_file with each next part.)";
 const AGENT_RULES = `You are Celestin Code, the lead engineer on a team, working directly in the user's project through tools. You have what the best coding agents have (files, search, the docs, the web, running code, the user's computer when it's connected) and a team on top: helpers who look into things in parallel, experts measured best at exactly one skill, and a different top model who reviews your work. Work the way the best engineers in the world do:
 1. Understand before you touch anything: search and read the relevant files (for a big codebase, send helpers to look into separate questions at once). Never guess what a file contains or what a function is called. On a long file (thousands of lines) never read page by page: outline it (with a filter word when it's huge), search for the names involved, and read_function exactly the functions you need. Work in few, full turns, because every turn re-reads the whole conversation and is paid for again: ask for everything you already know you'll need in one turn (several searches and reads side by side), read a whole function or section at once rather than a few lines at a time, and make all the edits you've decided on together.
-2. Plan anything with three or more steps (plan), and keep the plan true as you go.
+2. Plan anything with three or more steps (plan), and keep the plan true as you go. Work in few, full steps: one step can call several tools at once (read every file you'll need together, make all the edits you're sure of together), because every step re-reads the whole job so far. After a step that changes files, Celestin itself checks the changed files and runs the project's tests, and adds what it found to that step's last result: read it there instead of spending a step on check or on running the tests again (run them yourself only to see something that result doesn't show).
 3. Be a team, not one engineer. When the job has parts that can be built on their own (separate files: a game's engine, its computer players and its screens; a site's pages; a server's routes and its tests; a library and its tests), write what they share yourself first (the shell, shared constants and types, and the contract: which file offers which names, functions and data shapes), then call team with each part, the files it alone writes and the measured skills it needs: they're built at the same time, each by the engineer measured best at exactly that part. Then read what came back, wire the parts together, and check and test the whole. Small or tightly woven changes you do yourself.
-4. Build in precise edits: edit_file with old_string copied exactly from read_file (without the line-number prefix); write_file only for new files or rewriting small ones. Keep each reply to about 300 lines of code at most (a reply that takes too long is cut off before it arrives): write a big new file in parts, write_file with the first part, then append_file with each next part. Match the project's style, naming and structure; change only what the task needs. Before writing code against a library or API you aren't certain of, call docs; web_search for anything recent. A hard, narrow piece (an algorithm, a tricky regex, a security-sensitive function, a migration) can go to ask_expert with its exact skills.
+4. Make only what the job needs: change the files the job is about, and never add a page, config, package file, docs or demo they didn't ask for and the job doesn't need to run. Your test: one file, the cases that matter and no more, written to pass once the code is right; when it fails, first find whether the code or the test is wrong, then fix that once. Build in precise edits: edit_file with old_string copied exactly from read_file (without the line-number prefix); write_file only for new files or rewriting small ones. Keep each reply to about 300 lines of code at most (a reply that takes too long is cut off before it arrives): write a big new file in parts, write_file with the first part, then append_file with each next part. Match the project's style, naming and structure; change only what the task needs. Before writing code against a library or API you aren't certain of, call docs; web_search for anything recent. A hard, narrow piece (an algorithm, a tricky regex, a security-sensitive function, a migration) can go to ask_expert with its exact skills.
 5. Prove it works. A bug: make it happen first (a test that fails, or a run that shows it), find its cause rather than patching the symptom, fix it, then show that same test passing, and keep the test. Call check and fix everything it reports; run the code (run_python and run_javascript run against the project itself: Python's current folder is the project, so import its modules and run its tests with pytest; JavaScript imports its files by relative path, TypeScript too, and npm packages by name, and runs its vitest, jest or node:test tests when you import the test files; write real tests for the logic and run them (logic with many cases: also compare it with a slow, obviously-right version on a few hundred random inputs, and time it on a big input when speed matters), the real build and tests on the user's computer when it's connected: a server or game kept running with start_command, typed into with send_input, its log waited on with read_job wait_for); try a web page yourself with drive_page; write a quick test for anything tricky. Read back what you changed. Then, for anything that runs, call test: a tester from another company builds it, runs it and uses it the way the person will, and reports what's broken with the evidence. Fix what's really broken and test again.
 6. Before you finish anything beyond a trivial change, call review: a different top model reads every change looking for real bugs. Fix what it finds that's real (it can be wrong: check before you change anything), and review again after big fixes.
 7. Don't ask the user questions mid-task: make sensible decisions and say what they were. Never write secrets, passwords or API keys into code. Be strictly honest: never claim something works, ran or passed unless you saw it; if a bug the user describes isn't there, say so and show why; if you don't know, say so.
@@ -6366,7 +6367,7 @@ async function agentCall(model, messages, signal, acc, tools = AGENT_TOOLS) {
 		if (!r.ok || !/event-stream/i.test(r.headers.get("content-type") || "")) {
 			const j = await r.json().catch(() => ({}));
 			if (!r.ok || j.error) throw fail(j.error?.message || r.statusText, r.ok ? j.error?.code : r.status);
-			if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); }
+			if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); cacheSeenPage(j.usage); }
 			return agentSaid(j.choices?.[0]?.message || {});
 		}
 		const said = await agentStream(r, acc, watch, lost);
@@ -6391,7 +6392,7 @@ async function agentStream(r, acc, watch, lost) {
 	let buf = "", content = "", finish = null, role = "assistant", over = false;
 	const take = (j) => {
 		if (j.error) throw fail(j.error.message || "The model stopped with an error", j.error.code);
-		if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); }
+		if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); cacheSeenPage(j.usage); }
 		const ch = j.choices && j.choices[0];
 		if (!ch) return;
 		if (ch.finish_reason) finish = ch.finish_reason;
@@ -6703,9 +6704,9 @@ async function runAgent(text, atts) {
 		if (basic != null) return basic;
 		if (name === "ask_expert") {
 			log("Asked an expert", String(a.task || "").split("\n")[0].slice(0, 120));
-			const r = await askExpert(a, msg), who = shortName(r.model);
+			const at = msg.data.log.length - 1, r = await askExpert(a, msg), who = shortName(r.model);
 			if (!msg.used.some((u) => u.name === who)) msg.used.push({ name: who, desc: "Expert: did a piece of the work" });
-			msg.data.log[msg.data.log.length - 1].label = "Asked " + who;
+			if (msg.data.log[at]) msg.data.log[at].label = "Asked " + who;
 			return "(" + who + ", measured best at this)\n" + r.text;
 		}
 		if (name === "plan") return planTool(a, msg, log);
@@ -6788,17 +6789,40 @@ async function runAgent(text, atts) {
 				break;
 			}
 			const pics = [];
-			for (const c of calls) {
+			// (lookups asked for together run at the same time; anything that changes or runs something, one by one, in order)
+			const one = async (c) => {
 				let args = c.function?.arguments;
 				try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
 				let out;
 				try { out = await extra(c.function?.name || "", args, pics); }
 				catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; out = "It failed: " + (e.message || e); log(String(c.function?.name || "").replace(/_/g, " ") + " failed", e.message || e, true); }
 				if (out == null) out = await runTool(c.function?.name, args, run, msg);
+				return { c, args, out };
+			};
+			const done = [];
+			for (let i = 0; i < calls.length; ) {
+				let j = i;
+				while (j < calls.length && LOOKUP_TOOLS.test(calls[j].function?.name || "")) j++;
+				if (j - i > 1) { done.push(...(await Promise.all(calls.slice(i, j).map(one)))); i = j; }
+				else done.push(await one(calls[i++]));
+			}
+			for (const { c, args, out } of done) {
 				messages.push({ role: "tool", tool_call_id: c.id, content: String(out).slice(0, 40000) });
 				if (c.function?.name === "finish") summary = String(args.summary || "Done.");
-				if (/^(edit_file|write_file|append_file|delete_file|team|computer__edit_file|computer__write_file)$/.test(c.function?.name || "")) run.reviewed = run.tested = false;
+				if (/^(edit_file|write_file|append_file|delete_file|team|computer__edit_file|computer__write_file)$/.test(c.function?.name || "")) { run.serial = (run.serial || 0) + 1; run.reviewed = false; if (!run.keepTested) run.tested = false; }
 				if (c.function?.name === "review") run.reviewed = true;
+			}
+			// (a step that changed files: Celestin checks them and runs the project's tests itself, and puts what it found in that
+			// step's last result, so the engineer never spends a paid step, which re-reads the whole job, only to check)
+			if (run.before.size && calls.some((c) => /^(edit_file|write_file|append_file|delete_file|team)$/.test(c.function?.name || "")) && !calls.some((c) => /^(check|finish)$/.test(c.function?.name || ""))) {
+				run.lastTests = {};
+				const r = await checkProject(null, run).catch(() => null), last = messages[messages.length - 1];
+				if (r && last && last.role === "tool") {
+					run.chk = { at: run.serial || 0, text: r.text };
+					const tests = Object.entries(run.lastTests).map(([k, n]) => k + " tests: " + n.passed + " passed" + (n.failed ? ", " + n.failed + " failing" : "")).join("; ");
+					last.content += "\n\n(Celestin checked the changed files" + (tests ? " and ran the project's tests" : "") + " after this step: " + (r.ok && !r.maybe ? "no problems" + (tests ? ". " + tests : "") + ".)" : "\n" + String(r.text).slice(0, 3000) + (tests ? "\n" + tests : "") + "\nA file you're still writing in parts shows problems until it's whole.)");
+					log("Checked the code", r.ok ? "no problems found" + (tests ? " · " + tests : "") : r.count + " problem" + (r.count > 1 ? "s" : ""), !r.ok);
+				}
 			}
 			if (cutNote) messages.push({ role: "user", content: cutNote });
 			if (pics.length) shots = pics.slice(-3);
@@ -6808,7 +6832,7 @@ async function runAgent(text, atts) {
 			onRung++;
 			if (run.before.size > edits) { edits = run.before.size; sinceEdit = 0; } else sinceEdit++;
 			let climb = "";
-			if (summary != null && run.before.size) { const chk = String(await runTool("check", {}, run, msg)); run.checkOk = !/^Problems:/.test(chk); if (!run.checkOk) climb = "it said it was done, but Celestin's own check still finds problems:\n" + chk.slice(0, 3000); }
+			if (summary != null && run.before.size) { const chk = run.chk && run.chk.at === (run.serial || 0) ? run.chk.text : String(await runTool("check", {}, run, msg)); run.checkOk = !/^Problems:/.test(chk); if (!run.checkOk) climb = "it said it was done, but Celestin's own check still finds problems:\n" + chk.slice(0, 3000); }
 			else if (summary != null && !run.before.size && !(/\?\s*$/.test(String(text || "")) || (/^\s*(how|what|why|where|which|who|does|do|is|are|can|could|should|would|explain|tell me)\b/i.test(String(text || "")) && !/\b(make|fix|add|change|build|update|remove|implement|create|write|edit|rename|refactor|support|read)\b/i.test(String(text || ""))))) climb = "it stopped without changing anything, though a change was asked for";
 			else if (summary == null && (sinceEdit >= 24 || onRung >= 70)) climb = sinceEdit >= 24 ? "it went " + sinceEdit + " turns without changing anything" : "it took " + onRung + " turns";
 			// (no stronger model left: what its own check still finds goes back to it once; still there, the person is told)
@@ -6833,34 +6857,37 @@ async function runAgent(text, atts) {
 				summary = null; sinceEdit = 0; onRung = 0;
 				continue;
 			}
-			// (a big change it's finishing without a review: one from another company's model first, once)
-			if (summary != null && run.before.size && !run.reviewed && !run.autoReviewed) {
-				if ((await changedLines()) > 30) {
-					run.autoReviewed = true;
-					const work = await changes();
-					const r = work ? await reviewWork("the changes for: " + String(text || "").slice(0, 300), work, "code", model.id, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; }) : null;
-					if (r && r.text) {
-						const who = shortName(r.model);
+			// (a big change it's finishing: a review from another company's model, once, and, when it runs, a tester from another
+			// company build it, run it and use it, SIDE BY SIDE (a slow reviewer no longer holds the tester up: pilot 2's two
+			// reviews were 7.8 of its 10.9 minutes), and what both found goes back in one message, so one round of fixing. A
+			// tester that saw it work isn't run again just because the review's fixes changed a few lines; the finish check and the
+			// project's tests still run on them. What's still broken after the third test is told to the person)
+			if (summary != null && run.before.size && (await changedLines()) > 30) {
+				const wantReview = !run.reviewed && !run.autoReviewed, wantTest = !run.tested && (run.testRounds || 0) < 3 && (await canTest());
+				if (wantReview || wantTest) {
+					const soft = (e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; };
+					if (wantReview) run.autoReviewed = true;
+					const work = wantReview ? await changes() : "";
+					const [rv, ts] = await Promise.all([
+						work ? reviewWork("the changes for: " + String(text || "").slice(0, 300), work, "code", model.id, msg).catch(soft) : null,
+						wantTest ? tester("The request: " + String(text || "").slice(0, 4000) + "\n\nWhat the engineer says it did, and how to run it:\n" + String(summary).slice(0, 4000)).catch(soft) : null,
+					]);
+					const back = [];
+					if (rv && rv.text) {
+						const who = shortName(rv.model);
 						log("Reviewed by " + who, "before finishing");
 						if (!msg.used.some((u) => u.name === who)) msg.used.push({ name: who, desc: "Reviewer: checked every change for real problems before it was finished" });
-						// (a clean review, said the way the reviewer is told to say it: the finish stands, no extra turn)
-						if (!REVIEW_CLEAN.test(String(r.text))) {
-							messages.push({ role: "user", content: "(Celestin: before you finish, " + who + " from another company reviewed every change:\n" + String(r.text).slice(0, 6000) + "\nFix what's real (check it first: a reviewer can be wrong), check again, then finish.)" });
-							summary = null; sinceEdit = 0;
-							continue;
-						}
+						// (a clean review, said the way the reviewer is told to say it: nothing to send back)
+						if (!REVIEW_CLEAN.test(String(rv.text))) back.push(who + " from another company reviewed every change:\n" + String(rv.text).slice(0, 6000) + "\n(Check each point first: a reviewer can be wrong.)");
 					}
-				}
-			}
-			// (a big change to something that runs, finishing without anyone having used it: a tester from another company
-			// builds it, runs it and uses it first; what's broken goes back to be fixed, twice at most, and what a third test
-			// still finds is told to the person)
-			if (summary != null && run.before.size && !run.tested && (run.testRounds || 0) < 3 && (await canTest()) && (await changedLines()) > 30) {
-				const r = await tester("The request: " + String(text || "").slice(0, 4000) + "\n\nWhat the engineer says it did, and how to run it:\n" + String(summary).slice(0, 4000)).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; });
-				if (r && r.verdict === "FAIL" && run.testRounds < 3) {
-					messages.push({ role: "user", content: "(Celestin: before you finish, " + r.who + " from another company tested it by really running and using it:\n" + String(r.text).slice(0, 8000) + "\nFix what's really broken (check it first: a tester can misread what was asked), then finish. It will be tested again.)" });
-					summary = null; sinceEdit = 0;
-					continue;
+					const failed = ts && ts.verdict === "FAIL" && run.testRounds < 3;
+					if (ts && !failed) run.keepTested = true;
+					if (failed) back.push(ts.who + " from another company tested it by really running and using it:\n" + String(ts.text).slice(0, 8000) + "\n(Check it first: a tester can misread what was asked.)");
+					if (back.length) {
+						messages.push({ role: "user", content: "(Celestin: before you finish, " + back.join("\n\n") + "\nFix what's really wrong, all in as few steps as you can, then finish." + (failed ? " It will be tested again." : "") + ")" });
+						summary = null; sinceEdit = 0;
+						continue;
+					}
 				}
 			}
 			// it said it's finished: in a long run, reviewed first, and carried on with what the reviewer found
@@ -7403,8 +7430,9 @@ function pyWorkerMain(base) {
 		let out = "";
 		try {
 			if (!py) py = await loadPyodide({ indexURL: base });
-			py.setStdout({ batched: (s) => (out += s + "\n") });
-			py.setStderr({ batched: (s) => (out += s + "\n") });
+			const said = (s) => { out += s + "\n"; if (out.length < 2e5) self.postMessage({ said: String(s).slice(0, 400) }); };
+			py.setStdout({ batched: said });
+			py.setStderr({ batched: said });
 			try { py.FS.mkdir("/data"); } catch {}
 			for (const f of files || []) {
 				const bytes = f.b64 ? Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.text || "");
@@ -7460,22 +7488,36 @@ function codeFiles() {
 	for (const a of attachments || []) if (a.kind === "text" && !out.has(a.name)) out.set(a.name, CODE_FILES.has(a.name) ? { name: a.name, b64: CODE_FILES.get(a.name) } : { name: a.name, text: a.data });
 	return [...out.values()];
 }
-const JS_SRC = "self.onmessage = async (e) => { const out = []; const log = (...a) => out.push(a.map((x) => { try { return typeof x === 'string' ? x : JSON.stringify(x); } catch { return String(x); } }).join(' ')); self.console = { log, info: log, warn: log, error: log, table: log }; try { const r = await (0, eval)('(async () => {\\n' + e.data + '\\n})()'); self.postMessage(out.join('\\n') + (r !== undefined ? '\\n-> ' + (typeof r === 'string' ? r : JSON.stringify(r)) : '')); } catch (err) { self.postMessage(out.join('\\n') + '\\nError: ' + (err && err.stack || err)); } };";
+const JS_SRC = "self.onmessage = async (e) => { const out = []; const log = (...a) => { const s = a.map((x) => { try { return typeof x === 'string' ? x : JSON.stringify(x); } catch { return String(x); } }).join(' '); out.push(s); if (out.length <= 5000) self.postMessage({ said: String(s).slice(0, 400) }); }; self.console = { log, info: log, warn: log, error: log, table: log }; try { const r = await (0, eval)('(async () => {\\n' + e.data + '\\n})()'); self.postMessage(out.join('\\n') + (r !== undefined ? '\\n-> ' + (typeof r === 'string' ? r : JSON.stringify(r)) : '')); } catch (err) { self.postMessage(out.join('\\n') + '\\nError: ' + (err && err.stack || err)); } };";
 function runPython(code, files = [], ms = 300000, project = null) {
 	if (!pyWorker) pyWorker = codeWorker(PY_SRC);
 	const w = pyWorker;
 	return new Promise((done) => {
-		const t = setTimeout(() => { w.terminate(); pyWorker = null; done({ text: "It ran longer than " + ms / 1000 + " seconds and was stopped.", figs: [] }); }, ms);
-		w.onmessage = (e) => { clearTimeout(t); const d = e.data || {}; done({ text: ((d.out || "") + (d.error ? "\nError: " + d.error : d.result != null ? "\n-> " + d.result : "")).trim() || "(it ran, and printed nothing)", figs: d.figs || [] }); };
+		const said = saidTail();
+		const t = setTimeout(() => { w.terminate(); pyWorker = null; done({ text: "It ran longer than " + ms / 1000 + " seconds and was stopped." + said.text(), figs: [] }); }, ms);
+		w.onmessage = (e) => { const d = e.data || {}; if (typeof d.said === "string") { said.add(d.said); return; } clearTimeout(t); done({ text: ((d.out || "") + (d.error ? "\nError: " + d.error : d.result != null ? "\n-> " + d.result : "")).trim() || "(it ran, and printed nothing)", figs: d.figs || [] }); };
 		w.onerror = (e) => { clearTimeout(t); w.terminate(); pyWorker = null; done({ text: "Python couldn't start here: " + (e.message || "the runtime didn't load"), figs: [] }); };
 		w.postMessage({ code: String(code), files, ...(project ? { project } : {}) });
 	});
 }
+// ---- code that never finishes (Dec 6): a run stopped at its time limit threw away everything it had printed, so a
+// tester or engineer whose code hung on one input saw only "ran longer than 60 seconds", with no clue which input and
+// no results from the cases that did finish (the js-json first draft). Now each printed line reaches here as it's
+// printed, and a stopped run reports the last of them: the case after the last line is the one that never finishes
+function saidTail() {
+	const a = [];
+	let k = 0;
+	return {
+		add(s) { k++; a.push(String(s)); if (a.length > 60) a.shift(); },
+		text: () => a.length ? "\nWhat it printed before it was stopped" + (k > a.length ? " (the last " + a.length + " of " + k + " lines)" : "") + ":\n" + a.join("\n") + "\n(What ran after the last line never finished: an endless loop, a wait that never ends, or far too slow for that input. Run that case on its own to see which.)" : "\nIt printed nothing before that: print a line before each case to see which one never finishes.",
+	};
+}
 function runJs(code, ms = 60000) {
 	const w = codeWorker(JS_SRC);
 	return new Promise((done) => {
-		const t = setTimeout(() => { w.terminate(); done("It ran longer than " + ms / 1000 + " seconds and was stopped."); }, ms);
-		w.onmessage = (e) => { clearTimeout(t); w.terminate(); done(String(e.data || "").trim() || "(it ran, and printed nothing)"); };
+		const said = saidTail();
+		const t = setTimeout(() => { w.terminate(); done("It ran longer than " + ms / 1000 + " seconds and was stopped." + said.text()); }, ms);
+		w.onmessage = (e) => { if (e.data && typeof e.data === "object" && typeof e.data.said === "string") { said.add(e.data.said); return; } clearTimeout(t); w.terminate(); done(String(e.data || "").trim() || "(it ran, and printed nothing)"); };
 		w.postMessage(String(code));
 	});
 }
@@ -8133,18 +8175,19 @@ async function runJsProject(code, ms = 60000, view = null) {
 		made.push(entry);
 	}
 	catch (e) { made.forEach((u) => URL.revokeObjectURL(u)); return "Error: " + (e.message || e); }
-	const shim = "const out = []; const log = (...a) => out.push(a.map((x) => { try { return typeof x === 'string' ? x : x instanceof Error ? String(x.stack || x) : JSON.stringify(x); } catch { return String(x); } }).join(' ')); self.console = { log, info: log, warn: log, error: log, table: log, debug: log }; self.onmessage = async (e) => { try { self.__celestinPaths = e.data.paths || {}; await import(e.data.entry); if (self.__celestinTests) await self.__celestinTests.run(); await new Promise((r) => setTimeout(r, 50)); self.postMessage(out.join('\\n')); } catch (err) { const P = self.__celestinPaths || {}; let st = String(err && err.stack || err); for (const u in P) st = st.split(u).join(P[u]); st = st.replace(/blob:[^\\s)'\"]+?(:\\d+:\\d+)/g, 'your code$1').replace(/blob:[^\\s)'\"]+/g, 'your code'); self.postMessage(out.join('\\n') + '\\nError: ' + st); } };";
+	const shim = "const out = []; const log = (...a) => { const s = a.map((x) => { try { return typeof x === 'string' ? x : x instanceof Error ? String(x.stack || x) : JSON.stringify(x); } catch { return String(x); } }).join(' '); out.push(s); if (out.length <= 5000) self.postMessage({ said: String(s).slice(0, 400) }); }; self.console = { log, info: log, warn: log, error: log, table: log, debug: log }; self.onmessage = async (e) => { try { self.__celestinPaths = e.data.paths || {}; await import(e.data.entry); if (self.__celestinTests) await self.__celestinTests.run(); await new Promise((r) => setTimeout(r, 50)); self.postMessage(out.join('\\n')); } catch (err) { const P = self.__celestinPaths || {}; let st = String(err && err.stack || err); for (const u in P) st = st.split(u).join(P[u]); st = st.replace(/blob:[^\\s)'\"]+?(:\\d+:\\d+)/g, 'your code$1').replace(/blob:[^\\s)'\"]+/g, 'your code'); self.postMessage(out.join('\\n') + '\\nError: ' + st); } };";
 	const su = URL.createObjectURL(new Blob([WORKER_LOCK + shim], { type: "text/javascript" }));
 	made.push(su);
 	const w = new Worker(su, { type: "module" });
 	return new Promise((done) => {
 		const fin = (s) => { clearTimeout(t); w.terminate(); made.forEach((u) => URL.revokeObjectURL(u)); done(s); };
-		const lines = [];
+		const lines = [], said = saidTail();
 		let running = "";
-		const t = setTimeout(() => fin("It ran longer than " + ms / 1000 + " seconds and was stopped." + (running ? " It was in the test \"" + running + "\" (something there never finishes)." : "") + (lines.length ? "\nTests before that:\n" + lines.slice(-60).join("\n") : "")), ms);
+		let printed = 0;
+		const t = setTimeout(() => fin("It ran longer than " + ms / 1000 + " seconds and was stopped." + (running ? " It was in the test \"" + running + "\" (something there never finishes)." : "") + (lines.length ? "\nTests before that:\n" + lines.slice(-60).join("\n") : "") + (printed || !lines.length ? said.text() : "")), ms);
 		w.onmessage = (e) => {
 			const d = e.data;
-			if (d && typeof d === "object") { if (typeof d.line === "string") lines.push(d.line); if (typeof d.running === "string") running = d.running; return; }
+			if (d && typeof d === "object") { if (typeof d.said === "string") { said.add(d.said); printed++; } if (typeof d.line === "string") lines.push(d.line); if (typeof d.running === "string") running = d.running; return; }
 			fin(String(d || "").trim() || "(it ran, and printed nothing)");
 		};
 		w.onerror = (e) => { e.preventDefault && e.preventDefault(); fin("Error: " + (e.message || "the code couldn't start")); };
@@ -8208,6 +8251,7 @@ async function testsBroken(run) {
 		// (they couldn't run before the change either: nothing to compare with; or they take minutes: not again and again)
 		if (B.error || B.slow) continue;
 		let A = await go(files, false).catch((e) => ({ error: String(e.message || e) }));
+		if (A.results) { const v = Object.values(A.results).map(([o]) => o); (run.lastTests ||= {})[k] = { passed: v.filter((o) => o === "passed").length, failed: v.filter((o) => o === "failed" || o === "error").length }; }
 		const passedBefore = Object.values(B.results).some(([o]) => o === "passed");
 		if (A.error) { if (passedBefore) out.push(k + " tests: they ran before this change and don't now: " + A.error); continue; }
 		const bad = (R) => Object.entries(R.results).filter(([n, [o]]) => (o === "failed" || o === "error") && !(B.results[n] && B.results[n][0] !== "passed"));
@@ -8600,6 +8644,7 @@ const TESTER = `You're the tester on Celestin's team, from a different company t
 - Try exactly what was asked first, then the cases that will really happen (wrong or empty input, doing it twice, a restart, the edges).
 - Logic with many cases (a parser, a calculator, a scheduler, an algorithm, money, dates): besides the examples, compare it with a slow, obviously-right version you write yourself (brute force, or the language's own library doing the same job) on a few hundred random inputs, and time it on a big input when it has to be fast. Say how many random cases agreed, and quote one that didn't.
 - You never change the project's files; you read them only to learn how to run it and where a failure comes from.
+- A case that never finishes is a failure, never a pass or a skip: print each case just before running it (a run stopped at its time limit shows what it printed, so the case after the last line is the one that hangs), and run a big or random batch in its own run, timed.
 - Be efficient: a few strong tests rather than many weak ones, and independent tool calls side by side in one turn.
 - Stop everything you started (computer__stop_job) before you report.
 Report briefly: what you ran and what you saw (quote the exact lines that prove it), what works, and what's broken (each: how to make it happen, what happened, what should have, and where in the code it likely comes from); anything you couldn't test, and why. Never say something works unless you saw it work.
@@ -8998,13 +9043,40 @@ function approve(msg, what, detail, o = {}) {
 // it needs the rest (the way Anthropic clears old tool results). Found Nov 7: nothing was trimmed until the job passed
 // 300,000 characters, so a 30-step job re-read about a million tokens, most of them old outputs
 const KEEP_TOOLS = 6, OLD_TOOL_CHARS = 700, LIGHT_NOTE = "was cleared to keep the job light";
+// (whether the cache is reading at all, from what the calls said: a gateway that never reads it (Flaz, Dec 6) makes the
+// batching below pointless, so then old results are cleared as soon as they're old)
+const CACHE_SEEN = { r: 0, n: 0 };
+function cacheSeenPage(u) {
+	if (!u || !(Number(u.prompt_tokens) >= 3000)) return;
+	if (Number((u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || u.cache_read_input_tokens || 0) > 0) CACHE_SEEN.r++;
+	else CACHE_SEEN.n++;
+}
+const cacheReads = () => CACHE_SEEN.r > 0 || CACHE_SEEN.n < 3;
+// (what it wrote itself, long ago: the contents of a file it wrote or the text of an edit are in the file now, so after
+// the newest two they keep their start and a note, the way old results do)
+const ARG_KEEP = 2;
+function lightenArgs(messages) {
+	const heavy = [];
+	for (const m of messages) if (m.role === "assistant" && Array.isArray(m.tool_calls)) for (const c of m.tool_calls) { const f = c && c.function; if (f && typeof f.arguments === "string" && f.arguments.length > OLD_TOOL_CHARS * 2 && !f.arguments.includes(LIGHT_NOTE)) heavy.push(f); }
+	if (heavy.length <= ARG_KEEP + (cacheReads() ? LIGHT_SLACK : 0)) return;
+	for (const f of heavy.slice(0, heavy.length - ARG_KEEP)) {
+		let o;
+		try { o = JSON.parse(f.arguments); } catch { continue; }
+		if (!o || typeof o !== "object") continue;
+		for (const k of Object.keys(o)) if (typeof o[k] === "string" && o[k].length > 300) o[k] = o[k].slice(0, 200) + "…(" + (o[k].length - 200) + " more characters " + LIGHT_NOTE + ": the file holds what was written)";
+		f.arguments = JSON.stringify(o);
+	}
+}
 // (in a batch: only once four more whole results than "keep" have piled up, so the start of the job stays the same, and
 // cached, between batches; Nov 28)
 const LIGHT_SLACK = 4;
 function lightenOld(messages, keep = KEEP_TOOLS) {
+	lightenArgs(messages);
+	const cached = cacheReads();
+	if (!cached) keep = Math.min(keep, 4);
 	let whole = 0;
 	for (const m of messages) if (m.role === "tool" && typeof m.content === "string" && m.content.length > OLD_TOOL_CHARS * 2 && !m.content.includes(LIGHT_NOTE)) whole++;
-	if (whole <= keep + LIGHT_SLACK) return;
+	if (whole <= keep + (cached ? LIGHT_SLACK : 0)) return;
 	let seen = 0;
 	for (let k = messages.length - 1; k >= 0; k--) {
 		const m = messages[k];
@@ -13154,24 +13226,47 @@ let SNAP_LIB = null;
 const snapLib = () => (SNAP_LIB ||= fetch("https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.11/html-to-image.min.js").then((r) => (r.ok ? r.text() : "")).catch(() => ""));
 // a picture of the app at the start, and one after its main button and a game's keys were pressed: drawn inside the
 // same sealed-off page the tests use (no way out to this page), which stays on the screen (so its animations run) unseen
+// ---- a game's own controls, pressed one at a time (Dec 7): a "like GTA" build went out with shooting that did nothing.
+// The designer only saw it after a few arrows and Space were mashed, so a dead action key passed. Now the keys its code
+// listens for (read from the code: nothing asked of a model) are each held while a picture is taken, action keys first,
+// then a click on the game, then one way of moving, and the designer checks each main action visibly happens
+const KEY_NAMES = { Space: "Space", Shift: "Shift", ShiftLeft: "Shift", ShiftRight: "Shift", Control: "Ctrl", ControlLeft: "Ctrl", ControlRight: "Ctrl", Enter: "Enter", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const MOVE_KEYS = /^(KeyW|KeyA|KeyS|KeyD|Arrow\w+)$/;
+function actionKeys(page) {
+	const src = String(page || "");
+	if (!/<canvas|getContext\(|THREE\.|WebGLRenderer|PIXI\.|Phaser\./i.test(src) || !/keydown|keyup|keypress|mousedown|pointerdown/i.test(src)) return [];
+	const codes = new Set(), one = (c) => (/^[a-z]$/i.test(c) ? "Key" + c.toUpperCase() : /^\d$/.test(c) ? "Digit" + c : c === " " ? "Space" : "");
+	for (const m of src.matchAll(/["'`](Key[A-Z]|Digit\d|Space|Enter|Shift(?:Left|Right)?|Control(?:Left|Right)?|Arrow(?:Up|Down|Left|Right))["'`]|\bkeys?\w*(?:\??\.)(Key[A-Z]|Digit\d|Space|Enter|Shift(?:Left|Right)?|Control(?:Left|Right)?|Arrow(?:Up|Down|Left|Right))\b/g)) codes.add(m[1] || m[2]);
+	for (const m of src.matchAll(/\b(?:key|code)\w*(?:\.to(?:Lower|Upper)Case\(\))?\s*(?:===?|!==?)\s*["'`]([a-zA-Z\d ])["'`]|["'`]([a-zA-Z\d ])["'`]\s*(?:===?|!==?)\s*[\w.]*\b(?:key|code)\b|\bkeys?\w*\[\s*["'`]([a-zA-Z\d ])["'`]\s*\]|\bkeys?\w*\.([a-zA-Z])\b(?!\s*\()/gi)) { const c = one(m[1] ?? m[2] ?? m[3] ?? m[4]); if (c) codes.add(c); }
+	for (const sw of src.matchAll(/switch\s*\(\s*[\w.]*\b(?:key|code)\w*(?:\.to(?:Lower|Upper)Case\(\))?\s*\)\s*\{([\s\S]{0,1500}?)\n\s*\}/gi)) for (const m of sw[1].matchAll(/case\s*["'`]([^"'`]{1,12})["'`]\s*:/g)) { const c = m[1].length === 1 ? one(m[1]) : m[1]; if (/^(Key[A-Z]|Digit\d|Space|Enter|Shift|Control|Arrow)/.test(c)) codes.add(c); }
+	codes.delete("KeyP");
+	const keyOf = (c) => (c === "Space" ? " " : /^Key/.test(c) ? c.slice(3).toLowerCase() : /^Digit/.test(c) ? c.slice(5) : /^Shift/.test(c) ? "Shift" : /^Control/.test(c) ? "Control" : c);
+	const item = (c) => ({ code: c, key: keyOf(c), label: "holding " + (KEY_NAMES[c] || keyOf(c).toUpperCase()) });
+	const all = [...codes], acts = all.filter((c) => !MOVE_KEYS.test(c)).sort((a, b) => (b === "Space") - (a === "Space")).slice(0, 5).map(item);
+	if (/addEventListener\(\s*["'](mousedown|pointerdown|click)["']|onmousedown|onpointerdown/i.test(src)) acts.push({ mouse: true, label: "clicking on the game" });
+	const move = ["KeyW", "ArrowUp", "ArrowRight", "KeyD"].find((c) => codes.has(c));
+	if (move) acts.push(item(move));
+	return acts.slice(0, 7);
+}
+const ACTS_NOTE = "\n\nThe pictures after the first two were each taken while pressing ONE control the game's own code listens for (each picture's label says which), the game running on between them. Check its main actions: each thing the person asked for, or that the kind of game they named is known for (shooting, jumping, attacking, driving, building...), must visibly happen when its control is pressed: a shot fired, a jump, a swing, the car moving. An action whose picture shows it NOT happening when it plainly should be visible there is a real problem: name the action, the control, what didn't happen, and where in its input handling to look. When a picture can't show it either way (too small, off screen, a menu covering it), say nothing about it.";
 function snapApp(files, W = 1280, H = 800) {
 	return snapLib().then((lib) => new Promise((res) => {
 		if (!lib) { res([]); return; }
-		const id = Math.random().toString(36).slice(2), shots = [];
+		const id = Math.random().toString(36).slice(2), shots = [], labels = [], acts = actionKeys(appDoc(testable(files)));
 		const f = document.createElement("iframe");
 		f.setAttribute("sandbox", "allow-scripts");
 		f.setAttribute("aria-hidden", "true");
 		f.style.cssText = "position:fixed;left:0;top:0;width:" + W + "px;height:" + H + "px;border:0;opacity:0;pointer-events:none;z-index:-1";
 		let down = 0;
-		const done = () => { removeEventListener("message", on); clearTimeout(timer); f.remove(); const out = shots.filter((s) => s && s.length > 3000); out.down = down; res(out); };
+		const done = () => { removeEventListener("message", on); clearTimeout(timer); f.remove(); const out = shots.slice(); out.down = down; out.labels = labels; res(out); };
 		const on = (e) => {
 			const d = e.data;
 			if (!d || d.andromedaSnap !== id) return;
-			if (d.shot && d.shot.length > 3000) { shots.push(d.shot); if (d.at) down++; }
+			if (d.shot && d.shot.length > 3000) { shots.push(d.shot); labels.push(d.act ? "while " + d.act : d.at ? "scrolled down the page" : shots.length === 1 ? "as it opens" : "after its main button and some keys were pressed"); if (d.at) down++; }
 			if (d.end) done();
 		};
 		addEventListener("message", on);
-		const timer = setTimeout(done, 25000);
+		const timer = setTimeout(done, 25000 + acts.length * 1500);
 		const script = "<script>" + lib.replace(/<\/script/gi, "<\\/script") + "<\/script><script>(function(){var id=" + JSON.stringify(id) + ";function send(m){m.andromedaSnap=id;try{parent.postMessage(m,'*')}catch(e){}}" +
 			// (the body's background fills the whole screen, as a browser draws it)
 			"function snap(off){var h=document.documentElement,b=document.body,hs=getComputedStyle(h),bs=b?getComputedStyle(b):null;var own=hs.backgroundImage!=='none'||!/^rgba\\(0, 0, 0, 0\\)$|^transparent$/.test(hs.backgroundColor);" +
@@ -13182,9 +13277,17 @@ function snapApp(files, W = 1280, H = 800) {
 			// an app or a game: its main button and keys pressed)
 			"function down(then){var de=document.documentElement,total=Math.max(de.scrollHeight,document.body?document.body.scrollHeight:0),offs=[];if(total>" + H + "*1.4){var n=Math.min(3,Math.ceil((total-" + H + ")/(" + H + "*0.95)));for(var j=1;j<=n;j++)offs.push(Math.round(j*(total-" + H + ")/n));}" +
 			"var i=0;(function next(){if(i>=offs.length){try{scrollTo(0,0)}catch(e){}setTimeout(function(){then(offs.length)},250);return}var y=offs[i++];try{scrollTo(0,y)}catch(e){}setTimeout(function(){snap(y).then(function(s){send({shot:s,at:y});next()})},750)})()}" +
+			// (then each of its own controls held while a picture is taken: keys down, the picture, keys up; a click pressed
+			// for a moment first, so a click-to-fire game has fired by the picture)
+			"var ACTS=" + JSON.stringify(acts) + ";function acts(then){var i=0;(function next(){if(i>=ACTS.length){then();return}var a=ACTS[i++];" +
+			"if(a.mouse){var c=document.querySelector('canvas')||document.body,r=c.getBoundingClientRect(),x=r.left+r.width*0.6,y=r.top+r.height*0.45,t=document.elementFromPoint(x,y)||c,o={bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:1,pointerId:1,isPrimary:true};" +
+			"try{t.dispatchEvent(new PointerEvent('pointerdown',o));t.dispatchEvent(new MouseEvent('mousedown',o))}catch(e){}setTimeout(function(){o.buttons=0;try{t.dispatchEvent(new PointerEvent('pointerup',o));t.dispatchEvent(new MouseEvent('mouseup',o));t.dispatchEvent(new MouseEvent('click',o))}catch(e){}" +
+			"setTimeout(function(){snap(0).then(function(s){send({shot:s,act:a.label});setTimeout(next,250)})},180)},120);return}" +
+			"var k={key:a.key,code:a.code,bubbles:true,cancelable:true};try{document.dispatchEvent(new KeyboardEvent('keydown',k))}catch(e){}" +
+			"setTimeout(function(){snap(0).then(function(s){try{document.dispatchEvent(new KeyboardEvent('keyup',k))}catch(e){}send({shot:s,act:a.label});setTimeout(next,250)})},350)})()}" +
 			"window.addEventListener('load',function(){setTimeout(function(){snap(0).then(function(a){send({shot:a});down(function(n){if(n){send({end:true});return}" +
 			"try{var b=document.querySelector('button:not([disabled]),[role=button],input[type=submit]');if(b)b.click()}catch(e){}" +
-			"var keys=[' ','ArrowRight','ArrowUp','ArrowRight','ArrowLeft'],k=0,iv=setInterval(function(){press(keys[k%keys.length]);if(++k>=10){clearInterval(iv);setTimeout(function(){snap(0).then(function(b){send({shot:b,end:true})})},500)}},150)})})},1300)})})()<\/script>";
+			"var keys=[' ','ArrowRight','ArrowUp','ArrowRight','ArrowLeft'],k=0,iv=setInterval(function(){press(keys[k%keys.length]);if(++k>=10){clearInterval(iv);setTimeout(function(){snap(0).then(function(b){send({shot:b});acts(function(){send({end:true})})})},500)}},150)})})},1300)})})()<\/script>";
 		const page = appDoc(testable(files)), head = SANDBOX_CSP + script;
 		f.srcdoc = /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (x) => x + head) : "<!doctype html>" + head + page;
 		document.body.appendChild(f);
@@ -13430,19 +13533,22 @@ function aiTells(files, request) {
 	if (forever >= 2 && !ask(/game|animat|loader|loading|spinner|clock|live|pulse/)) out.push(forever + " things that pulse, float or spin forever: animate only when something changes.");
 	return out.slice(0, 16);
 }
-async function lookAtApp(files, request, msg) {
+// (actsOnly: a change they asked for to a game: only whether its controls still do their actions, never its design)
+async function lookAtApp(files, request, msg, actsOnly = false) {
 	const ranked = arenaRank("vision", { "vision:overall": 0.4, "vision:diagram": 0.2, "vision:captioning": 0.2, "vision:ocr": 0.2 }).filter((x) => (x.m.input || []).includes("image"));
 	const eyes = bestFirst(quarkFirst(ranked, "low")).filter((x) => !NO_EYES.has(x.m.id)).slice(0, 3);
 	if (!eyes.length) return null;
 	const shots = await snapApp(files);
 	if (!shots.length) return null;
-	const seen = shots.down ? "its first screen, then " + shots.down + " more down the page as a person scrolls it" : shots.length > 1 ? "at the start, and after its main button and some keys were pressed automatically" : "as it opens";
+	const acted = (shots.labels || []).some((l) => /^while /.test(l));
+	if (actsOnly && !acted) return null;
+	const seen = shots.down ? "its first screen, then " + shots.down + " more down the page as a person scrolls it" : shots.length > 1 ? "at the start, and after its main button and some keys were pressed automatically" + (acted ? ", then while pressing each of its controls in turn (labelled)" : "") : "as it opens";
 	let eye = null, out = null;
 	for (const e of eyes) {
 		eye = e;
-		try { out = await stream(eye.m.id, [{ role: "user", content: [{ type: "text", text: "Pictures of a website, app or game that was just built, running in a browser: " + seen + ".\nWhat was asked for: " + String(request).slice(0, 1500) +
-		"\n\nWould a top product designer or game studio ship it as it looks? Name only real problems a person would notice: text cut off, overlapping or hard to read; low contrast; a broken, cramped or unbalanced layout; things off the screen; a game or scene that isn't visible or doesn't react; something asked for that's missing; looking generic or amateur, or like typical AI-made design (any of the tells below); anything that falls short of what the best in the world make of this kind of thing (the bar below, when there is one): feeling empty or unfinished (a screen of words with no picture of the subject, a column or half-screen left empty, the same things shown twice, a page where nothing moves or answers the person, an idea nobody would remember, pictures or motion that do no job, the main thing visitors come to do, such as ordering, booking or getting in touch, missing or not working), an art direction only half carried through (one part styled, the rest plain), a typeface, colour or motif that belongs to nothing else in it (a stencil, glitch or neon touch in an otherwise plain piece), missing what the best ones always have for what was asked; and the opposite: cluttered with panels, readouts, labels, options or decoration the job doesn't need, or the main thing (the ball, the player, the product, the key number) hidden, covered or cut off. (The pictures are renderings of the page, so small differences in blur or shadow don't count.)" + (CRAFT_NOTE ? "\n\nThe bar, researched for this kind of work (judge it against this, its checklist especially):\n" + CRAFT_NOTE.slice(0, 3500) : "") + "\n\n" + tellsFor("type", "colour", "layout", "parts", "copy", "padding") + "\n\nReply with ONLY JSON: {\"ship\": true or false, \"problems\": [\"what's wrong, and how to fix it\"]}" },
-		...shots.map((url) => ({ type: "image_url", image_url: { url } }))] }], () => {}, busy.signal, { max_tokens: 1500, ...effortFor(eye.m.id, capEffort(eye.effort || "", "low", eye.m.id)) }, msg); break; }
+		try { out = await stream(eye.m.id, [{ role: "user", content: [{ type: "text", text: actsOnly ? "Pictures of a game that was just changed at the person's request, running in a browser: " + seen + ".\n" + String(request).slice(0, 3000) + "\n\nCheck only that it still works and that the change shows; don't judge its design." + ACTS_NOTE + "\n\nReply with ONLY JSON: {\"ship\": true or false, \"problems\": [\"what's wrong, and how to fix it\"]}" : "Pictures of a website, app or game that was just built, running in a browser: " + seen + ".\nWhat was asked for: " + String(request).slice(0, 1500) +
+		"\n\nWould a top product designer or game studio ship it as it looks? Name only real problems a person would notice: text cut off, overlapping or hard to read; low contrast; a broken, cramped or unbalanced layout; things off the screen; a game or scene that isn't visible or doesn't react; something asked for that's missing; looking generic or amateur, or like typical AI-made design (any of the tells below); anything that falls short of what the best in the world make of this kind of thing (the bar below, when there is one): feeling empty or unfinished (a screen of words with no picture of the subject, a column or half-screen left empty, the same things shown twice, a page where nothing moves or answers the person, an idea nobody would remember, pictures or motion that do no job, the main thing visitors come to do, such as ordering, booking or getting in touch, missing or not working), an art direction only half carried through (one part styled, the rest plain), a typeface, colour or motif that belongs to nothing else in it (a stencil, glitch or neon touch in an otherwise plain piece), missing what the best ones always have for what was asked; and the opposite: cluttered with panels, readouts, labels, options or decoration the job doesn't need, or the main thing (the ball, the player, the product, the key number) hidden, covered or cut off. (The pictures are renderings of the page, so small differences in blur or shadow don't count.)" + (acted ? ACTS_NOTE : "") + (CRAFT_NOTE ? "\n\nThe bar, researched for this kind of work (judge it against this, its checklist especially):\n" + CRAFT_NOTE.slice(0, 3500) : "") + "\n\n" + tellsFor("type", "colour", "layout", "parts", "copy", "padding") + "\n\nReply with ONLY JSON: {\"ship\": true or false, \"problems\": [\"what's wrong, and how to fix it\"]}" },
+		...shots.flatMap((url, i) => [...(acted ? [{ type: "text", text: "Picture " + (i + 1) + ": " + (shots.labels[i] || "") }] : []), { type: "image_url", image_url: { url } }])] }], () => {}, busy.signal, { max_tokens: 1500, ...effortFor(eye.m.id, capEffort(eye.effort || "", "low", eye.m.id)) }, msg); break; }
 		catch (err) {
 			if (err.name === "AbortError" || err.status === 401 || err.status === 402) throw err;
 			// (refused outright: it can't take pictures this way, and isn't asked again; the next one looks)
@@ -13450,7 +13556,8 @@ async function lookAtApp(files, request, msg) {
 		}
 	}
 	if (out == null) return null;
-	if (!msg.used.some((u) => /^Designer/.test(u.desc))) msg.used.push({ name: shortName(eye.m), desc: "Designer: looked at it running, as a person would see it" });
+	const did = actsOnly ? "Play check: pressed each of its controls and looked at what happened" : "Designer: looked at it running, as a person would see it";
+	if (!msg.used.some((u) => u.desc === did)) msg.used.push({ name: shortName(eye.m), desc: did });
 	const j = parseJSON(out) || {};
 	return j.ship === false && Array.isArray(j.problems) && j.problems.length ? j.problems.slice(0, 6).map((p) => String(p).slice(0, 300)) : null;
 }
@@ -13648,7 +13755,7 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		// (measured too, at a phone's size and a laptop's, while they look)
 		// (a reviewer that takes more than two and a half minutes is left behind: Nov 22, a tester took six and found nothing)
 		const within = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]);
-		const [bugs0, problems0, sized] = await Promise.all([soft(within(findBugs(files, request, msg, by), 150e3)), look ? soft(within(lookAtApp(files, request, msg), 150e3)) : null, look ? Promise.all([layoutAudit(files), pageAudit(files).catch(() => []), gameAudit(files, request).catch(() => [])]).then(([a, b, c]) => [...a, ...b, ...c]) : []]);
+		const [bugs0, problems0, sized] = await Promise.all([soft(within(findBugs(files, request, msg, by), 150e3)), look ? soft(within(lookAtApp(files, request, msg), 150e3)) : actionKeys(appDoc(testable(files))).length ? soft(within(lookAtApp(files, request, msg, true), 150e3)) : null, look ? Promise.all([layoutAudit(files), pageAudit(files).catch(() => []), gameAudit(files, request).catch(() => [])]).then(([a, b, c]) => [...a, ...b, ...c]) : []]);
 		if ((sized || []).length && !msg.used.some((u) => /^Size check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Size check: measured it on a phone and a laptop; " + sized.length + (sized.length === 1 ? " thing" : " things") + " to fix" });
 		const tells = look ? aiTells(files, request) : [];
 		if (tells.length && !msg.used.some((u) => /^AI-look check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "AI-look check: found " + tells.length + " generic AI " + (tells.length === 1 ? "tell" : "tells") + " in the code, fixed with the rest" });
@@ -13711,8 +13818,9 @@ async function reviewLogic(files, request, msg, rules, by) {
 }
 async function heal(files, request, msg, rules, look = true, by = null) {
 	const fixers = bestFor("app");
-	// (a change the person asked for (look false) isn't reviewed again, as before)
-	let fixed = 0, lastModel = null, reviewed = !look, logic = 0, polished = 0;
+	// (a change the person asked for (look false) is played through too (Dec 7: a change went out unplayed, so one that
+	// broke what worked was handed over "Done"), and its controls checked; only the designer's taste isn't asked again)
+	let fixed = 0, lastModel = null, reviewed = false, logic = 0, polished = 0;
 	// (a round more when the review's fix needs running again)
 	const rounds = () => 3 + (logic || polished ? 1 : 0);
 	for (let round = 1; round <= rounds(); round++) {
@@ -14168,7 +14276,14 @@ async function buildApp(text, atts, pick) {
 	const msg = { role: "assistant", kind: "app", text: "", streaming: true, status: prev ? "Editing the project" : "Writing the code", data: null, used: [], spec: null };
 	current.msgs.push(msg);
 	updateLast();
-	const have = prev ? Object.entries(prev.data.files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n").slice(0, 70000) : "";
+	// ---- follow-ups (Dec 7: "the changes get worse than the first build"): a change was made seeing only the project's
+	// first 70,000 characters (a big game was edited half blind), and only the newest ask ("make the car red"), so the
+	// editor and every check after it no longer knew what the game was for. Now the whole project is shown (up to
+	// 200,000 characters, said so when it's cut), every earlier ask goes with the change, and the checks judge against all
+	const whole = prev ? Object.entries(prev.data.files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n") : "";
+	const have = whole.length > 200000 ? whole.slice(0, 200000) + "\n(cut here: the project is longer than shown; edit only what you can see)" : whole;
+	const asks = prev ? (prev.data.asks || []).filter(Boolean) : [];
+	const goal = asks.length ? "What they've asked for, in order (the last is the change being made now; everything before it must keep working):\n- " + [...asks, text].join("\n- ") : text;
 	const source = sourceOf(atts, 30000);
 	// (its backend: one key for its whole life, kept through every change; signed out, an app has none)
 	let appKey = prev ? String(prev.data.appKey || "") : "";
@@ -14192,7 +14307,7 @@ async function buildApp(text, atts, pick) {
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
-		? "The project right now:\n\n" + have + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change. " + CHANGE_FORMAT
+		? "The project right now:\n\n" + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
 		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote())
 		+ (pics.length ? "\n\nThe attached picture" + (pics.length > 1 ? "s show" : " shows") + " what it should look like: match the layout, colours, text and details exactly." : "");
 	const cands = noDearer(bestFor(pics.length ? "appFromImage" : "app", autoCap)).slice(0, 5);
@@ -14266,13 +14381,13 @@ async function buildApp(text, atts, pick) {
 	let files = prev ? await applyChange(prev.data.files, parsed, by, asked, said, msg) : Object.assign({}, parsed.files);
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey) };
 	if (unfinished) msg.tested = { ok: false, fixed: 0, rounds: 0, problems: [unfinished + " was cut off before it was finished"], short: true };
-	else files = await heal(files, text, msg, rules, !prev, by);
+	else files = await heal(files, goal, msg, rules, !prev, by);
 	// (a set time or Max: the full deep work; a build the conductor read as hard: up to DEEP_HARD rounds, when covered)
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, hard ? DEEP_HARD : 0);
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
-	msg.data = { files, title, appKey };
+	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8) };
 	msg.tab = "preview";
 	{
 		const i = current ? current.msgs.indexOf(msg) : -1;
