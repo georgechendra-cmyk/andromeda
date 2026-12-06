@@ -227,3 +227,7 @@ CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs(user_id);
 -- apps installed from Celestin, served at /i/<id>/ (the owner's own copy holds a key to their connected apps; only its hash is kept)
 CREATE TABLE IF NOT EXISTS installs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, icon TEXT, color TEXT, key_hash TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS installs_user ON installs (user_id);
+CREATE TABLE IF NOT EXISTS mates (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT, secret TEXT, models TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS mates_user ON mates (user_id);
+CREATE TABLE IF NOT EXISTS mate_log (id TEXT PRIMARY KEY, mate_id TEXT NOT NULL, place TEXT, who TEXT, text TEXT, reply TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS mate_log_place ON mate_log (mate_id, place, created_at);

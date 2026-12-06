@@ -38,3 +38,12 @@ crons = ["*/10 * * * *"]
 # within its daily allowance: to find what got stopped or slow
 [observability]
 enabled = true
+
+# the shared whiteboard (Together): one Durable Object per board, on SQLite storage (on the Workers Free plan)
+[[durable_objects.bindings]]
+name = "BOARD"
+class_name = "Board"
+
+[[migrations]]
+tag = "board-v1"
+new_sqlite_classes = ["Board"]

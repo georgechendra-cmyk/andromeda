@@ -1,0 +1,865 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Whiteboard</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,sans-serif;color:#1d1d1f;background:#f6f6f4;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+#stage{position:fixed;inset:0;touch-action:none;background-image:radial-gradient(#d2d2d6 1.1px,transparent 1.2px);cursor:default;user-select:none;-webkit-user-select:none}
+#stage.tool-note,#stage.tool-text,#stage.tool-rect,#stage.tool-ellipse,#stage.tool-arrow,#stage.tool-line,#stage.tool-pen{cursor:crosshair}
+#stage.tool-erase{cursor:cell}
+#stage.grab,#stage.tool-hand{cursor:grab}
+#stage.panning{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#boxes{position:absolute;left:0;top:0}
+#ink{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+#ink path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.it{position:absolute;pointer-events:none}
+.it .tx{white-space:pre-wrap;overflow-wrap:anywhere;outline:none;min-height:1em}
+.it.editing{pointer-events:auto}
+.it.editing .tx{cursor:text;user-select:text;-webkit-user-select:text}
+.note{padding:16px 16px 22px;border-radius:6px;box-shadow:0 1px 2px rgba(0,0,0,.07),0 10px 28px -8px rgba(0,0,0,.18);overflow:hidden;font-weight:500;line-height:1.28;letter-spacing:-.01em}
+.note .by{position:absolute;right:10px;bottom:6px;font-size:11px;font-weight:500;opacity:.5;white-space:nowrap;max-width:85%;overflow:hidden;text-overflow:ellipsis}
+.text{font-weight:600;letter-spacing:-.02em;line-height:1.2}
+.rect,.ellipse{border-style:solid;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px;font-weight:600;font-size:18px;overflow:hidden}
+.rect{border-radius:12px}
+.ellipse{border-radius:50%}
+.rect .tx,.ellipse .tx{width:100%}
+#over,#cursors{position:fixed;inset:0;pointer-events:none}
+.selb{position:absolute;border:1.5px solid #0a7cff;border-radius:8px}
+.hdl{position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #0a7cff;pointer-events:auto;cursor:nwse-resize}
+.marq{position:absolute;border:1px solid #0a7cff;background:rgba(10,124,255,.08);border-radius:4px}
+.cur{position:absolute;left:0;top:0;transition:transform .12s linear}
+.cur svg{display:block}
+.cur span{position:absolute;left:14px;top:16px;color:#fff;font-size:11.5px;font-weight:600;padding:2px 7px;border-radius:7px;white-space:nowrap}
+.ui{position:fixed;z-index:5}
+.panel{background:rgba(255,255,255,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(0,0,0,.07);box-shadow:0 10px 34px -10px rgba(0,0,0,.22),0 1px 3px rgba(0,0,0,.06);border-radius:14px}
+header{top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:center;gap:10px;pointer-events:none}
+header>*{pointer-events:auto}
+#titlebox{display:flex;align-items:center;gap:10px;padding:8px 14px;min-width:0}
+#title{font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}
+#status{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#6e6e73;white-space:nowrap}
+#status i{width:7px;height:7px;border-radius:50%;background:#2f9e5b;display:block}
+#status.off i{background:#e8a600}
+.grow{flex:1}
+#people{display:flex;padding:5px 6px}
+.av{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:11.5px;font-weight:700;margin-left:-6px;border:2px solid #fff;cursor:default}
+.av:first-child{margin-left:0}
+.av.me{cursor:pointer}
+.btn{padding:8px 14px;border-radius:11px;font-weight:600;font-size:14px;white-space:nowrap}
+.btn.dark{background:#1d1d1f;color:#fff}
+.btn.dark:hover{background:#000}
+#more{position:relative}
+#menu{position:absolute;right:0;top:46px;padding:6px;min-width:210px;display:none}
+#menu.on{display:block}
+#menu button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:9px;font-size:14px}
+#menu button:hover{background:#f0f0f2}
+#tools{left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:6px;max-width:calc(100vw - 20px);overflow-x:auto;scrollbar-width:none}
+#tools::-webkit-scrollbar{display:none}
+.tb{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;flex:none;color:#3a3a3c}
+.tb:hover{background:#f0f0f2}
+.tb.on{background:#1d1d1f;color:#fff}
+.tb:disabled{opacity:.3;cursor:default;background:none}
+.tb svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sep{width:1px;height:24px;background:#e3e3e6;margin:0 5px;flex:none}
+.sw{width:22px;height:22px;border-radius:50%;margin:0 3px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.sw.on{box-shadow:0 0 0 2px #fff,0 0 0 4px #1d1d1f}
+#zoom{right:12px;bottom:max(14px,env(safe-area-inset-bottom));display:flex;align-items:center;padding:4px}
+#zoom .tb{width:32px;height:32px}
+#zpct{min-width:52px;text-align:center;font-size:12.5px;font-weight:600;color:#3a3a3c;padding:6px 0;border-radius:8px}
+#zpct:hover{background:#f0f0f2}
+#hint{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);text-align:center;color:#8e8e93;pointer-events:none;max-width:340px;line-height:1.55}
+#hint b{display:block;color:#1d1d1f;font-size:19px;margin-bottom:6px;letter-spacing:-.01em}
+#toast{position:fixed;left:50%;bottom:86px;transform:translate(-50%,10px);background:#1d1d1f;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.2s;pointer-events:none;z-index:9;max-width:calc(100vw - 32px);text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+.sheet{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:rgba(246,246,244,.75);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:20px}
+.card{width:100%;max-width:380px;padding:26px}
+.card h1{font-size:22px;margin:0 0 6px;letter-spacing:-.02em}
+.card p{margin:0 0 16px;color:#6e6e73}
+.card input{width:100%;font:inherit;font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid #d2d2d7;outline:none;margin-bottom:12px}
+.card input:focus{border-color:#0a7cff;box-shadow:0 0 0 3px rgba(10,124,255,.18)}
+.card .btn{width:100%;padding:12px}
+@media (max-width:640px){[data-tool=line],[data-tool=ellipse]{display:none}#title{max-width:30vw}#status span{display:none}#zoom{display:none}#share{padding:8px 11px}#toast{bottom:92px}}
+@media (hover:none){.tb:hover,#menu button:hover{background:none}.tb.on{background:#1d1d1f}}
+</style>
+</head>
+<body>
+<div id="stage"><div id="world"><div id="boxes"></div><svg id="ink" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+<div id="hint"><b>An empty board</b>Double-click anywhere for a sticky note, or pick something from the bar below. Everyone with the link sees it live.</div>
+<div id="over"></div>
+<div id="cursors"></div>
+<header class="ui">
+	<div id="titlebox" class="panel"><div id="title">Whiteboard</div><div id="status" class="off"><i></i><span>Connecting…</span></div></div>
+	<div class="grow"></div>
+	<div id="people" class="panel" hidden></div>
+	<button id="share" class="btn dark">Copy link</button>
+	<div id="more"><button class="tb panel" id="moreBtn" aria-label="More" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+		<div id="menu" class="panel"><button data-m="png">Download as a picture</button><button data-m="text">Copy all the text</button><button data-m="fit">Show everything</button><button data-m="name">Change my name</button></div></div>
+</header>
+<nav id="tools" class="ui panel"></nav>
+<div id="zoom" class="ui panel"><button class="tb" data-z="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><button id="zpct" title="Show everything">100%</button><button class="tb" data-z="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button></div>
+<div id="toast" role="status"></div>
+<script nonce="__NONCE__">
+(function () {
+	"use strict";
+	var $ = function (s) { return document.querySelector(s); };
+	var ID = location.pathname.split("/")[2] || "", KEY = decodeURIComponent((location.hash || "").slice(1));
+	var NOTE = { yellow: "#fff2a1", pink: "#ffd4df", green: "#cdf2d5", blue: "#d0e6ff", purple: "#e4d8ff", orange: "#ffdcbc", gray: "#ececf0", white: "#ffffff", ink: "#2c2c2e", red: "#ffcfcf" };
+	var INK = { ink: "#1d1d1f", red: "#e5484d", orange: "#f76b15", yellow: "#e8a600", green: "#2f9e5b", blue: "#0a7cff", purple: "#8e4ec6", pink: "#d6409f", gray: "#8e8e93", white: "#ffffff" };
+	var NOTE_SW = ["yellow", "orange", "pink", "purple", "blue", "green", "gray", "ink"], INK_SW = ["ink", "red", "orange", "yellow", "green", "blue", "purple", "pink"];
+	var BOX = { note: 1, text: 1, rect: 1, ellipse: 1 }, NS = "http://www.w3.org/2000/svg";
+	var items = new Map(), els = new Map(), pend = new Map(), cursors = new Map(), touches = new Map(), dirty = new Set();
+	var me = "", ws = null, live = false, tries = 0, gone = false, first = true, myName = "";
+	var view = { x: 0, y: 0, s: 1 }, tool = "select", noteC = "yellow", inkC = "ink";
+	var sel = new Set(), editing = "", edit0 = null, editT = 0, flushT = 0, act = null, spaceDown = false, curT = 0, clip = null;
+	var undoS = [], redoS = [];
+	var stage = $("#stage"), world = $("#world"), boxes = $("#boxes"), ink = $("#ink"), over = $("#over");
+	try { myName = localStorage.getItem("wbName") || ""; } catch (e) {}
+
+	// ---- small helpers
+	function mk(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+	function uid() { var a = crypto.getRandomValues(new Uint8Array(10)), s = ""; for (var i = 0; i < a.length; i++) s += (a[i] % 36).toString(36); return s; }
+	function copy(o) { return JSON.parse(JSON.stringify(o)); }
+	function isBox(it) { return !!BOX[it.k]; }
+	function toast(t) { var e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(function () { e.classList.remove("on"); }, 2800); }
+	function W(sx, sy) { return { x: (sx - view.x) / view.s, y: (sy - view.y) / view.s }; }
+	function S(wx, wy) { return { x: wx * view.s + view.x, y: wy * view.s + view.y }; }
+	function topZ() { var z = 0; items.forEach(function (it) { if ((it.z || 0) > z) z = it.z; }); return Math.floor(z) + 1; }
+	function lowZ() { var z = 0; items.forEach(function (it) { if ((it.z || 0) < z) z = it.z; }); return Math.floor(z) - 1; }
+	function r1(n) { return Math.round(n * 10) / 10; }
+	function bbox(it) {
+		if (isBox(it)) { var h = it.h; if (it.k === "text") { var el = els.get(it.id); if (el) h = Math.max(h, el.offsetHeight); } return { x: it.x, y: it.y, w: it.w, h: h }; }
+		if (it.k === "pen") { var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; it.pts.forEach(function (p) { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); }); return { x: it.x + a, y: it.y + b, w: c - a, h: d - b }; }
+		return { x: Math.min(it.x, it.x + it.w), y: Math.min(it.y, it.y + it.h), w: Math.abs(it.w), h: Math.abs(it.h) };
+	}
+
+	// ---- drawing what's on the board
+	function fit(el) {
+		var tx = el.firstChild, k = el.dataset.k, fs = k === "note" ? 24 : 18, room = el.clientHeight - (k === "note" ? 38 : 20);
+		tx.style.fontSize = fs + "px";
+		while (fs > 11 && tx.offsetHeight > room) { fs -= 1.5; tx.style.fontSize = fs + "px"; }
+	}
+	function pathOf(it) {
+		var d, i;
+		if (it.k === "pen") {
+			var p = it.pts, X = it.x, Y = it.y;
+			d = "M" + r1(X + p[0][0]) + " " + r1(Y + p[0][1]);
+			if (p.length === 1) return d + "l0.1 0.1";
+			for (i = 1; i < p.length - 1; i++) d += "Q" + r1(X + p[i][0]) + " " + r1(Y + p[i][1]) + " " + r1(X + (p[i][0] + p[i + 1][0]) / 2) + " " + r1(Y + (p[i][1] + p[i + 1][1]) / 2);
+			return d + "L" + r1(X + p[p.length - 1][0]) + " " + r1(Y + p[p.length - 1][1]);
+		}
+		var x2 = it.x + it.w, y2 = it.y + it.h;
+		d = "M" + r1(it.x) + " " + r1(it.y) + "L" + r1(x2) + " " + r1(y2);
+		if (it.k === "arrow") {
+			var a = Math.atan2(it.h, it.w), L = Math.min(14 + (it.sw || 3) * 2.2, Math.hypot(it.w, it.h) * 0.45);
+			d += "M" + r1(x2 - L * Math.cos(a - 0.45)) + " " + r1(y2 - L * Math.sin(a - 0.45)) + "L" + r1(x2) + " " + r1(y2) + "L" + r1(x2 - L * Math.cos(a + 0.45)) + " " + r1(y2 - L * Math.sin(a + 0.45));
+		}
+		return d;
+	}
+	var inkOrder = false;
+	function draw(id) {
+		var it = items.get(id), el = els.get(id);
+		if (!it) { if (el) el.remove(); els.delete(id); return; }
+		if (el && el.dataset.k !== it.k) { el.remove(); el = null; }
+		if (isBox(it)) {
+			if (!el) { el = mk("div", "it " + it.k); el.dataset.k = it.k; el.dataset.id = id; el.appendChild(mk("div", "tx")); if (it.k === "note") el.appendChild(mk("div", "by")); boxes.appendChild(el); els.set(id, el); }
+			var st = el.style;
+			st.left = it.x + "px"; st.top = it.y + "px"; st.width = it.w + "px";
+			if (it.k === "text") { st.minHeight = it.h + "px"; st.height = ""; } else st.height = it.h + "px";
+			st.zIndex = String(Math.max(-1e9, Math.min(1e9, Math.round(it.z || 0))));
+			if (it.k === "note") { st.background = NOTE[it.c] || NOTE.yellow; st.color = it.c === "ink" ? "#fff" : "#1d1d1f"; el.lastChild.textContent = it.cel && it.by === "Celestin" ? "✦ Celestin" : it.by || ""; }
+			else if (it.k === "text") { st.color = INK[it.c] || INK.ink; st.fontSize = (it.s || 28) + "px"; }
+			else { var c = INK[it.c] || INK.ink; st.borderColor = c; st.background = c + "16"; st.borderWidth = (it.sw || 3) + "px"; }
+			var tx = el.firstChild;
+			if (editing !== id && tx.textContent !== (it.t || "")) tx.textContent = it.t || "";
+			if (it.k !== "text") fit(el);
+		} else {
+			if (!el) { el = document.createElementNS(NS, "path"); el.dataset.k = it.k; el.dataset.id = id; ink.appendChild(el); els.set(id, el); inkOrder = true; }
+			if (el.dataset.z !== String(it.z || 0)) { el.dataset.z = String(it.z || 0); inkOrder = true; }
+			el.setAttribute("stroke", INK[it.c] || INK.ink);
+			el.setAttribute("stroke-width", it.sw || 3);
+			el.setAttribute("d", pathOf(it));
+		}
+	}
+	function sortInk() {
+		if (!inkOrder) return;
+		inkOrder = false;
+		var list = Array.prototype.slice.call(ink.childNodes).sort(function (a, b) { return (+a.dataset.z || 0) - (+b.dataset.z || 0); });
+		list.forEach(function (n) { ink.appendChild(n); });
+	}
+	function empty() { $("#hint").style.display = items.size ? "none" : ""; }
+	function drawAll() { els.forEach(function (el) { el.remove(); }); els.clear(); items.forEach(function (it) { draw(it.id); }); sortInk(); drawOver(); empty(); }
+	function applyView() {
+		world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.s + ")";
+		var g = 24 * view.s; while (g < 12) g *= 2;
+		stage.style.backgroundSize = g + "px " + g + "px";
+		stage.style.backgroundPosition = view.x + "px " + view.y + "px";
+		$("#zpct").textContent = Math.round(view.s * 100) + "%";
+		drawOver();
+		drawCursors();
+	}
+	function handles(it) {
+		if (isBox(it)) return [[it.x + it.w, it.y + bbox(it).h, "se"]];
+		if (it.k === "line" || it.k === "arrow") return [[it.x, it.y, "a"], [it.x + it.w, it.y + it.h, "b"]];
+		return [];
+	}
+	function drawOver() {
+		over.textContent = "";
+		sel.forEach(function (id) {
+			var it = items.get(id); if (!it) return;
+			var b = bbox(it), p = S(b.x, b.y), d = mk("div", "selb");
+			d.style.cssText = "left:" + (p.x - 5) + "px;top:" + (p.y - 5) + "px;width:" + (b.w * view.s + 10) + "px;height:" + (b.h * view.s + 10) + "px";
+			over.appendChild(d);
+		});
+		if (sel.size === 1 && !editing) {
+			var it = items.get(sel.values().next().value);
+			if (it) handles(it).forEach(function (h) { var p = S(h[0], h[1]), e = mk("div", "hdl"); e.style.left = p.x - 6 + "px"; e.style.top = p.y - 6 + "px"; e.dataset.h = h[2]; if (h[2] !== "se") e.style.cursor = "move"; over.appendChild(e); });
+		}
+		if (act && act.type === "marquee") {
+			var a = S(Math.min(act.a.x, act.b.x), Math.min(act.a.y, act.b.y)), m = mk("div", "marq");
+			m.style.cssText = "left:" + a.x + "px;top:" + a.y + "px;width:" + Math.abs(act.b.x - act.a.x) * view.s + "px;height:" + Math.abs(act.b.y - act.a.y) * view.s + "px";
+			over.appendChild(m);
+		}
+		toolbarState();
+	}
+	function drawCursors() {
+		var box = $("#cursors"), t = Date.now();
+		box.textContent = "";
+		cursors.forEach(function (c, id) {
+			if (t - c.at > 8000) { cursors.delete(id); return; }
+			var p = S(c.x, c.y), d = mk("div", "cur");
+			d.style.transform = "translate(" + p.x + "px," + p.y + "px)";
+			d.style.color = c.color;
+			d.innerHTML = '<svg width="18" height="20" viewBox="0 0 18 20"><path d="M1 1l15 8.2-6.6 1.6L6.2 18z" fill="currentColor" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+			var n = mk("span", "", c.name); n.style.background = c.color; d.appendChild(n);
+			box.appendChild(d);
+		});
+	}
+	setInterval(drawCursors, 2000);
+
+	// ---- talking to the board (everyone's changes, in the order the board took them)
+	function status() {
+		var s = $("#status");
+		s.className = live ? "" : "off";
+		s.lastChild.textContent = live ? "Live" : gone ? "Closed" : tries ? "Reconnecting…" : "Connecting…";
+	}
+	function send(m) { if (ws && live) { try { ws.send(JSON.stringify(m)); return true; } catch (e) {} } return false; }
+	function putItems(list, isNew) {
+		if (!list.length) return;
+		var out = list.map(function (it) { var o = copy(it); delete o.by; delete o.o; delete o.cel; delete o.local; if (isNew) o.new = 1; return o; });
+		if (!send({ t: "put", items: out })) return;
+		list.forEach(function (it) { pend.set(it.id, (pend.get(it.id) || 0) + 1); });
+	}
+	function flushSoon() { if (!flushT) flushT = setTimeout(flush, 60); }
+	function flush() {
+		clearTimeout(flushT); flushT = 0;
+		if (!dirty.size) return;
+		var list = []; dirty.forEach(function (id) { var it = items.get(id); if (it && !it.local) list.push(it); });
+		dirty.clear();
+		putItems(list, false);
+	}
+	function delItems(ids) {
+		ids.forEach(function (id) { items.delete(id); pend.delete(id); sel.delete(id); dirty.delete(id); draw(id); });
+		send({ t: "del", ids: ids });
+		drawOver(); empty();
+	}
+	function onMsg(ev) {
+		var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+		if (m.t === "state") {
+			if (editing) endEdit(true);
+			act = null;
+			me = m.me; live = true; tries = 0;
+			$("#title").textContent = m.title || "Whiteboard";
+			document.title = (m.title || "Whiteboard") + " · Whiteboard";
+			items.clear(); pend.clear(); dirty.clear();
+			(m.items || []).forEach(function (it) { items.set(it.id, it); });
+			var keep = new Set(); sel.forEach(function (id) { if (items.has(id)) keep.add(id); }); sel = keep;
+			drawAll(); people(m.people); status();
+			if (first) { first = false; fitView(true); }
+			return;
+		}
+		if (m.t === "put") {
+			(m.items || []).forEach(function (it) {
+				if (m.from === me) {
+					var n = (pend.get(it.id) || 1) - 1;
+					if (n > 0) pend.set(it.id, n); else pend.delete(it.id);
+					var cur = items.get(it.id);
+					if (cur) { cur.by = it.by; cur.o = it.o; if (it.cel) cur.cel = 1; if (cur.k === "note" && editing !== it.id) draw(it.id); }
+					return;
+				}
+				// (mine is still on its way: the board will take it after this one, so this one is already old)
+				if (pend.get(it.id) || dirty.has(it.id)) return;
+				if (act && act.orig && act.orig.has(it.id)) return;
+				items.set(it.id, it);
+				if (editing === it.id) return;
+				draw(it.id);
+			});
+			sortInk(); drawOver(); empty();
+			return;
+		}
+		if (m.t === "del") {
+			(m.ids || []).forEach(function (id) { if (editing === id) endEdit(true); items.delete(id); pend.delete(id); sel.delete(id); dirty.delete(id); draw(id); });
+			drawOver(); empty();
+			return;
+		}
+		if (m.t === "no") {
+			(m.items || []).forEach(function (it) { pend.delete(it.id); items.set(it.id, it); draw(it.id); });
+			(m.gone || []).forEach(function (id) { pend.delete(id); items.delete(id); sel.delete(id); draw(id); });
+			if (m.why) toast(m.why);
+			sortInk(); drawOver(); empty();
+			return;
+		}
+		if (m.t === "people") { people(m.people); return; }
+		if (m.t === "cur") { cursors.set(m.id, { x: m.x, y: m.y, name: m.name, color: m.color, at: Date.now() }); drawCursors(); return; }
+		if (m.t === "bad") { gone = true; live = false; status(); sheet("Can't open this board", m.why || "Ask for the board's link again."); try { ws.close(); } catch (e) {} }
+	}
+	function connect() {
+		if (gone) return;
+		status();
+		try { ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/b/" + ID + "/ws"); } catch (e) { retry(); return; }
+		var w = ws;
+		w.onopen = function () { w.send(JSON.stringify({ t: "hello", key: KEY, name: myName })); };
+		w.onmessage = onMsg;
+		w.onclose = function () { if (ws !== w) return; ws = null; live = false; status(); if (!gone) retry(); };
+	}
+	function retry() { tries++; status(); setTimeout(connect, [500, 1000, 2000, 4000, 8000][Math.min(tries - 1, 4)]); }
+	setInterval(function () { if (ws && live) try { ws.send('{"t":"ping"}'); } catch (e) {} }, 25000);
+	function people(list) {
+		var box = $("#people"); box.textContent = ""; list = list || [];
+		box.hidden = !list.length;
+		list.slice(0, 10).forEach(function (p) {
+			var d = mk("div", "av" + (p.id === me ? " me" : ""), p.cel ? "✦" : (p.name || "?").split(/\s+/).map(function (w) { return w[0] || ""; }).join("").slice(0, 2).toUpperCase());
+			d.title = p.name + (p.id === me ? " (you: tap to change your name)" : p.cel ? " (your AI teammate)" : "");
+			d.style.background = p.cel ? "#1d1d1f" : p.color;
+			if (p.id === me) d.onclick = askName;
+			box.appendChild(d);
+		});
+		if (list.length > 10) box.appendChild(mk("div", "av", "+" + (list.length - 10))).style.background = "#8e8e93";
+		var ids = new Set(list.map(function (p) { return p.id; }));
+		cursors.forEach(function (c, id) { if (!ids.has(id)) cursors.delete(id); });
+		drawCursors();
+	}
+
+	// ---- what people do
+	function record(u, r) { undoS.push({ u: u, r: r }); if (undoS.length > 200) undoS.shift(); redoS.length = 0; toolbarState(); }
+	function runOps(ops) {
+		var puts = [], news = [], dels = [];
+		ops.forEach(function (o) {
+			if (o.del) { if (items.has(o.del)) dels.push(o.del); return; }
+			var it = copy(o.put); items.set(it.id, it); draw(it.id); (o.n ? news : puts).push(it);
+		});
+		putItems(news, true); putItems(puts, false);
+		if (dels.length) delItems(dels);
+		sortInk(); drawOver(); empty();
+	}
+	function undo() { if (editing || !live) return; var e = undoS.pop(); if (!e) return; runOps(e.u); redoS.push(e); toolbarState(); }
+	function redo() { if (editing || !live) return; var e = redoS.pop(); if (!e) return; runOps(e.r); undoS.push(e); toolbarState(); }
+	function create(list) {
+		list.forEach(function (it) { items.set(it.id, it); draw(it.id); });
+		putItems(list, true);
+		record(list.map(function (it) { return { del: it.id }; }), list.map(function (it) { return { put: copy(it), n: 1 }; }));
+		sortInk(); empty();
+	}
+	function removeIds(ids) {
+		ids = ids.filter(function (id) { return items.has(id); });
+		if (!ids.length) return;
+		record(ids.map(function (id) { return { put: copy(items.get(id)), n: 1 }; }), ids.map(function (id) { return { del: id }; }));
+		delItems(ids);
+	}
+	function changed(before) {
+		var u = [], r = [];
+		before.forEach(function (o, id) { var it = items.get(id); if (it && JSON.stringify(o) !== JSON.stringify(it)) { u.push({ put: o }); r.push({ put: copy(it) }); dirty.add(id); } });
+		flush();
+		if (u.length) record(u, r);
+	}
+	function edit(ids, fn) {
+		if (!live) { toast("Reconnecting… one moment"); return; }
+		var before = new Map();
+		ids.forEach(function (id) { var it = items.get(id); if (it) { before.set(id, copy(it)); fn(it); draw(id); } });
+		sortInk(); drawOver();
+		changed(before);
+	}
+	function duplicate() {
+		if (!sel.size || !live) return;
+		var z = topZ(), list = [];
+		sel.forEach(function (id) { var it = items.get(id); if (!it) return; var c = copy(it); delete c.by; delete c.o; delete c.cel; c.id = uid(); c.x += 24; c.y += 24; c.z = z++; list.push(c); });
+		create(list);
+		sel = new Set(list.map(function (it) { return it.id; })); drawOver();
+	}
+	function startEdit(id) {
+		var it = items.get(id), el = els.get(id);
+		if (!it || !el || !isBox(it) || !live) return;
+		if (editing && editing !== id) endEdit();
+		editing = id; edit0 = copy(it); sel = new Set([id]);
+		var tx = el.firstChild;
+		tx.contentEditable = "plaintext-only";
+		if (tx.contentEditable !== "plaintext-only") tx.contentEditable = "true";
+		el.classList.add("editing");
+		drawOver();
+		tx.focus();
+		var r = document.createRange(); r.selectNodeContents(tx); if (it.t) r.collapse(false);
+		var s = getSelection(); s.removeAllRanges(); s.addRange(r);
+		tx.oninput = function () {
+			it.t = tx.innerText.replace(/\n$/, "").slice(0, 4000);
+			if (it.k !== "text") fit(el);
+			if (!it.local) { dirty.add(id); clearTimeout(editT); editT = setTimeout(flush, 250); }
+		};
+		tx.onkeydown = function (e) { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); endEdit(); } };
+		tx.onblur = function () { setTimeout(function () { if (editing === id) endEdit(); }, 0); };
+	}
+	function endEdit(quiet) {
+		var id = editing; if (!id) return;
+		editing = "";
+		var it = items.get(id), el = els.get(id);
+		if (el) { el.classList.remove("editing"); var tx = el.firstChild; tx.contentEditable = "false"; tx.oninput = tx.onkeydown = tx.onblur = null; try { tx.blur(); } catch (e) {} }
+		clearTimeout(editT);
+		if (!it) { drawOver(); return; }
+		if (it.k === "text" && el) it.h = Math.max(30, Math.ceil(el.offsetHeight));
+		if (quiet) { draw(id); return; }
+		var empty_ = !(it.t || "").trim();
+		if (it.local) {
+			delete it.local;
+			if (empty_) { items.delete(id); sel.delete(id); draw(id); drawOver(); empty(); return; }
+			create([it]);
+		} else if (it.k === "text" && empty_) {
+			items.set(id, edit0); removeIds([id]);
+			return;
+		} else {
+			dirty.add(id); flush();
+			if (edit0 && (edit0.t !== it.t || edit0.h !== it.h)) record([{ put: edit0 }], [{ put: copy(it) }]);
+		}
+		draw(id); drawOver();
+	}
+
+	// ---- finding what's under a point
+	function segDist(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? ((px - ax) * dx + (py - ay) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - ax - t * dx, py - ay - t * dy); }
+	function nearStroke(it, x, y, tol) {
+		if (it.k === "pen") {
+			var p = it.pts;
+			if (p.length === 1) return Math.hypot(x - it.x - p[0][0], y - it.y - p[0][1]) <= tol;
+			for (var i = 1; i < p.length; i++) if (segDist(x, y, it.x + p[i - 1][0], it.y + p[i - 1][1], it.x + p[i][0], it.y + p[i][1]) <= tol) return true;
+			return false;
+		}
+		return segDist(x, y, it.x, it.y, it.x + it.w, it.y + it.h) <= tol;
+	}
+	function hitAt(x, y) {
+		var best = null, bz = -Infinity, tol = 7 / view.s;
+		items.forEach(function (it) { if (!isBox(it) && (it.z || 0) >= bz && nearStroke(it, x, y, tol + (it.sw || 3) / 2)) { best = it; bz = it.z || 0; } });
+		if (best) return best.id;
+		items.forEach(function (it) { if (isBox(it) && (it.z || 0) >= bz) { var b = bbox(it); if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { best = it; bz = it.z || 0; } } });
+		return best ? best.id : "";
+	}
+	function inRect(it, a, b) { var q = bbox(it), x1 = Math.min(a.x, b.x), y1 = Math.min(a.y, b.y), x2 = Math.max(a.x, b.x), y2 = Math.max(a.y, b.y); return q.x <= x2 && q.x + q.w >= x1 && q.y <= y2 && q.y + q.h >= y1; }
+
+	// ---- pointer: pick, move, draw, pan, pinch
+	function cancelAct() {
+		if (!act) return;
+		if ((act.type === "draw" || act.type === "pen") && items.get(act.id) && items.get(act.id).local) { items.delete(act.id); draw(act.id); }
+		if (act.type === "move" || act.type === "resize" || act.type === "end") changed(act.orig);
+		if (act.type === "erase") act.hit.forEach(function (id) { var el = els.get(id); if (el) el.style.opacity = ""; });
+		act = null; stage.classList.remove("panning"); drawOver();
+	}
+	function pinch() { var t = Array.from(touches.values()); return { d: Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y) || 1, cx: (t[0].x + t[1].x) / 2, cy: (t[0].y + t[1].y) / 2 }; }
+	stage.addEventListener("pointerdown", function (e) {
+		$("#menu").classList.remove("on");
+		if (editing) { var eel = els.get(editing); if (eel && eel.contains(e.target)) return; endEdit(); }
+		if (e.pointerType === "touch") {
+			touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (touches.size === 2) { cancelAct(); var p0 = pinch(); act = { type: "pinch", d: p0.d, cx: p0.cx, cy: p0.cy, v: { x: view.x, y: view.y, s: view.s } }; return; }
+			if (touches.size > 2) return;
+		}
+		if (act) return;
+		try { stage.setPointerCapture(e.pointerId); } catch (er) {}
+		var p = W(e.clientX, e.clientY), pid = e.pointerId;
+		if (e.button === 1 || e.button === 2 || spaceDown || tool === "hand") { act = { type: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, pid: pid }; stage.classList.add("panning"); e.preventDefault(); return; }
+		if (e.button !== 0) return;
+		if (tool === "select") {
+			var hit = hitAt(p.x, p.y);
+			if (hit) {
+				if (e.shiftKey) { if (sel.has(hit)) sel.delete(hit); else sel.add(hit); }
+				else if (!sel.has(hit)) sel = new Set([hit]);
+				drawOver();
+				if (!live || !sel.has(hit)) return;
+				var orig = new Map(); sel.forEach(function (id) { if (items.get(id)) orig.set(id, copy(items.get(id))); });
+				act = { type: "move", start: p, orig: orig, moved: false, pid: pid };
+				return;
+			}
+			if (e.pointerType === "touch") { act = { type: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, pid: pid, tap: true }; return; }
+			act = { type: "marquee", a: p, b: p, base: new Set(e.shiftKey ? sel : []), pid: pid };
+			if (!e.shiftKey) sel = new Set();
+			drawOver();
+			return;
+		}
+		if (!live) { toast("Reconnecting… one moment"); return; }
+		if (tool === "erase") { act = { type: "erase", hit: new Set(), pid: pid }; eraseAt(p); return; }
+		if (tool === "pen") { var pen = { id: uid(), k: "pen", x: r1(p.x), y: r1(p.y), pts: [[0, 0]], c: inkC, sw: 3, z: topZ(), local: 1 }; items.set(pen.id, pen); draw(pen.id); sortInk(); act = { type: "pen", id: pen.id, pid: pid }; return; }
+		if (tool === "note" || tool === "text") { act = { type: "place", at: p, sx: e.clientX, sy: e.clientY, pid: pid }; return; }
+		var it = { id: uid(), k: tool, x: r1(p.x), y: r1(p.y), w: 0, h: 0, c: inkC, sw: 3, z: topZ(), local: 1 };
+		if (isBox(it)) { it.w = 8; it.h = 8; it.t = ""; }
+		items.set(it.id, it); draw(it.id); sortInk();
+		act = { type: "draw", id: it.id, a: p, sx: e.clientX, sy: e.clientY, pid: pid };
+	});
+	over.addEventListener("pointerdown", function (e) {
+		var h = e.target.dataset && e.target.dataset.h;
+		if (!h || act || !live) return;
+		e.stopPropagation();
+		var id = sel.values().next().value, it = items.get(id);
+		if (!it) return;
+		try { e.target.setPointerCapture(e.pointerId); } catch (er) {}
+		act = { type: h === "se" ? "resize" : "end", which: h, id: id, start: W(e.clientX, e.clientY), orig: new Map([[id, copy(it)]]), pid: e.pointerId };
+	});
+	function eraseAt(p) {
+		var id = hitAt(p.x, p.y);
+		if (id && !act.hit.has(id)) { act.hit.add(id); var el = els.get(id); if (el) el.style.opacity = "0.25"; }
+	}
+	addEventListener("pointermove", function (e) {
+		if (touches.has(e.pointerId)) {
+			touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (act && act.type === "pinch" && touches.size >= 2) {
+				var q = pinch(), s = Math.min(4, Math.max(0.1, act.v.s * q.d / act.d)), wx = (act.cx - act.v.x) / act.v.s, wy = (act.cy - act.v.y) / act.v.s;
+				view.s = s; view.x = q.cx - wx * s; view.y = q.cy - wy * s; applyView();
+				return;
+			}
+		}
+		var p = W(e.clientX, e.clientY);
+		if (live && e.target && (e.target === stage || stage.contains(e.target)) && Date.now() - curT > 120) { curT = Date.now(); send({ t: "cur", x: p.x, y: p.y }); }
+		if (!act || act.pid !== e.pointerId) return;
+		var it, dx, dy, o;
+		switch (act.type) {
+			case "pan":
+				view.x = act.vx + e.clientX - act.sx; view.y = act.vy + e.clientY - act.sy;
+				if (Math.hypot(e.clientX - act.sx, e.clientY - act.sy) > 4) act.tap = false;
+				applyView(); break;
+			case "move":
+				dx = p.x - act.start.x; dy = p.y - act.start.y;
+				if (!act.moved && Math.hypot(dx, dy) * view.s < 3) return;
+				act.moved = true;
+				act.orig.forEach(function (o2, id) { var i2 = items.get(id); if (!i2) return; i2.x = r1(o2.x + dx); i2.y = r1(o2.y + dy); draw(id); dirty.add(id); });
+				drawOver(); flushSoon(); break;
+			case "resize":
+				it = items.get(act.id); o = act.orig.get(act.id); if (!it) return;
+				dx = p.x - act.start.x; dy = p.y - act.start.y;
+				it.w = r1(Math.max(40, o.w + dx));
+				if (it.k !== "text") it.h = r1(Math.max(30, o.h + dy));
+				if (it.k === "note" && e.shiftKey) it.h = it.w;
+				draw(act.id); dirty.add(act.id); drawOver(); flushSoon(); break;
+			case "end":
+				it = items.get(act.id); o = act.orig.get(act.id); if (!it) return;
+				dx = p.x - act.start.x; dy = p.y - act.start.y;
+				if (act.which === "a") { it.x = r1(o.x + dx); it.y = r1(o.y + dy); it.w = r1(o.w - dx); it.h = r1(o.h - dy); }
+				else { it.w = r1(o.w + dx); it.h = r1(o.h + dy); }
+				draw(act.id); dirty.add(act.id); drawOver(); flushSoon(); break;
+			case "marquee":
+				act.b = p;
+				var ns = new Set(act.base), a = act.a;
+				items.forEach(function (i2) { if (inRect(i2, a, p)) ns.add(i2.id); });
+				sel = ns; drawOver(); break;
+			case "erase": eraseAt(p); break;
+			case "pen":
+				it = items.get(act.id); if (!it) return;
+				var nx = r1(p.x - it.x), ny = r1(p.y - it.y), l = it.pts[it.pts.length - 1];
+				if (Math.hypot(nx - l[0], ny - l[1]) * view.s >= 2 && it.pts.length < 2000) { it.pts.push([nx, ny]); draw(act.id); }
+				break;
+			case "draw":
+				it = items.get(act.id); if (!it) return;
+				if (isBox(it)) {
+					var w = Math.abs(p.x - act.a.x), h = Math.abs(p.y - act.a.y);
+					if (e.shiftKey) w = h = Math.max(w, h);
+					it.x = r1(p.x < act.a.x ? act.a.x - w : act.a.x); it.y = r1(p.y < act.a.y ? act.a.y - h : act.a.y); it.w = r1(Math.max(8, w)); it.h = r1(Math.max(8, h));
+				} else { it.w = r1(p.x - act.a.x); it.h = r1(p.y - act.a.y); }
+				draw(act.id); break;
+		}
+	});
+	function up(e) {
+		touches.delete(e.pointerId);
+		if (!act) return;
+		if (act.type === "pinch") { if (touches.size < 2) act = null; return; }
+		if (act.pid !== e.pointerId) return;
+		var a = act, it;
+		act = null; stage.classList.remove("panning");
+		switch (a.type) {
+			case "pan": if (a.tap) { sel = new Set(); drawOver(); } break;
+			case "move": case "resize": case "end": if (a.type !== "move" || a.moved) changed(a.orig); break;
+			case "marquee": drawOver(); break;
+			case "erase": a.hit.forEach(function (id) { var el = els.get(id); if (el) el.style.opacity = ""; }); removeIds(Array.from(a.hit)); break;
+			case "pen":
+				it = items.get(a.id); if (!it) return;
+				delete it.local; create([it]); break;
+			case "draw":
+				it = items.get(a.id); if (!it) return;
+				if (Math.hypot(e.clientX - a.sx, e.clientY - a.sy) < 5) {
+					if (isBox(it)) { it.w = 180; it.h = 120; it.x = r1(a.a.x - 90); it.y = r1(a.a.y - 60); }
+					else { it.w = 160; it.h = 0; }
+				}
+				delete it.local; draw(it.id); create([it]);
+				sel = new Set([it.id]); setTool("select");
+				if (isBox(it) && Math.hypot(e.clientX - a.sx, e.clientY - a.sy) < 5) startEdit(it.id);
+				break;
+			case "place": placeAt(a.at, tool); setTool("select"); break;
+		}
+		drawOver();
+	}
+	addEventListener("pointerup", up);
+	addEventListener("pointercancel", function (e) { touches.delete(e.pointerId); if (act && act.pid === e.pointerId) cancelAct(); else if (act && act.type === "pinch" && touches.size < 2) act = null; });
+	function placeAt(p, kind) {
+		if (!live) { toast("Reconnecting… one moment"); return; }
+		var it;
+		if (kind === "text") { it = { id: uid(), k: "text", x: r1(p.x), y: r1(p.y - 18), w: 320, h: 40, t: "", c: inkC, s: 28, z: topZ(), local: 1 }; items.set(it.id, it); draw(it.id); }
+		else { it = { id: uid(), k: "note", x: r1(p.x - 100), y: r1(p.y - 100), w: 200, h: 200, t: "", c: noteC, z: topZ() }; create([it]); }
+		sel = new Set([it.id]); empty();
+		startEdit(it.id);
+	}
+	stage.addEventListener("dblclick", function (e) {
+		if (tool !== "select") return;
+		var p = W(e.clientX, e.clientY), hit = hitAt(p.x, p.y);
+		if (hit && isBox(items.get(hit))) { startEdit(hit); return; }
+		if (!hit) placeAt(p, "note");
+	});
+	stage.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+	stage.addEventListener("wheel", function (e) {
+		e.preventDefault();
+		if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)));
+		else { view.x -= e.deltaX * (e.deltaMode ? 20 : 1); view.y -= e.deltaY * (e.deltaMode ? 20 : 1); applyView(); }
+	}, { passive: false });
+	function zoomAt(sx, sy, f) { var s = Math.min(4, Math.max(0.1, view.s * f)), p = W(sx, sy); view.s = s; view.x = sx - p.x * s; view.y = sy - p.y * s; applyView(); }
+	function zoomBy(f) { var r = stage.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, f); }
+	function fitView(firstTime) {
+		var r = stage.getBoundingClientRect();
+		if (!items.size) { view = { x: r.width / 2, y: r.height / 2, s: 1 }; applyView(); return; }
+		var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+		items.forEach(function (it) { var q = bbox(it); a = Math.min(a, q.x); b = Math.min(b, q.y); c = Math.max(c, q.x + q.w); d = Math.max(d, q.y + q.h); });
+		var narrow = r.width < 640, s = Math.min(firstTime ? 1 : 2, Math.max(0.1, Math.min((r.width - (narrow ? 32 : 120)) / Math.max(1, c - a), (r.height - (narrow ? 170 : 200)) / Math.max(1, d - b))));
+		view = { s: s, x: r.width / 2 - (a + c) / 2 * s, y: r.height / 2 - (b + d) / 2 * s + 10 };
+		applyView();
+	}
+	addEventListener("resize", function () { applyView(); });
+
+	// ---- keys, copy and paste
+	addEventListener("keydown", function (e) {
+		if (e.target && e.target.closest && e.target.closest("input,textarea,[contenteditable=true],[contenteditable=plaintext-only]")) return;
+		var k = (e.key || "").toLowerCase(), mod = e.ctrlKey || e.metaKey;
+		if (k === " ") { spaceDown = true; stage.classList.add("grab"); e.preventDefault(); return; }
+		if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+		if (mod && k === "y") { e.preventDefault(); redo(); return; }
+		if (mod && k === "d") { e.preventDefault(); duplicate(); return; }
+		if (mod && k === "a") { e.preventDefault(); sel = new Set(items.keys()); drawOver(); return; }
+		if (mod && (k === "=" || k === "+")) { e.preventDefault(); zoomBy(1.25); return; }
+		if (mod && k === "-") { e.preventDefault(); zoomBy(0.8); return; }
+		if (mod && k === "0") { e.preventDefault(); fitView(); return; }
+		if (mod || e.altKey) return;
+		if (k === "delete" || k === "backspace") { e.preventDefault(); removeIds(Array.from(sel)); return; }
+		if (k === "escape") { sel = new Set(); setTool("select"); drawOver(); return; }
+		if (k === "enter" && sel.size === 1) { e.preventDefault(); startEdit(sel.values().next().value); return; }
+		if (k === "]" && sel.size) { var z = topZ(); edit(Array.from(sel), function (it) { it.z = z++; }); return; }
+		if (k === "[" && sel.size) { var z2 = lowZ(); edit(Array.from(sel), function (it) { it.z = z2--; }); return; }
+		var t = { v: "select", h: "hand", n: "note", t: "text", r: "rect", o: "ellipse", a: "arrow", l: "line", p: "pen", e: "erase" }[k];
+		if (t) setTool(t);
+	});
+	addEventListener("keyup", function (e) { if (e.key === " ") { spaceDown = false; stage.classList.remove("grab"); } });
+	addEventListener("blur", function () { spaceDown = false; stage.classList.remove("grab"); });
+	document.addEventListener("copy", function (e) {
+		if (editing || !sel.size || (e.target && e.target.closest && e.target.closest("input"))) return;
+		var list = Array.from(sel).map(function (id) { return items.get(id); }).filter(Boolean);
+		var text = list.map(function (it) { return it.t || ""; }).filter(Boolean).join("\n") || "(things from a whiteboard)";
+		clip = { items: list.map(copy), text: text };
+		e.clipboardData.setData("text/plain", text); e.preventDefault();
+	});
+	document.addEventListener("paste", function (e) {
+		if (editing || (e.target && e.target.closest && e.target.closest("input"))) return;
+		var text = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
+		if (!live || (!text.trim() && !clip)) return;
+		e.preventDefault();
+		var z = topZ(), list;
+		if (clip && text === clip.text) {
+			list = clip.items.map(function (it) { var c = copy(it); delete c.by; delete c.o; delete c.cel; c.id = uid(); c.x += 32; c.y += 32; c.z = z++; return c; });
+			clip.items = list.map(copy);
+		} else {
+			var r = stage.getBoundingClientRect(), p = W(r.width / 2, r.height / 2);
+			list = [{ id: uid(), k: "note", x: r1(p.x - 110), y: r1(p.y - 110), w: 220, h: 220, t: text.trim().slice(0, 4000), c: noteC, z: z }];
+		}
+		create(list);
+		sel = new Set(list.map(function (it) { return it.id; })); drawOver();
+	});
+
+	// ---- the bar: tools, colours, undo, delete
+	var ICON = {
+		select: '<path d="M6 3.5l12.5 7.3-5.6 1.4-2.8 5.3z"/>',
+		hand: '<path d="M8 12.5V6a1.5 1.5 0 0 1 3 0v5.5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v8a6.5 6.5 0 0 1-6.5 6.5h-.4a6 6 0 0 1-4.8-2.4l-2.4-3.3a1.5 1.5 0 0 1 2.3-1.9L8 15"/>',
+		note: '<path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/>',
+		text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+		rect: '<rect x="4" y="6" width="16" height="12" rx="2.5"/>',
+		ellipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
+		arrow: '<path d="M5 19L19 5M10 5h9v9"/>',
+		line: '<path d="M5 19L19 5"/>',
+		pen: '<path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M14 7l3 3"/>',
+		erase: '<path d="M8 20h12M5.6 14.6l8.2-8.2a2 2 0 0 1 2.8 0l2.4 2.4a2 2 0 0 1 0 2.8L12.4 18H9z"/>',
+		undo: '<path d="M9 14L4.5 9.5 9 5"/><path d="M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3"/>',
+		redo: '<path d="M15 14l4.5-4.5L15 5"/><path d="M19.5 9.5H10a5.5 5.5 0 0 0 0 11h3"/>',
+		trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'
+	};
+	var NAMES = { select: "Select (V)", hand: "Move around (H, or hold Space)", note: "Sticky note (N)", text: "Text (T)", rect: "Box (R)", ellipse: "Circle (O)", arrow: "Arrow (A)", line: "Line (L)", pen: "Pen (P)", erase: "Eraser (E)", undo: "Undo (Ctrl+Z)", redo: "Redo (Ctrl+Shift+Z)", trash: "Delete (Del)" };
+	function svgBtn(name, onclick) { var b = mk("button", "tb"); b.innerHTML = '<svg viewBox="0 0 24 24">' + ICON[name] + "</svg>"; b.title = NAMES[name]; b.setAttribute("aria-label", NAMES[name].replace(/ \(.*$/, "")); b.dataset.b = name; b.onclick = onclick; return b; }
+	var bar = $("#tools"), swBox = mk("div");
+	swBox.style.display = "flex";
+	["select", "hand", "note", "text", "rect", "ellipse", "arrow", "line", "pen", "erase"].forEach(function (t) { var b = svgBtn(t, function () { setTool(t); }); b.dataset.tool = t; if (t === "hand") b.classList.add("hand"); bar.appendChild(b); });
+	bar.appendChild(mk("div", "sep")); bar.appendChild(swBox); bar.appendChild(mk("div", "sep"));
+	bar.appendChild(svgBtn("undo", undo)); bar.appendChild(svgBtn("redo", redo)); bar.appendChild(svgBtn("trash", function () { removeIds(Array.from(sel)); }));
+	function notesFamily() {
+		if (sel.size) { var allNotes = true; sel.forEach(function (id) { var it = items.get(id); if (it && it.k !== "note") allNotes = false; }); return allNotes; }
+		return tool === "note";
+	}
+	function toolbarState() {
+		bar.querySelectorAll("[data-tool]").forEach(function (b) { b.classList.toggle("on", b.dataset.tool === tool); });
+		var nf = notesFamily(), list = nf ? NOTE_SW : INK_SW, cur = nf ? noteC : inkC;
+		if (sel.size === 1) { var it = items.get(sel.values().next().value); if (it) cur = it.c; }
+		if (swBox.dataset.f !== String(nf) || swBox.dataset.c !== cur) {
+			swBox.dataset.f = String(nf); swBox.dataset.c = cur; swBox.textContent = "";
+			list.forEach(function (c) {
+				var s = mk("button", "sw" + (c === cur ? " on" : ""));
+				s.style.background = nf ? NOTE[c] : INK[c]; s.title = c === "ink" ? "Black" : c[0].toUpperCase() + c.slice(1); s.setAttribute("aria-label", s.title);
+				s.onclick = function () { if (nf) noteC = c; else inkC = c; if (sel.size) edit(Array.from(sel), function (it) { it.c = c; }); swBox.dataset.c = ""; toolbarState(); };
+				swBox.appendChild(s);
+			});
+		}
+		var u = bar.querySelector("[data-b=undo]"), r = bar.querySelector("[data-b=redo]"), d = bar.querySelector("[data-b=trash]");
+		if (u) u.disabled = !undoS.length; if (r) r.disabled = !redoS.length; if (d) d.disabled = !sel.size;
+	}
+	function setTool(t) {
+		if (editing) endEdit();
+		tool = t;
+		stage.className = "tool-" + t + (spaceDown ? " grab" : "");
+		if (t !== "select") { sel = new Set(); }
+		drawOver();
+	}
+	if (matchMedia("(hover: none)").matches) { var hb = bar.querySelector(".hand"); if (hb) hb.style.display = "none"; }
+	document.querySelectorAll("[data-z]").forEach(function (b) { b.onclick = function () { zoomBy(b.dataset.z === "in" ? 1.25 : 0.8); }; });
+	$("#zpct").onclick = function () { fitView(); };
+
+	// ---- the header: share, the menu, names
+	$("#share").onclick = function () {
+		var done = function () { toast("Link copied. Anyone with it can see and edit this board."); };
+		if (navigator.clipboard) navigator.clipboard.writeText(location.href).then(done, function () { prompt("Copy this link:", location.href); });
+		else prompt("Copy this link:", location.href);
+	};
+	$("#moreBtn").onclick = function (e) { e.stopPropagation(); $("#menu").classList.toggle("on"); };
+	document.addEventListener("click", function (e) { if (!e.target.closest || !e.target.closest("#more")) $("#menu").classList.remove("on"); });
+	$("#menu").onclick = function (e) {
+		var m = e.target.dataset && e.target.dataset.m; if (!m) return;
+		$("#menu").classList.remove("on");
+		if (m === "png") picture();
+		if (m === "text") { var t = allText(); if (!t) { toast("There's no text on the board yet"); return; } navigator.clipboard.writeText(t).then(function () { toast("Copied all the text on the board"); }, function () { toast("Couldn't copy"); }); }
+		if (m === "fit") fitView();
+		if (m === "name") askName();
+	};
+	function allText() {
+		var list = Array.from(items.values()).filter(function (it) { return isBox(it) && (it.t || "").trim(); });
+		list.sort(function (a, b) { return Math.round(a.y / 60) - Math.round(b.y / 60) || a.x - b.x; });
+		return list.map(function (it) { return "- " + it.t.trim().replace(/\n+/g, " / ") + (it.by ? " (" + (it.o && it.o !== it.by ? it.o + ", edited by " + it.by : it.by) + ")" : ""); }).join("\n");
+	}
+	function sheet(title, text, field, onok) {
+		var old = document.querySelector(".sheet"); if (old) old.remove();
+		var s = mk("div", "sheet"), c = mk("div", "card panel");
+		c.appendChild(mk("h1", "", title)); c.appendChild(mk("p", "", text));
+		var inp = null;
+		if (field) {
+			inp = mk("input"); inp.placeholder = "Your name"; inp.maxLength = 32; inp.value = myName; inp.autocomplete = "name";
+			var b = mk("button", "btn dark", field);
+			var go = function () { var v = inp.value.trim(); if (!v) { inp.focus(); return; } s.remove(); onok(v); };
+			b.onclick = go; inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
+			c.appendChild(inp); c.appendChild(b);
+		}
+		s.appendChild(c); document.body.appendChild(s);
+		if (inp) setTimeout(function () { inp.focus(); }, 30);
+	}
+	function askName() {
+		sheet(myName ? "Change your name" : "Join the whiteboard", "So everyone sees who wrote what. It's kept on this device only.", myName ? "Save" : "Join", function (v) {
+			myName = v.slice(0, 32);
+			try { localStorage.setItem("wbName", myName); } catch (e) {}
+			if (ws) { try { ws.close(); } catch (e) {} } else connect();
+		});
+	}
+
+	// ---- the board as a picture (drawn again here, the same way the page shows it)
+	function wrap(ctx, text, maxW) {
+		var out = [];
+		String(text || "").split("\n").forEach(function (para) {
+			var line = "";
+			para.split(/(\s+)/).forEach(function (w) {
+				if (!w) return;
+				var t = line + w;
+				if (ctx.measureText(t).width <= maxW || !line.trim()) {
+					if (ctx.measureText(t).width > maxW && !line.trim()) { for (var i = 0; i < w.length; i++) { if (ctx.measureText(line + w[i]).width > maxW && line) { out.push(line); line = ""; } line += w[i]; } }
+					else line = t;
+				} else { out.push(line.replace(/\s+$/, "")); line = w.replace(/^\s+/, ""); }
+			});
+			out.push(line);
+		});
+		return out;
+	}
+	function picture() {
+		if (!items.size) { toast("The board is empty"); return; }
+		var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+		items.forEach(function (it) { var q = bbox(it); a = Math.min(a, q.x); b = Math.min(b, q.y); c = Math.max(c, q.x + q.w); d = Math.max(d, q.y + q.h); });
+		var pad = 48, w = c - a + pad * 2, h = d - b + pad * 2, k = Math.min(2, 8000 / Math.max(w, h));
+		var cv = document.createElement("canvas"); cv.width = Math.ceil(w * k); cv.height = Math.ceil(h * k);
+		var x = cv.getContext("2d");
+		x.scale(k, k); x.translate(pad - a, pad - b);
+		x.fillStyle = "#f6f6f4"; x.fillRect(a - pad, b - pad, w, h);
+		var font = '-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif';
+		var list = Array.from(items.values()), byZ = function (p, q) { return (p.z || 0) - (q.z || 0); };
+		list.filter(isBox).sort(byZ).forEach(function (it) {
+			var el = els.get(it.id), fs = el && el.firstChild.style.fontSize ? parseFloat(el.firstChild.style.fontSize) : 18, q = bbox(it), lines, i;
+			x.save();
+			if (it.k === "note") {
+				x.shadowColor = "rgba(0,0,0,.16)"; x.shadowBlur = 18; x.shadowOffsetY = 6;
+				x.fillStyle = NOTE[it.c] || NOTE.yellow; x.beginPath(); x.roundRect(it.x, it.y, it.w, it.h, 6); x.fill();
+				x.shadowColor = "transparent";
+				x.fillStyle = it.c === "ink" ? "#fff" : "#1d1d1f"; x.font = "500 " + fs + "px " + font; x.textBaseline = "top";
+				lines = wrap(x, it.t, it.w - 32);
+				for (i = 0; i < lines.length && 16 + (i + 1) * fs * 1.28 <= it.h - 18; i++) x.fillText(lines[i], it.x + 16, it.y + 16 + i * fs * 1.28);
+				if (it.by) { x.globalAlpha = 0.5; x.font = "500 11px " + font; x.textAlign = "right"; x.fillText(it.cel && it.by === "Celestin" ? "✦ Celestin" : it.by, it.x + it.w - 10, it.y + it.h - 18); }
+			} else if (it.k === "text") {
+				x.fillStyle = INK[it.c] || INK.ink; x.font = "600 " + (it.s || 28) + "px " + font; x.textBaseline = "top";
+				lines = wrap(x, it.t, it.w);
+				lines.forEach(function (l, j) { x.fillText(l, it.x, it.y + j * (it.s || 28) * 1.2); });
+			} else {
+				var col = INK[it.c] || INK.ink;
+				x.beginPath();
+				if (it.k === "ellipse") x.ellipse(it.x + it.w / 2, it.y + it.h / 2, it.w / 2, it.h / 2, 0, 0, Math.PI * 2); else x.roundRect(it.x, it.y, it.w, it.h, 12);
+				x.fillStyle = col + "16"; x.fill(); x.lineWidth = it.sw || 3; x.strokeStyle = col; x.stroke();
+				if (it.t) {
+					x.fillStyle = col === "#ffffff" ? "#1d1d1f" : "#1d1d1f"; x.font = "600 " + fs + "px " + font; x.textAlign = "center"; x.textBaseline = "middle";
+					lines = wrap(x, it.t, it.w - 24);
+					lines.forEach(function (l, j) { x.fillText(l, it.x + it.w / 2, it.y + it.h / 2 + (j - (lines.length - 1) / 2) * fs * 1.25); });
+				}
+			}
+			x.restore();
+			void q;
+		});
+		list.filter(function (it) { return !isBox(it); }).sort(byZ).forEach(function (it) {
+			x.save(); x.lineCap = "round"; x.lineJoin = "round"; x.strokeStyle = INK[it.c] || INK.ink; x.lineWidth = it.sw || 3;
+			x.stroke(new Path2D(pathOf(it))); x.restore();
+		});
+		cv.toBlob(function (blob) {
+			if (!blob) { toast("The board is too big for one picture"); return; }
+			var u = URL.createObjectURL(blob), l = document.createElement("a");
+			l.href = u; l.download = ($("#title").textContent || "whiteboard").replace(/[^\w -]+/g, "").trim().slice(0, 60) + ".png";
+			document.body.appendChild(l); l.click(); l.remove();
+			setTimeout(function () { URL.revokeObjectURL(u); }, 4000);
+		}, "image/png");
+	}
+
+	// ---- start
+	setTool("select");
+	applyView();
+	if (!/^[a-f0-9]{24}$/.test(ID) || !KEY) { gone = true; status(); sheet("This link is missing a part", "A whiteboard link ends with a # and a key. Ask for the board's link again, and open all of it."); return; }
+	if (myName) connect(); else askName();
+	window.__board = { items: items, sel: function () { return sel; }, live: function () { return live; }, me: function () { return me; }, pend: pend };
+})();
+</script>
+</body>
+</html>

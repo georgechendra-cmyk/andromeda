@@ -148,8 +148,9 @@ const at = (p, cwd) => resolve(cwd ? resolve(HOME, cwd) : HOME, String(p || ".")
 const S = (description) => ({ type: "string", description }), N = (description) => ({ type: "number", description });
 const COMPUTER = [
 	["run_command", "Run a command on the user's computer and wait for it to finish (" + (WIN ? "PowerShell" : "bash") + "). Returns everything it printed and its exit code. Anything that keeps running (a server, a watcher, a game) goes in start_command instead.", { command: S("the command"), cwd: S("the folder to run it in (default: the user's home folder)"), timeout_seconds: N("how long to wait, default 300, at most 3600") }, ["command"]],
-	["start_command", "Start a long-running command in the background (a dev server, a long build, a game server). Returns a job id; read_job shows its output.", { command: S("the command"), cwd: S("the folder to run it in") }, ["command"]],
-	["read_job", "What a background job has printed since you last looked, and whether it's still running.", { id: S("the job id") }, ["id"]],
+	["start_command", "Start a long-running command in the background (a dev server, a long build, a game server). Returns a job id; read_job shows its output, send_input types into it.", { command: S("the command"), cwd: S("the folder to run it in") }, ["command"]],
+	["read_job", "What a background job has printed since you last looked, and whether it's still running. wait_for waits (up to timeout_seconds) until a line matching it appears or the job ends, so you can wait for exactly what proves something happened (like: Done \\(|listening on|ERROR) instead of guessing a time; match keeps only the lines matching it (a big log, filtered).", { id: S("the job id"), wait_for: S("a regular expression to wait for in its new output"), timeout_seconds: N("how long to wait for it, default 60, at most 600"), match: S("only return the lines matching this regular expression") }, ["id"]],
+	["send_input", "Type a line into a running background job, as if typed into its console and Enter pressed (a command into a game server or a REPL, an answer to a prompt it's waiting on). Returns what it printed after; wait_for waits for the reply you expect.", { id: S("the job id"), text: S("what to type"), enter: { type: "boolean", description: "press Enter after it (default true)" }, wait_for: S("a regular expression to wait for in what it prints next"), timeout_seconds: N("how long to wait, default 3 (60 with wait_for), at most 600"), match: S("only return the lines matching this regular expression") }, ["id", "text"]],
 	["stop_job", "Stop a background job (and everything it started).", { id: S("the job id") }, ["id"]],
 	["read_file", "Read a text file, with line numbers (or look at an image file).", { path: S("the file (absolute, or from the user's home folder)"), offset: N("the first line, from 1"), limit: N("how many lines, default 2000") }, ["path"]],
 	["write_file", "Create a file or replace all of it (the folders are made as needed).", { path: S("the file"), content: S("everything that goes in it") }, ["path", "content"]],
@@ -166,6 +167,10 @@ const COMPUTER = [
 	["browse_pay", "Pay on the open payment page with a card the user saved on this computer, once they've said yes to it in the chat (Celestin asks them, with these details): this computer types the card in itself (number, expiry, security code, name), so you never see it, then presses the page's pay button. Only on the site and for the amount they agreed to: both are checked on the page first. Fill everything else on the page before (a plate or bill number, an email) and get to the step that asks for the card. Afterwards read the page: it's paid only if it says so. A code their bank sends goes to them with browse_ask. Never for moving money to a person or between accounts.", { amount: S("the amount exactly as the page shows it (like Rp15.000)"), payee: S("who gets paid, as the page names them (like: Parkir Kota Jakarta)"), site: S("the payment page's site (like: pay.parkir.go.id)"), card: S("the last 4 digits of the saved card, when they have more than one"), n: N("the pay button's number, if you know it (from browse_read)") }, ["amount", "payee", "site"]],
 	["browse_look", "See the open page as a picture.", {}, []],
 	["browse_ask", "Hand the window to the user for something only they can or should do: type a code a site sent them, a search or detail only they know, a password that isn't saved, or prove they're human. Celestin's cursor clicks into the field (n, when there is one), highlights it and waits until they press Continue or Enter. Returns the page after.", { what: S("what they need to do, in a few words (like: type the code the bank texted you)"), n: N("the field's number, if it's one field") }, ["what"]],
+	["call_join", "Join a video call (Google Meet, Zoom, Microsoft Teams) from its link, in Celestin's browser on the user's computer, as a guest with the name given (Celestin unless they say), with no microphone or camera: it follows the call through its captions and reads its chat. Someone in the call may have to let it in. Only when the user asked for it.", { url: S("the call's full link (https://...)"), name: S("the name to join as (Celestin unless the user says)") }, ["url"]],
+	["call_read", "What's been said in the call (from its captions, which can mishear) and written in its chat since you last looked, what's being said right now, and whether Celestin is still in the call.", {}, []],
+	["call_say", "Write a message in the call's chat as Celestin: everyone in the call sees it. Short, and only what the user wants said there.", { text: S("the message") }, ["text"]],
+	["call_leave", "Leave the call (it never ends the call for everyone).", {}, []],
 ];
 const JOBS = new Map();
 let jobN = 0;
@@ -299,7 +304,7 @@ async function br() {
 	if (!exe) throw new Error("No Edge or Chrome was found on this computer.");
 	const port = 9500 + Math.floor(Math.random() * 400), prof = join(HOME, ".celestin", "browser");
 	mkdirSync(prof, { recursive: true });
-	const proc = spawn(exe, ["--remote-debugging-port=" + port, "--remote-allow-origins=http://127.0.0.1:" + port, "--user-data-dir=" + prof, "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", ...(process.env.CELESTIN_HEADLESS ? ["--headless=new"] : []), "about:blank"], { stdio: "ignore" });
+	const proc = spawn(exe, ["--remote-debugging-port=" + port, "--remote-allow-origins=http://127.0.0.1:" + port, "--user-data-dir=" + prof, "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", "--window-size=1280,900", ...(process.env.CELESTIN_HEADLESS ? ["--headless=new"] : []), "about:blank"], { stdio: "ignore" });
 	let pages = [];
 	for (let i = 0; i < 80; i++) { try { pages = await (await fetch("http://127.0.0.1:" + port + "/json")).json(); if (pages.some((p) => p.type === "page")) break; } catch {} await sleep(250); }
 	const page = pages.find((p) => p.type === "page");
@@ -605,16 +610,327 @@ async function payHere(a) {
 	return snapshot("Typed " + cardLabel(card) + " (by this computer: the card never reached you) on " + loc.host + " and pressed " + pressed + " for " + a.amount + ". Read the page: tell them it's paid only if it says the payment went through. If their bank asks for a code, hand it to them with browse_ask.");
 }
 
+// ---- calls: Celestin joins a video call (Google Meet, Zoom, Microsoft Teams, and others like them) in its own tab of
+// Celestin's browser, as a guest with the name it's given. It never sends sound or picture: the call's page is told there's
+// no microphone or camera (or, when Celestin's page asks, one microphone that carries only Celestin's own voice), and the
+// call's own sound is muted here (no echo when the user is in the same call). Once in, it
+// turns the captions on and opens the chat, and keeps everything said (from the captions) and written; it can write in
+// the chat. The buttons are found by what they say (their labels), not by each site's code, so a redesign rarely breaks it
+let CALL = null;
+const CALL_NO_MEDIA = "(() => { const no = () => Promise.reject(new DOMException('Celestin listens without a microphone or camera', 'NotAllowedError')); try { if (navigator.mediaDevices) { navigator.mediaDevices.getUserMedia = no; navigator.mediaDevices.enumerateDevices = () => Promise.resolve([]); } } catch (e) {} try { const q = navigator.permissions && navigator.permissions.query && navigator.permissions.query.bind(navigator.permissions); if (q) navigator.permissions.query = (d) => d && /camera|microphone/.test(d.name) ? Promise.resolve({ state: 'denied', status: 'denied', onchange: null, addEventListener() {}, removeEventListener() {} }) : q(d); } catch (e) {} setInterval(() => { for (const m of document.querySelectorAll('audio, video')) if (!m.muted) m.muted = true; }, 500); })()";
+// one look at the call's page: where it stands, and the one thing to press or type next (pressed by the connector itself,
+// as a real click)
+function callStep(NAME, tried) {
+	const vis = (e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none"; };
+	const label = (e) => String(e.getAttribute("aria-label") || e.innerText || e.value || e.title || "").replace(/\s+/g, " ").trim();
+	const els = [...document.querySelectorAll("button, [role=button], a, input[type=submit], input[type=button]")].filter(vis);
+	const find = (re) => els.find((b) => re.test(label(b)) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+	const at = (e, key, extra) => { e.scrollIntoView({ block: "center", inline: "center" }); const b = e.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2), what: label(e).slice(0, 60) || key, key, ...extra }; };
+	const once = (key) => (tried[key] || 0) < 2;
+	const body = document.body ? document.body.innerText : "";
+	const no = body.match(/(You can't join this (video )?call|denied your request|No one responded to your request|This (meeting|call) has ended|meeting has been ended|Invalid meeting ID|This meeting link is invalid|Check your meeting code|couldn't find (the|this) meeting|You('ve| have| were) (been )?removed from|You left the (meeting|call)|You've left the (meeting|call)|The meeting has not started)[^\n]{0,80}/i);
+	if (no) return { state: "out", why: no[0] };
+	if (find(/^(leave( call| meeting)?|hang up|end call)\b/i)) return { state: "in" };
+	const wait = body.match(/(Asking to be let in|Please wait until a meeting host brings you into the call|You'll join the call when someone lets you in|Someone in the (call|meeting) (should|will) let you in|host will let you in|Waiting for (the )?host|waiting room|in the lobby)[^\n]{0,60}/i);
+	if (wait) return { state: "waiting", why: wait[0] };
+	const inputs = [...document.querySelectorAll("input:not([type=hidden])")].filter(vis), says = (i) => [i.getAttribute("aria-label"), i.placeholder, i.id, i.name, i.autocomplete].join(" ");
+	const pass = inputs.find((i) => /passcode|password/i.test(says(i) + " " + i.type));
+	if (pass && !pass.value) return { state: "out", why: "This call asks for a passcode: use the full invite link (the passcode is in it), or ask the host to let Celestin in" };
+	const skip = find(/^(continue without (microphone and camera|microphone|audio|camera|audio or video|mic and camera)|join without (audio|video|computer audio)|continue on this browser|join from (your|this) browser|use (the )?web app instead|join on the web instead|not now|got it|dismiss)$/i);
+	if (skip && once("skip:" + label(skip))) return { state: "joining", act: at(skip, "skip:" + label(skip), { kind: "click" }) };
+	for (const re of [/^turn off (the )?microphone\b/i, /^turn off (the )?camera\b/i, /^mute( microphone)?$/i, /^stop video$/i]) { const b = find(re); if (b && once("off:" + label(b))) return { state: "joining", act: at(b, "off:" + label(b), { kind: "click" }) }; }
+	const nameIn = inputs.find((i) => i.type !== "password" && /name/i.test(says(i)) && !/meeting|room|passcode|e-?mail|search/i.test(says(i)));
+	if (nameIn && nameIn.value.trim() !== NAME && once("name")) return { state: "joining", act: at(nameIn, "name", { kind: "type", text: NAME }) };
+	const join = find(/^(ask to join|join now|join|join meeting|join call|join the meeting)$/i);
+	if (join && once("join:" + label(join))) return { state: "joining", act: at(join, "join:" + label(join), { kind: "click" }) };
+	return { state: "joining", why: join ? "pressed Join, nothing happened yet" : "" };
+}
+// once in: captions on, and the chat open (each tried twice at most)
+function callSetup(tried) {
+	const vis = (e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none"; };
+	const label = (e) => String(e.getAttribute("aria-label") || e.innerText || e.title || "").replace(/\s+/g, " ").trim();
+	const els = [...document.querySelectorAll("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(vis);
+	const find = (re) => els.find((b) => re.test(label(b)) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+	const at = (e, key) => { const b = e.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2), what: label(e).slice(0, 60), key, kind: "click" }; };
+	const box = [...document.querySelectorAll("textarea, [contenteditable=true], [contenteditable=plaintext-only], input[type=text]")].filter(vis).find((e) => /message|chat|send/i.test([e.getAttribute("aria-label"), e.getAttribute("placeholder"), e.getAttribute("data-placeholder"), e.getAttribute("data-tid")].join(" ")));
+	const r = { caps: !!find(/^(turn off (captions|live captions|subtitles)|hide (captions|subtitles))/i), chat: !!box };
+	if (!r.caps) { const b = find(/^(turn on (captions|live captions|subtitles)|show (captions|subtitles)|captions|subtitles|cc|live captions)( \(.*\))?$/i); if (b && (tried.caps || 0) < 2) return { ...r, act: at(b, "caps") }; }
+	if (!r.chat) { const b = find(/^(chat with everyone|open chat|show conversation|chat|show chat|open the chat panel|in-call messages)( \(.*\))?$/i); if (b && (tried.chat || 0) < 2) return { ...r, act: at(b, "chat") }; }
+	return r;
+}
+// kept on the call's page: what the captions and the chat have shown, as two running texts. Each new picture of the
+// captions is lined up with what's kept (it grows, corrects itself and scrolls): from where it starts, it replaces the rest
+function callCapture() {
+	if (window.__celCall) return 1;
+	const C = (window.__celCall = { cap: "", capAt: 0, capCut: 0, chat: "", chatCut: 0, last: {} });
+	const vis = (e) => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none"; };
+	const norm = (t) => String(t || "").replace(/[ \t ]+/g, " ").replace(/ *\n[\s]*/g, "\n").trim();
+	const outer = (xs) => xs.filter((e) => !xs.some((o) => o !== e && o.contains(e)));
+	const capRoots = () => outer([...document.querySelectorAll('[aria-label*="caption" i], [aria-label*="subtitle" i], [class*="caption" i], [class*="subtitle" i], [data-tid*="caption" i], [class*="transcript" i]')].filter((e) => vis(e) && !e.closest("button, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=switch]") && !e.querySelector("button, input, textarea") && norm(e.innerText)));
+	const chatRoots = () => {
+		const box = [...document.querySelectorAll("textarea, [contenteditable=true], [contenteditable=plaintext-only], input[type=text]")].filter(vis).find((e) => /message|chat|send/i.test([e.getAttribute("aria-label"), e.getAttribute("placeholder"), e.getAttribute("data-placeholder"), e.getAttribute("data-tid")].join(" ")));
+		if (!box) return [];
+		let p = box.parentElement;
+		for (let i = 0; p && i < 8; i++, p = p.parentElement) { const xs = outer([...p.querySelectorAll("[aria-live], [role=log], [role=list]")].filter((e) => !e.contains(box) && vis(e))); if (xs.length) return xs; }
+		return [];
+	};
+	const merge = (acc, snap) => {
+		if (!acc) return { acc: snap, at: 0 };
+		const tail = acc.slice(-6000), off = acc.length - tail.length;
+		for (let k = Math.min(snap.length, 120); k >= 10; k = Math.floor(k * 0.75)) { const i = tail.lastIndexOf(snap.slice(0, k)); if (i >= 0) return { acc: acc.slice(0, off + i) + snap, at: off + i }; }
+		return { acc: acc + "\n" + snap, at: acc.length + 1 };
+	};
+	const tick = () => {
+		try {
+			const cap = norm(capRoots().map((e) => e.innerText).join("\n"));
+			if (cap && cap !== C.last.cap) { const m = merge(C.cap, cap); C.cap = m.acc; C.capAt = m.at; C.last.cap = cap; }
+			const chat = norm(chatRoots().map((e) => e.innerText).join("\n"));
+			if (chat && chat !== C.last.chat) { C.chat = merge(C.chat, chat).acc; C.last.chat = chat; }
+			// (an hour of talk is kept, the oldest cut off)
+			if (C.cap.length > 200000) { const cut = C.cap.length - 150000; C.cap = C.cap.slice(cut); C.capAt = Math.max(0, C.capAt - cut); C.capCut += cut; }
+			if (C.chat.length > 100000) { const cut = C.chat.length - 75000; C.chat = C.chat.slice(cut); C.chatCut += cut; }
+		} catch (e) {}
+	};
+	C.since = (capFrom, chatFrom) => { tick(); const a = Math.max(0, capFrom - C.capCut), at = C.capAt; return { said: at > a ? C.cap.slice(a, at) : "", now: C.cap.slice(at), capTo: C.capCut + Math.max(a, at), chat: C.chat.slice(Math.max(0, chatFrom - C.chatCut)), chatTo: C.chatCut + C.chat.length }; };
+	C.timer = setInterval(tick, 700);
+	tick();
+	return 1;
+}
+async function callSend(method, params = {}) {
+	const b = await br();
+	if (!CALL || !CALL.sid) throw new Error("Celestin isn't in a call now.");
+	const r = await b.send(method, params, CALL.sid);
+	if (r.error) throw new Error(r.error.message);
+	return r.result || {};
+}
+async function callEval(expr) {
+	const r = await callSend("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+	if (r.exceptionDetails) throw new Error("The call's page said: " + String((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text || "error").slice(0, 200));
+	return r.result && r.result.value;
+}
+async function callClick(x, y) { for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await callSend("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); }
+async function callKey(key, code, vk, modifiers = 0) { await callSend("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: vk, modifiers }); await callSend("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, modifiers }); }
+async function callAct(act) {
+	CALL.tried[act.key] = (CALL.tried[act.key] || 0) + 1;
+	await callClick(act.x, act.y);
+	if (act.kind === "type") {
+		await sleep(150);
+		await callEval("(() => { const e = document.activeElement; if (e && e.select) e.select(); return 1; })()").catch(() => 0);
+		await callSend("Input.insertText", { text: act.text });
+	}
+	await sleep(act.kind === "type" ? 300 : 900);
+}
+// (joining, then staying: it watches the page until Celestin is out of the call, or told to leave)
+async function callLoop(c) {
+	const live = () => CALL === c;
+	const t0 = Date.now();
+	while (live() && c.state !== "in" && c.state !== "out") {
+		if (Date.now() - t0 > 10 * 60e3) { c.state = "out"; c.why = "Nobody let Celestin in within 10 minutes"; break; }
+		await sleep(1200);
+		if (!live()) return;
+		let r = null;
+		try { r = await callEval("(" + callStep + ")(" + JSON.stringify(c.name) + "," + JSON.stringify(c.tried) + ")"); } catch { continue; }
+		if (!r || !live()) continue;
+		c.state = r.state; c.why = r.why || "";
+		if (r.state === "in") c.inAt = Date.now();
+		if (r.act) { c.state = "joining"; c.why = r.act.what; await callAct(r.act).catch(() => {}); }
+	}
+	for (let i = 0; live() && c.state === "in" && i < 8; i++) {
+		await sleep(800);
+		const r = await callEval("(" + callSetup + ")(" + JSON.stringify(c.tried) + ")").catch(() => null);
+		if (!r || !live()) continue;
+		c.caps = r.caps; c.chat = r.chat;
+		if (!r.act) break;
+		await callAct(r.act).catch(() => {});
+	}
+	if (live() && c.state === "in") await callEval("(" + callCapture + ")()").catch(() => 0);
+	while (live() && c.state === "in") {
+		await sleep(3000);
+		if (!live()) return;
+		const r = await callEval("(" + callStep + ")(" + JSON.stringify(c.name) + ",{})").catch(() => null);
+		if (r && r.state === "out") { c.state = "out"; c.why = r.why || "The call ended"; break; }
+		// (the page reloaded or moved on: the keeping starts again)
+		await callEval("(" + callCapture + ")()").catch(() => 0);
+	}
+}
+const callWhere = (u) => /(^|\.)meet\.google\.com$/i.test(u.hostname) ? "Google Meet" : /(^|\.)zoom(gov)?\.(us|com)$/i.test(u.hostname) ? "Zoom" : /(^|\.)teams\.(microsoft|live)\.com$/i.test(u.hostname) ? "Microsoft Teams" : u.hostname;
+function callStatus(c) {
+	if (!c) return "Celestin isn't in a call.";
+	const where = c.where;
+	if (c.state === "in") return "In the " + where + " call as \"" + c.name + "\"" + (c.caps ? ", captions on" : ", captions off (what's said can't be heard: ask the host to turn captions on, or someone to press CC)") + (c.chat ? ", chat open." : ".");
+	if (c.state === "waiting") return "Waiting to be let into the " + where + " call (\"" + c.why + "\"): someone in the call has to admit \"" + c.name + "\".";
+	if (c.state === "out") return "Not in the " + where + " call: " + (c.why || "it ended") + ".";
+	return "Joining the " + where + " call" + (c.why ? " (" + c.why + ")" : "") + "…";
+}
+// with a voice (call_join voice: true): the call's page gets one microphone, Celestin's own. It carries only what
+// Celestin says (the sound its voice model made, played into it by call_speak), never this computer's microphone or
+// anything in the room. Still no camera, and the call's own sound stays muted here
+function callVoiceMic() {
+	let ctx = null, dest = null;
+	const get = () => { if (!ctx) { ctx = new AudioContext(); dest = ctx.createMediaStreamDestination(); } return dest; };
+	const dev = { deviceId: "celestin", groupId: "celestin", kind: "audioinput", label: "Celestin" };
+	try {
+		const md = navigator.mediaDevices;
+		if (md) {
+			md.getUserMedia = async (c) => { if (c && c.audio) return new MediaStream(get().stream.getAudioTracks().map((t) => t.clone())); throw new DOMException("Celestin has no camera", "NotAllowedError"); };
+			md.enumerateDevices = async () => [{ ...dev, toJSON: () => dev }];
+		}
+	} catch (e) {}
+	try {
+		const q = navigator.permissions && navigator.permissions.query && navigator.permissions.query.bind(navigator.permissions);
+		if (q) navigator.permissions.query = (d) => d && /camera|microphone/.test(d.name) ? Promise.resolve({ state: d.name === "microphone" ? "granted" : "denied", status: d.name === "microphone" ? "granted" : "denied", onchange: null, addEventListener() {}, removeEventListener() {} }) : q(d);
+	} catch (e) {}
+	window.__celVoice = async (b64) => {
+		get();
+		if (ctx.state !== "running") await Promise.race([ctx.resume(), new Promise((_, no) => setTimeout(() => no(new Error("the browser didn't let the sound start")), 3000))]);
+		const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+		const buf = await ctx.decodeAudioData(bytes.buffer);
+		const src = ctx.createBufferSource();
+		src.buffer = buf;
+		src.connect(dest);
+		src.start();
+		return Math.round(buf.duration * 10) / 10;
+	};
+	setInterval(() => { for (const m of document.querySelectorAll("audio, video")) if (!m.muted) m.muted = true; }, 500);
+}
+const CALL_VOICE_MIC = "(" + callVoiceMic + ")()";
+// the call's own microphone button, either way ("Turn on microphone", "Unmute", "unmute my microphone"; never a host's
+// "Mute all")
+function callMic() {
+	const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1; };
+	const label = (e) => String(e.getAttribute("aria-label") || e.innerText || e.title || "").replace(/\s+/g, " ").trim();
+	const els = [...document.querySelectorAll("button, [role=button]")].filter(vis);
+	const at = (e) => { const b = e.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2), locked: !!e.disabled || e.getAttribute("aria-disabled") === "true" }; };
+	const on = els.find((b) => /^(turn on (the )?microphone|unmute( my)?( microphone| mic)?)(\s*\(.*\))?$/i.test(label(b)));
+	const off = els.find((b) => /^(turn off (the )?microphone|mute( my)?( microphone| mic)?)(\s*\(.*\))?$/i.test(label(b)));
+	return { on: on ? at(on) : null, off: off ? at(off) : null };
+}
+// saying something out loud in the call: unmuted just for it (if it was muted), the sound played into Celestin's
+// microphone, then muted again. A host who turned guests' microphones off keeps it quiet (it says so)
+async function callSpeak(a) {
+	const c = CALL;
+	if (!c || c.state !== "in") throw new Error(callStatus(c) + " Speaking needs Celestin in the call.");
+	if (!c.voice) throw new Error("Celestin joined this call without a voice: it can write in the chat.");
+	const b64 = String(a.audio || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+	if (!b64 || b64.length > 8e6 || !/^[A-Za-z0-9+/]+=*$/.test(b64)) throw new Error("No sound to play.");
+	const m = await callEval("(" + callMic + ")()").catch(() => null);
+	let unmuted = false;
+	if (m && m.on) {
+		if (m.on.locked) throw new Error("The host has turned guests' microphones off.");
+		await callClick(m.on.x, m.on.y);
+		unmuted = true;
+		await sleep(500);
+		const m2 = await callEval("(" + callMic + ")()").catch(() => null);
+		if (m2 && m2.on && !m2.off) throw new Error("Couldn't turn Celestin's microphone on (the host may have to allow it).");
+	}
+	const r = await callSend("Runtime.evaluate", { expression: "window.__celVoice ? window.__celVoice(" + JSON.stringify(b64) + ") : -1", returnByValue: true, awaitPromise: true, userGesture: true });
+	const back = async () => { if (unmuted && CALL === c && c.state === "in") { const m3 = await callEval("(" + callMic + ")()").catch(() => null); if (m3 && m3.off) await callClick(m3.off.x, m3.off.y).catch(() => {}); } };
+	if (r.exceptionDetails) { await back(); throw new Error("Couldn't play the voice: " + String((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text || "error").slice(0, 160)); }
+	const secs = Number(r.result && r.result.value);
+	if (!(secs >= 0)) { await back(); throw new Error("This call's page has no voice for Celestin (leave and join again)."); }
+	await sleep(Math.min(120, secs) * 1000 + 700);
+	await back();
+	return "Said out loud in the call (" + secs + " s): " + String(a.text || "").replace(/\s+/g, " ").slice(0, 300);
+}
+async function callJoin(a) {
+	let url = String(a.url || "").trim();
+	// (or a call served on this computer itself)
+	if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(url)) throw new Error("Give the call's full link, starting with https://.");
+	let u;
+	try { u = new URL(url); } catch { throw new Error("That isn't a link to a call."); }
+	// (a Zoom invite opens Zoom's app; its web client is the same call, in the browser)
+	const zm = /(^|\.)zoom(gov)?\.(us|com)$/i.test(u.hostname) && u.pathname.match(/^\/[jw]\/(\d+)/);
+	if (zm) { u = new URL("https://app.zoom.us/wc/join/" + zm[2] + u.search); url = u.toString(); }
+	if (CALL) await callLeave().catch(() => {});
+	const b = await br();
+	const t = await b.send("Target.createTarget", { url: "about:blank" });
+	if (t.error || !t.result) throw new Error("Couldn't open a tab for the call.");
+	const s = await b.send("Target.attachToTarget", { targetId: t.result.targetId, flatten: true });
+	if (s.error || !s.result) throw new Error("Couldn't reach the call's tab.");
+	const c = (CALL = { tid: t.result.targetId, sid: s.result.sessionId, url, where: callWhere(u), name: String(a.name || "Celestin").replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 40) || "Celestin", state: "joining", why: "", tried: {}, capFrom: 0, chatFrom: 0, caps: false, chat: false, voice: a.voice === true });
+	await callSend("Page.enable");
+	await callSend("Page.addScriptToEvaluateOnNewDocument", { source: c.voice ? CALL_VOICE_MIC : CALL_NO_MEDIA });
+	await callSend("Page.navigate", { url });
+	callLoop(c).catch((e) => { if (CALL === c) { c.state = "out"; c.why = String(e.message || e); } });
+	for (let i = 0; i < 40 && CALL === c && c.state === "joining"; i++) await sleep(500);
+	return callStatus(c);
+}
+async function callLeave() {
+	const c = CALL;
+	if (!c) return "Celestin isn't in a call.";
+	try {
+		const leave = await callEval("(() => { const b = [...document.querySelectorAll('button, [role=button]')].find((e) => /^(leave( call| meeting)?|hang up)\\b/i.test(String(e.getAttribute('aria-label') || e.innerText || '').trim())); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+		if (leave) {
+			await callClick(leave.x, leave.y);
+			await sleep(900);
+			// ("leave the meeting, or end it for everyone?": only leave)
+			const just = await callEval("(() => { const b = [...document.querySelectorAll('button, [role=button]')].find((e) => /^(just leave( the (call|meeting))?|leave( meeting| call)?)$/i.test(String(e.getAttribute('aria-label') || e.innerText || '').trim())); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()").catch(() => null);
+			if (just) { await callClick(just.x, just.y); await sleep(600); }
+		}
+	} catch {}
+	CALL = null;
+	try { const b = await br(); await b.send("Target.closeTarget", { targetId: c.tid }); } catch {}
+	return "Left the " + c.where + " call.";
+}
+async function callRead() {
+	const c = CALL;
+	if (!c) return { text: "Celestin isn't in a call.", data: { state: "none" } };
+	let got = null;
+	if (c.state === "in") {
+		await callEval("(" + callCapture + ")()").catch(() => 0);
+		got = await callEval("window.__celCall ? window.__celCall.since(" + Number(c.capFrom) + "," + Number(c.chatFrom) + ") : null").catch(() => null);
+		if (got) { c.capFrom = got.capTo; c.chatFrom = got.chatTo; }
+	}
+	const said = (got && got.said.trim()) || "", now = (got && got.now.trim()) || "", chat = (got && got.chat.trim()) || "";
+	const data = { state: c.state, why: c.why, where: c.where, caps: c.caps, chat: c.chat, voice: !!c.voice, said, now, written: chat };
+	return { data, text: callStatus(c) + (said ? "\n\nSaid since you last looked (from the captions, which can mishear):\n" + said : "") + (now ? "\n\nBeing said right now:\n" + now : "") + (chat ? "\n\nNew in the chat:\n" + chat : "") + (c.state === "in" && !said && !now && !chat ? "\n\nNothing new." : "") };
+}
+async function callSay(a) {
+	const c = CALL;
+	if (!c || c.state !== "in") throw new Error(callStatus(c) + " Writing in the chat needs Celestin in the call.");
+	const msg = String(a.text || "").replace(/\s*\n+\s*/g, " · ").trim().slice(0, 1500);
+	if (!msg) throw new Error("Nothing to write.");
+	const FIND = "(() => { const vis = (e) => { const b = e.getBoundingClientRect(); return b.width > 1 && b.height > 1; }; const e = [...document.querySelectorAll('textarea, [contenteditable=true], [contenteditable=plaintext-only], input[type=text]')].filter(vis).find((e) => /message|chat|send/i.test([e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('data-placeholder'), e.getAttribute('data-tid')].join(' '))); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + Math.min(b.width / 2, 40), y: b.top + b.height / 2, n: (e.value != null ? e.value : e.innerText).trim().length }; })()";
+	let box = await callEval(FIND);
+	if (!box) {
+		const r = await callEval("(" + callSetup + ")(" + JSON.stringify({ caps: 9 }) + ")").catch(() => null);
+		if (r && r.act) { await callAct(r.act); box = await callEval(FIND); }
+	}
+	if (!box) throw new Error("Couldn't find the call's chat box (the host may have turned chat off).");
+	await callClick(box.x, box.y);
+	await sleep(150);
+	await callSend("Input.insertText", { text: msg });
+	await sleep(150);
+	await callKey("Enter", "Enter", 13);
+	await sleep(700);
+	const after = await callEval(FIND).catch(() => null);
+	if (after && after.n > 0) throw new Error("Wrote it, but the chat didn't send it (it's still in the box).");
+	return "Written in the call's chat: " + msg;
+}
+async function callTool(name, a) {
+	if (name === "call_join") return text(await callJoin(a));
+	if (name === "call_read") { const r = await callRead(); return { content: text(r.text), structured: r.data }; }
+	if (name === "call_say") return text(await callSay(a));
+	// (Celestin's page only: the sound comes from its voice models, so it isn't offered to the models as a tool)
+	if (name === "call_speak") return text(await callSpeak(a));
+	if (name === "call_leave") return text(await callLeave());
+	throw new Error("There's no tool called " + name + ".");
+}
 async function useComputer(name, a) {
 	if (["read_file", "write_file", "edit_file", "list_files", "search_files"].includes(name) && inVault(at(a.path))) throw new Error(VAULT_NO);
 	if (name === "open" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(String(a.target || "")) && inVault(at(a.target))) throw new Error(VAULT_NO);
 	if ((name === "run_command" || name === "start_command") && (/\.celestin|vault\.(key|json)/i.test(String(a.command || "")) || (a.cwd && inVault(at(a.cwd))))) throw new Error(VAULT_NO);
 	if (/^browse_/.test(name)) { const r = await browse(name, a); if (r) return r; }
+	if (/^call_/.test(name)) return callTool(name, a);
 	if (name === "run_command" || name === "start_command") {
 		const child = shell(String(a.command || ""), a.cwd);
 		if (name === "start_command") {
 			const id = "job" + ++jobN, j = { child, out: "", read: 0, done: false, code: null };
-			child.stdout.on("data", (d) => (j.out += d)); child.stderr.on("data", (d) => (j.out += d));
+			// (a server left running for hours: only its last 2 MB is kept)
+			const add = (d) => { j.out += d; if (j.out.length > 4e6) { const cut = j.out.length - 2e6; j.out = j.out.slice(cut); j.read = Math.max(0, j.read - cut); } };
+			child.stdout.on("data", add); child.stderr.on("data", add);
+			// (its console stays open for send_input; a write after it ended mustn't take the connector down)
+			child.stdin.on("error", () => {});
 			child.on("close", (code) => { j.done = true; j.code = code; });
 			child.on("error", (e) => { j.done = true; j.out += "\n" + e.message; });
 			JOBS.set(id, j);
@@ -624,6 +940,9 @@ async function useComputer(name, a) {
 			return text("Started " + id + (j.done ? " (it already finished, exit code " + j.code + ")" : "") + ". So far:\n" + (cap(first, 8000) || "(nothing yet)"));
 		}
 		const limit = Math.min(3600, Math.max(5, Number(a.timeout_seconds) || 300)) * 1000;
+		// (nobody can type into it: a command that asks for input gets "no more input" instead of hanging till the time limit)
+		child.stdin.on("error", () => {});
+		child.stdin.end();
 		return new Promise((done) => {
 			let out = "", late = false;
 			const t = setTimeout(() => { late = true; kill(child); }, limit);
@@ -632,13 +951,36 @@ async function useComputer(name, a) {
 			child.on("close", (code) => { clearTimeout(t); done(text(cap(out) + "\n(exit code " + code + (late ? ", stopped after " + limit / 1000 + "s" : "") + ")")); });
 		});
 	}
-	if (name === "read_job" || name === "stop_job") {
+	if (name === "read_job" || name === "stop_job" || name === "send_input") {
 		const j = JOBS.get(String(a.id));
 		if (!j) return text("There's no job " + a.id + ".");
 		if (name === "stop_job") { kill(j.child); return text("Stopped " + a.id + "."); }
-		const fresh = j.out.slice(j.read);
+		let wait, only;
+		try { wait = a.wait_for ? new RegExp(String(a.wait_for), "m") : null; only = a.match ? new RegExp(String(a.match)) : null; }
+		catch (e) { return text("That isn't a valid regular expression: " + e.message); }
+		if (name === "send_input") {
+			if (j.done) return text(a.id + " has already finished (exit code " + j.code + "), so nothing was typed. What it printed last:\n" + cap(j.out.slice(j.read), 8000));
+			// (typed into a shell it could reach the vault, like a command can't)
+			if (/\.celestin|vault\.(key|json)/i.test(String(a.text || ""))) throw new Error(VAULT_NO);
+			j.read = j.out.length;
+			j.child.stdin.write(String(a.text ?? "") + (a.enter === false ? "" : WIN ? "\r\n" : "\n"));
+		}
+		// waiting for the line that proves it happened (or the job ending), not a guessed number of seconds
+		const secs = Math.min(600, Math.max(0, Number(a.timeout_seconds) || (wait ? 60 : name === "send_input" ? 3 : 0)));
+		const end = Date.now() + secs * 1000;
+		let seen = false, size = j.out.length, still = 0;
+		for (;;) {
+			seen = !!wait && wait.test(j.out.slice(j.read));
+			// (typed with nothing to wait for: back once its reply has come and it's gone quiet)
+			if (!wait && name === "send_input") { if (j.out.length !== size) { size = j.out.length; still = 0; } else if (size > j.read && ++still >= 3) break; }
+			if (seen || j.done || Date.now() >= end) break;
+			await sleep(200);
+		}
+		let fresh = j.out.slice(j.read);
 		j.read = j.out.length;
-		return text(cap(fresh, 30000) + (j.done ? "\n(finished, exit code " + j.code + ")" : "\n(still running)"));
+		if (only) { const lines = fresh.split(/\r?\n/), kept = lines.filter((l) => only.test(l)); fresh = kept.join("\n") + "\n(" + kept.length + " of " + lines.length + " lines matched " + a.match + ")"; }
+		const note = wait ? (seen ? "\n(saw " + a.wait_for + ")" : "\n(" + (j.done ? "it ended" : "waited " + secs + "s") + " without a line matching " + a.wait_for + ")") : "";
+		return text((cap(fresh, 30000) || "(nothing new)") + note + (j.done ? "\n(finished, exit code " + j.code + ")" : "\n(still running)"));
 	}
 	if (name === "read_file") {
 		const p = at(a.path), type = IMAGE[extname(p).toLowerCase()];
@@ -704,7 +1046,7 @@ async function computer(msg) {
 	if (msg.method === "ping") return ok({});
 	if (msg.method === "tools/list") return ok({ tools: COMPUTER.map(([name, description, properties, required]) => ({ name, description, inputSchema: { type: "object", properties, required } })) });
 	if (msg.method === "tools/call") {
-		try { return ok({ content: await useComputer(msg.params.name, msg.params.arguments || {}) }); }
+		try { const r = await useComputer(msg.params.name, msg.params.arguments || {}); return ok(Array.isArray(r) ? { content: r } : { content: r.content, structuredContent: r.structured }); }
 		catch (e) { return ok({ content: text(String(e.message || e)), isError: true }); }
 	}
 	return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Not supported" } };
