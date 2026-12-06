@@ -907,7 +907,61 @@ async function callSay(a) {
 	if (after && after.n > 0) throw new Error("Wrote it, but the chat didn't send it (it's still in the box).");
 	return "Written in the call's chat: " + msg;
 }
+// Watching a video for real, in Celestin's browser on this computer (the owner, Dec 6: Celestin has to be ABLE to watch):
+// its own muted tab plays the video (ads let run or skipped), the captions are read from the player, and frames are taken
+// evenly through it; the tab is closed after. The page shows them to a model that sees pictures
+async function videoWatch(a) {
+	const url = String(a.url || "").trim();
+	if (!/^https:\/\/(www\.|m\.)?(youtube\.com\/(watch\?|shorts\/|embed\/)|youtu\.be\/)/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(url)) throw new Error("Give a YouTube link.");
+	const frames = Math.max(4, Math.min(40, Number(a.frames) || 16)), maxS = Math.max(10, Math.min(3600, Number(a.seconds) || 1200));
+	const b = await br();
+	const t = await b.send("Target.createTarget", { url: "about:blank" });
+	if (t.error || !t.result) throw new Error("Couldn't open a tab for the video.");
+	const tid = t.result.targetId;
+	try {
+		const s = await b.send("Target.attachToTarget", { targetId: tid, flatten: true });
+		if (s.error || !s.result) throw new Error("Couldn't reach the video's tab.");
+		const sid = s.result.sessionId;
+		const send = async (m, p = {}) => { const r = await b.send(m, p, sid); if (r.error) throw new Error(r.error.message); return r.result || {}; };
+		const ev = async (expr) => { const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result && r.result.value; };
+		await send("Page.enable");
+		await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+		await send("Page.navigate", { url });
+		const V = `document.querySelector("video")`, AD = `!!document.querySelector("#movie_player.ad-showing, .ad-showing")`;
+		let info = null;
+		for (let i = 0; i < 60 && !info; i++) {
+			await sleep(500);
+			info = await ev(`(() => { const v = ${V}; if (!v) return null; v.muted = true; if (v.paused) v.play().catch(() => {}); return v.readyState >= 1 && v.duration > 0 && !(${AD}) ? { d: v.duration, title: document.title.replace(/ - YouTube$/, "") } : null; })()`).catch(() => null);
+			// (an ad first: skipped when it can be, let run when it can't)
+			if (!info) await ev(`(() => { const k = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern"); if (k) k.click(); })()`).catch(() => {});
+		}
+		if (!info) throw new Error("No video played on that page (it may need a sign-in, or be private).");
+		const captions = String(await ev(`(async () => { try {
+			const pr = (document.querySelector("#movie_player") && document.querySelector("#movie_player").getPlayerResponse && document.querySelector("#movie_player").getPlayerResponse()) || window.ytInitialPlayerResponse;
+			const tr = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+			if (tr && tr.length) {
+				const pick = tr.find((x) => x.kind !== "asr") || tr[0];
+				const x = await (await fetch(pick.baseUrl + "&fmt=json3")).json();
+				return (x.events || []).filter((e) => e.segs).map((e) => "[" + Math.floor(e.tStartMs / 1000) + "s] " + e.segs.map((s) => s.utf8).join("").replace(/\\s+/g, " ").trim()).filter((l) => !/\\]\\s*$/.test(l)).join("\\n");
+			}
+			const v = ${V}, tt = v && [...v.textTracks].find((k) => k.cues && k.cues.length);
+			return tt ? [...tt.cues].map((c) => "[" + Math.floor(c.startTime) + "s] " + c.text).join("\\n") : "";
+		} catch { return ""; } })()`).catch(() => "") || "").slice(0, 60000);
+		const dur = Math.min(info.d, maxS), shots = [];
+		await ev(`(() => { const v = ${V}; v.muted = true; v.pause(); })()`);
+		for (let k = 0; k < frames; k++) {
+			const at = Math.min(dur - 0.2, (dur * (k + 0.5)) / frames);
+			await ev(`new Promise((r) => { const v = ${V}; const done = () => { v.removeEventListener("seeked", done); setTimeout(r, 350); }; v.addEventListener("seeked", done); v.currentTime = ${at.toFixed(2)}; setTimeout(r, 5000); })`);
+			const box = await ev(`(() => { const r = ${V}.getBoundingClientRect(); return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.max(16, r.width), height: Math.max(16, r.height) }; })()`);
+			const r = await send("Page.captureScreenshot", { format: "jpeg", quality: 62, clip: { ...box, scale: Math.min(1, 768 / box.width) } });
+			shots.push({ at: Math.round(at), data: r.data });
+		}
+		const text = "Watched \"" + info.title + "\" (" + Math.round(info.d) + " s): " + shots.length + " frames" + (captions ? " and its captions" : ", no captions") + ".";
+		return { text, data: { title: info.title, seconds: Math.round(info.d), upTo: Math.round(dur), captions, frames: shots } };
+	} finally { await b.send("Target.closeTarget", { targetId: tid }).catch(() => {}); }
+}
 async function callTool(name, a) {
+	if (name === "call_watch") { const r = await videoWatch(a); return { content: text(r.text), structured: r.data }; }
 	if (name === "call_join") return text(await callJoin(a));
 	if (name === "call_read") { const r = await callRead(); return { content: text(r.text), structured: r.data }; }
 	if (name === "call_say") return text(await callSay(a));

@@ -10799,7 +10799,28 @@ const lenText = (sec) => (sec >= 3600 ? Math.floor(sec / 3600) + "h" + String(Ma
 const YT_ONE = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}/i;
 const NOT_SEEN_RULE = "First: if what you have is not this video itself (you can't see its frames or hear its sound: only its page, title, description, a thumbnail, or nothing), answer with one line only, starting NOT SEEN: and say what you do have. Never describe a video you haven't seen.\n\n";
 const notSeen = (t) => /^\s*\**\s*NOT SEEN\b/i.test(String(t || ""));
+// a video the watcher couldn't really see (through Flaz it gets only the page): watched in Celestin's browser on their
+// computer when the connector is running; its frames and captions go to the model that sees best
 async function watchVideo(url, question, msg) {
+	const soft = (e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; };
+	const said = await watchVideoDirect(url, question, msg).catch(soft);
+	if (said && !notSeen(said)) return said;
+	return (await watchByFrames(url, question, msg).catch(soft)) || said;
+}
+async function watchByFrames(url, question, msg) {
+	const s = typeof mcallServer === "function" ? mcallServer() : null;
+	if (!s) return "";
+	const d = (await mcallTool(s, "call_watch", { url, frames: 16 })).data;
+	if (!d || !d.frames || !d.frames.length) return "";
+	const seer = bestFirst(quarkFirst(arenaRank("vision", { "vision:overall": 1 })))[0];
+	if (!seer) return "";
+	const parts = [{ type: "text", text: "These are " + d.frames.length + " frames taken evenly through the video \"" + d.title + "\" (" + d.seconds + " seconds" + (d.upTo < d.seconds ? "; frames from its first " + d.upTo + " seconds" : "") + "), each marked with its time" + (d.captions ? ", then its captions with their times" : "; it has no captions, so what's said in it can't be known") + ". " + (question ? "First answer this about the video, precisely, from what the frames and captions show: " + question + "\n\nThen describe" : "Describe") + " exactly what's seen (people, places, actions, on-screen text, style, how it's edited) and what's said. Say plainly what frames and captions can't show (motion between frames, music, tone of voice)." }];
+	for (const f of d.frames) parts.push({ type: "text", text: "Frame at " + f.at + " s:" }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + f.data } });
+	if (d.captions) parts.push({ type: "text", text: "Captions:\n" + d.captions });
+	const out = String(await stream((seer.m || seer).id, [{ role: "user", content: parts }], () => {}, busy.signal, {}, msg));
+	return out.trim() ? "(Watched in Celestin's browser on your computer: " + d.frames.length + " frames" + (d.captions ? " and the captions" : "") + "; sound only through the captions.)\n" + out : "";
+}
+async function watchVideoDirect(url, question, msg) {
 	const w = videoWatcher();
 	if (!w) return "";
 	return String(await stream(w.id, [{ role: "user", content: [{ type: "file", file: { file_id: url, format: "video/mp4" } }, { type: "text", text: NOT_SEEN_RULE + (question ? "First answer this about the video, precisely, from what you see and hear: " + question + "\n\nThen describe" : "Describe") + " exactly what's seen and heard, so someone who never watched it could recreate it: who's in it, what they do and say (their own words, catchphrases, and how they talk: energy, pace, humour), how it looks (style, colours, camera, editing, words on screen), and the sound. Only what you can see and hear; 400 words at most." }] }], () => {}, busy.signal, { max_tokens: 1600, temperature: 0, ...effortFor(w.id, "low") }, msg)).trim();
