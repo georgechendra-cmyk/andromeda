@@ -19304,7 +19304,53 @@ async function pictureTells(urls, what, msg) {
 	}
 	return null;
 }
+// an ad, poster or post made from their own product photo: designed in code around the real photo
+const PRODUCT_AD_RE = /\b(ads?|advert\w*|iklan|promo\w*|poster|banner|flyer|brosur|meta|facebook|fb|instagram|ig|stor(y|ies)|reels?|campaign|marketing|sale|diskon|launch|product (shot|photo|picture|image)s?|foto produk)\b/i;
+async function runProductAd(text, atts) {
+	const msg = { role: "assistant", kind: "studio", text: "", streaming: true, status: "Designing the ad around your photo", used: [], data: null };
+	current.msgs.push(msg);
+	updateLast();
+	const photos = atts.filter((a) => a.kind === "image" && a.data).slice(0, 3);
+	const [w, h, ar] = /\b(stor(y|ies)|reels?|tiktok|shorts|9:16|vertical|1080 ?[x×] ?1920)\b/i.test(text) ? [1080, 1920, "9:16"] : /\b(square|1:1|1080 ?[x×] ?1080)\b/i.test(text) ? [1080, 1080, "1:1"] : [1080, 1350, "4:5"];
+	const im = !drawnOnly() && (MEDIA.image || []).length ? imageModel("photo") : null;
+	const ask = "Design this ad as one SVG, exactly " + w + "×" + h + " (width=\"" + w + "\" height=\"" + h + "\" viewBox=\"0 0 " + w + " " + h + "\"): " + text +
+		"\n\nTheir product photo" + (photos.length > 1 ? "s are" : " is") + " attached. Put " + (photos.length > 1 ? "each" : "it") + " in with <image href=\"PHOTO1\"" + (photos.length > 1 ? " (PHOTO2, PHOTO3 for the next)" : "") + " preserveAspectRatio=\"xMidYMid meet\" ...>: the real photo, exactly as it is, never redrawn, recoloured, stretched, cropped through the product or covered by anything." +
+		" Make it the ad a top brand's design team would run on Meta: one clear idea; the product the hero (big and sharp, grounded with a soft, real-looking shadow or reflection, lit to match the photo's own light); a setting that suits the product and its colours (a studio sweep, a surface it sits on, soft light and depth); a short headline and one call to action in clean type, with generous space; nothing else. When the photo's own background is plain white or light, set style=\"mix-blend-mode:multiply\" on its image over a light backdrop so that background disappears, or set it on a surface or card made for it; never a photo pasted as a rectangle." +
+		(im ? " For a real photographic setting, put <image href=\"BACKDROP\" x=\"0\" y=\"0\" width=\"" + w + "\" height=\"" + h + "\" preserveAspectRatio=\"xMidYMid slice\"/> first (draw a fitting background under it too, in case it's missing), and after the SVG write one line BACKDROP: a prompt for a photo of that empty setting only, lit for the product (no product, no text, no people, no logos), or BACKDROP: none." : "") +
+		"\n\n" + tellsFor("picture") + "\n\nReply with the SVG" + (im ? " and the BACKDROP line" : "") + " only.";
+	const clean = (svg) => svg.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, "");
+	let svg = "", by = null, backdrop = "";
+	for (const m of bestFor("drawn").slice(0, 3)) {
+		try {
+			const out = String(await once(m.id, [{ role: "user", content: withPics(ask, photos.map((a) => a.data)) }], { ...effortExtra(m.id) }, msg));
+			const s = (out.match(/<svg\b[\s\S]*<\/svg>/i) || [])[0];
+			if (!s || !/PHOTO1/.test(s)) continue;
+			svg = clean(s); by = m;
+			backdrop = ((out.match(/BACKDROP:\s*(.+)\s*$/i) || [])[1] || "").trim();
+			msg.used.push({ name: shortName(m), desc: "Designer: laid out the ad around your real photo, in code" });
+			break;
+		} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	if (!svg) throw new Error("The ad couldn't be designed. Try again, or say it differently.");
+	if (!/\swidth=/.test(svg.slice(0, svg.indexOf(">")))) svg = svg.replace(/<svg\b/i, '<svg width="' + w + '" height="' + h + '"');
+	const placed = svg;
+	// (the backdrop: a photo of the empty setting, made by the picture model; without one, the designer's own drawn setting)
+	let back = "";
+	if (im && backdrop && !/^none\b/i.test(backdrop) && /BACKDROP/.test(svg)) {
+		msg.status = "Making the backdrop"; updateLast();
+		try { const b = (await firstThatWorks(imageModels("photo"), (m) => makeImage(m, backdrop, { ar, res: "2K", refs: [] }, msg, busy.signal)))[0]; if (b) { back = await blobToData(b); msg.used.push({ name: im.name, desc: "Backdrop: photographed the empty setting (never the product)" }); } }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	let full = placed.replace(/<image\b[^>]*\bhref="BACKDROP"[^>]*\/?>(\s*<\/image>)?/i, (t) => (back ? t.replace('"BACKDROP"', '"' + back + '"') : ""));
+	for (let k = 0; k < photos.length; k++) full = full.split('"PHOTO' + (k + 1) + '"').join('"' + photos[k].data + '"');
+	msg.status = "Rendering it"; updateLast();
+	const made = await svgToPng(full);
+	const title = pictureTitle(text);
+	msg.data = { kind: "image", drawn: true, spec: { title, prompt: text, size: w + "×" + h }, images: [await vault.put(made.png)] };
+	msg.text = "**" + (title || "Your ad") + "** · " + w + "×" + h + ", your real photo, designed around it";
+}
 async function runImage(text, atts) {
+	if (atts.some((a) => a.kind === "image" && a.data) && PRODUCT_AD_RE.test(text) && !/^Change this image:/i.test(text)) return runProductAd(text, atts);
 	// (no picture model connected: drawn in code)
 	if (drawnOnly() && !(MEDIA.image || []).length) return runDrawnImage(text, atts);
 	const msg = { role: "assistant", kind: "studio", text: "", streaming: true, status: "Planning the image", used: [], data: null };
@@ -22147,7 +22193,7 @@ async function hireAgent(s, about, text) {
 }
 // the hire screen: its name, its job (or one of the common ones), Hire. It plans its own work from the job and starts
 function drawHire(box) {
-	const jobs = ["Chief of staff", "Head of ads", "Social media manager", "Customer support", "Sales follow-up", "Researcher", "News scout"];
+	const jobs = ["Head of ads", "Social media manager", "Customer support", "Sales follow-up", "Researcher", "News scout"];
 	box.innerHTML = '<div class="field"><label for="hiName">Its name</label><input class="inp" id="hiName" maxlength="60" placeholder="Max" autocomplete="off"></div>'
 		+ '<div class="field"><label for="hiJob">Its job</label><input class="inp" id="hiJob" maxlength="300" placeholder="Head of ads" autocomplete="off"></div>'
 		+ '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' + jobs.map((j) => '<button class="btn" data-hijob="' + esc(j) + '" style="font-size:12.5px">' + esc(j) + "</button>").join("") + "</div>"
