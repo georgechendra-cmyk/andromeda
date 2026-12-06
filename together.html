@@ -22580,7 +22580,7 @@ async function launchVideo(j, v, where) {
 	if (v.ad && !v.media) { const md = adMedia(v.ad); v = { ...v, media: md.name, desc: v.desc || v.ad.desc, file: md }; }
 	const msg = { role: "assistant", member: "writer", kind: "agent", text: "", streaming: true, status: "Writing the post for your video", data: { id: uid(), project: "your video's launch", pkind: "launch", log: [], diffs: [], shots: [], running: true, launch: { media: v.media, text: "", done: [] } }, used: [] };
 	if (v.file) msg.data.media = [v.file];
-	if (v.ad) Object.assign(msg.data.launch, { title: v.ad.title, next: v.rest || [], j: { name: j.name, brief: j.brief, goal: j.goal, what: j.what, lang: j.lang }, at: Date.now() });
+	if (v.ad || (v.rest || []).length) Object.assign(msg.data.launch, { title: v.ad ? v.ad.title : "", next: v.rest || [], j:{ name: j.name, brief: j.brief, goal: j.goal, what: j.what, lang: j.lang }, at: Date.now() });
 	if (where && where.order && where.order.length) msg.data.where = { order: where.order, kind: where.kind || "" };
 	current.msgs.push(msg);
 	updateLast();
@@ -22682,6 +22682,11 @@ async function runJobWay(plan, text, atts = []) {
 	// (Dec 7, "promote X with my ads": no video given, so the ads they made, in any chat on this device: the best out now,
 	// the rest after; and with no platforms named, research on where this kind of product gets seen decides them)
 	let launchV = vid, where = null;
+	// (several ads given with it: the first out now, the others queued the same way, each kept on this device)
+	if (vid && posts) {
+		const here = chatMedia(), rest = [...new Set(atts.map((a) => a.media))].filter((k) => k && k !== vid.media && (here.get(k) || {}).kind === "video" && here.get(k).key).slice(0, 5);
+		if (rest.length) launchV = { ...vid, rest: rest.map((k) => { const f = here.get(k); return { key: f.key, title: String(f.original || k).replace(/\.\w+$/, "").slice(0, 80), aspect: f.height > f.width ? "9:16" : "16:9", desc: "", at: Date.now() }; }) };
+	}
 	if (posts) {
 		const want = /\b(ads?|adverts?|videos?|films?|clips?|iklan|video)\b/i.test(text);
 		if (!vid) {
