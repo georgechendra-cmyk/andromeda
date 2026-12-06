@@ -3099,7 +3099,11 @@ const FEATURE_W = {
 // what's always done by the very best model for it, never a cheaper one within 54/46: code work. The owner, Nov 21: "use
 // the best model for big code jobs" ... "i wouldnt even qualify the said task a big task" (GLM 5.3, chosen as nearly as
 // good, read Celestin's code for 45 minutes and changed nothing)
-const BEST_ONLY = new Set(["app", "sim"]);
+// (Dec 6, the owner: "lower the price for each celestin ai call", and their rule again: when a model people prefer only
+// 54/46 costs 1.8x more, take the cheaper one. So code and builds follow the 54/46 and 1.8x rule like everything else
+// now; the ladder still climbs to the best by score when the cheaper pick is stuck or fails Celestin's checks. The old
+// way, the best only, is this set holding "app" and "sim")
+const BEST_ONLY = new Set();
 // and the model for it, the owner's own pick (Nov 21: "use gpt 5.4 for code ... make sure they actually output high
 // quality and also cost SO MUCH LESS"): first whenever it can be reached, thinking at the lightest level measured as
 // level with its own best (a hair: never measurably worse, far less thinking billed); the best by score stand behind it
@@ -3112,12 +3116,12 @@ function ladderOf(ranked) {
 	// other labs, so a model that's stuck hands over to a different mind, never to a cheaper one)
 	const rungs = [], labs = new Set(), cap = speed() === "max" ? "" : "high";
 	if (cap) { const under = ranked.filter((x) => !x.effort || LEVELS.indexOf(x.effort) <= LEVELS.indexOf(cap)); if (under.length) ranked = under; }
-	// (the best's own sibling first, when the rule finds it level at about half the price: Nov 28, the owner)
+	// (the owner's own 54/46 and 1.8x rule first, across every lab (Dec 6: "lower the price for each celestin ai call");
+	// before, only the best's own sibling at about half the price could start)
 	{
-		const top = bestFirst(ranked)[0], price = (x) => { try { return callCost(x); } catch { return Infinity; } };
-		// (the owner's own 54/46 and 1.8x rule, among the best's own maker's models)
-		const pick = top && quarkFirst(ranked.filter((x) => provider(x.m.id) === provider(top.m.id)), cap || undefined)[0];
-		if (pick && pick.m.id !== top.m.id && price(pick) <= price(top) * 0.6) { rungs.push(pick); labs.add(provider(pick.m.id)); }
+		const top = bestFirst(ranked)[0], price = (x) => { try { return jobCost(x); } catch { return Infinity; } };
+		const pick = top && quarkFirst(ranked, cap || undefined, undefined, jobCost)[0];
+		if (pick && pick.m.id !== top.m.id && price(pick) * 1.8 <= price(top)) { rungs.push(pick); labs.add(provider(pick.m.id)); }
 	}
 	for (const x of codeFirst(ranked)) {
 		if (rungs.length >= 4) break;
@@ -3468,7 +3472,23 @@ const THINK_TOK = { none: 0, minimal: 400, low: 1500, medium: 3000, high: 5000, 
 // attached as this request sends it, where a long chat or a whole file makes the price of reading count. The thinking
 // is as long as this model really thinks at that effort)
 let IN_TOK = 3000;
-const cacheWorks = (id) => !!(pricing && Array.isArray(pricing.cached) && pricing.cached.includes(id));
+// (measured Dec 6 through the gateway: the same ~7,000-token prompt twice read back 97% cached for OpenAI's and
+// DeepSeek's models, while Claude's never read back once; until the server has its own evidence, those makers count)
+const CACHE_SEEN_MAKERS = /^(openai|deepseek)\//;
+const cacheWorks = (id) => !!(pricing && Array.isArray(pricing.cached) && pricing.cached.includes(id)) || CACHE_SEEN_MAKERS.test(String(id));
+// ---- what a whole job of many steps costs on a model (Dec 6, the owner: "lower the price for each celestin ai call",
+// "cache everything"): an engineer re-sends its growing conversation every step, which was about 70% of the bill. On a
+// model whose cache really reads back, all but each step's new part costs the cached price; on one whose doesn't, all
+// of it, every step. Pricing one call alone hid that, so the 54/46 and 1.8x rule compared the wrong prices for code
+const JOB_STEPS = 12, JOB_CTX = 14000, JOB_OUT = 1500;
+function jobCost(x, cap) {
+	const m = x.m || x, eff = capEffort(x.effort || "", cap, m.id);
+	const thinks = Array.isArray(m.efforts) && m.efforts.some((e) => e !== "none");
+	const t = (eff ? THINK_TOK[eff] ?? 2000 : thinks ? 2000 : 0) * verbosity(m.id);
+	const pin = Number(m.pin) || 0, read = m.pcr != null && pin > 0 ? m.pcr / pin : 0.1, held = cacheWorks(m.id) ? 0.85 : 0;
+	const v = JOB_STEPS * (pin * JOB_CTX * (1 - held + held * read) + (Number(m.pout) || 0) * (JOB_OUT + t));
+	return v > 0 ? v : Infinity;
+}
 function callCost(x, cap, out = 800, inTok = IN_TOK) {
 	const m = x.m || x, eff = capEffort(x.effort || "", cap, m.id);
 	const thinks = Array.isArray(m.efforts) && m.efforts.some((e) => e !== "none");
@@ -14252,21 +14272,27 @@ const TEAM_LEAD = "You lead a team of engineers who will build this together, AT
 	"1. List (for yourself) every feature it needs: everything they asked for, and everything the thing they named is known for (its core actions, systems, modes and feel), so that nothing that defines it is missing and each works fully, not as a token.\n" +
 	"2. Write the foundation, whole and running on its own: index.html (the whole page; it loads style.css, then core.js, then each part's file in the order you list the parts, as plain classic scripts), style.css, and core.js: the shared core every part builds on (the state, the world or data, the main loop, input, the camera or layout, and a small clear API: the objects and functions the parts call, and the hooks they register into, such as a list of updaters the loop calls each frame and a list of drawers or UI panels).\n" +
 	"3. Split everything else into 2-5 parts, each ONE new file that only its engineer writes, each a whole system (for a game, for example: the player and what they can do; vehicles and traffic; the people, enemies and their AI; missions, the map and progress; the world and how it looks (detailed models built from many shapes, real lighting and shadows, sky, materials, effects); the screens and a minimal HUD). Each part's task says exactly which features it builds (every one, fully), which of the core's API it uses, and what it adds for the others to use.\n" +
+	"Keep each file quick to write: core.js about 250 lines at most, each part about 300 lines at most (use up to 6 parts rather than bigger ones), so every engineer finishes in one go.\n" +
 	"If it's small enough for one engineer to build fully and well in one go, write it all yourself and leave the parts list empty.\n" +
 	"Reply with the files in the output format, then the NOTES section, then exactly:\n=== PARTS ===\n[{\"file\": \"player.js\", \"task\": \"what this part builds, every feature, the core API it uses, what it adds\"}]";
 const bigBuild = (text) => !!(PROFILE && PROFILE.level === "hard") || longRunOf(text) || deepWanted(text);
 // { parsed, by } (the lead's foundation plus every part written), or null when a team couldn't build it
 async function teamBuild(text, ask, rules, msg, cands, effOf) {
-	const lead = cands[0];
+	// (the lead: the best builder, or the next when its reply is cut off or fails; finished = it reached its parts list)
+	let lead = null, out = "", at = -1, core = null;
+	for (const m of cands.slice(0, 2)) {
+		msg.status = "The lead is planning it and writing the core";
+		updateLast();
+		try { out = await stream(m.id, [sys(rules), { role: "user", content: ask + "\n\n" + TEAM_LEAD }], (t) => { msg.status = "The lead is writing the core (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, effOf(m), msg); }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; continue; }
+		at = out.search(/^===\s*PARTS\s*===/m);
+		const c = parseFiles(at >= 0 ? out.slice(0, at) : out);
+		if (c.files && c.files["index.html"] && (at >= 0 || /^===\s*NOTES\s*===/m.test(out))) { lead = m; core = c; break; }
+	}
+	if (!lead) return null;
 	msg.used = [{ name: shortName(lead), desc: "Lead: listed every feature, wrote the core and split the build" }];
-	msg.status = "The lead is planning it and writing the core";
-	updateLast();
-	const out = await stream(lead.id, [sys(rules), { role: "user", content: ask + "\n\n" + TEAM_LEAD }], (t) => { msg.status = "The lead is writing the core (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, effOf(lead), msg);
-	const at = out.search(/^===\s*PARTS\s*===/m);
-	const core = parseFiles(at >= 0 ? out.slice(0, at) : out);
-	if (!core.files || !core.files["index.html"] || cutShort(core, false)) return null;
 	const j = at >= 0 ? parseJSON(out.slice(at).replace(/^===\s*PARTS\s*===/m, "")) : null;
-	const parts = (Array.isArray(j) ? j : (j && j.parts) || []).filter((p) => p && p.file && p.task).map((p) => ({ file: normPath(String(p.file)), task: String(p.task).slice(0, 4000) })).filter((p, i, a) => p.file && !core.files[p.file] && a.findIndex((q) => q.file === p.file) === i).slice(0, 5);
+	const parts = (Array.isArray(j) ? j : (j && j.parts) || []).filter((p) => p && p.file && p.task).map((p) => ({ file: normPath(String(p.file)), task: String(p.task).slice(0, 4000) })).filter((p, i, a) => p.file && !core.files[p.file] && a.findIndex((q) => q.file === p.file) === i).slice(0, 6);
 	if (parts.length < 2) return { parsed: core, by: lead };
 	const base = Object.entries(core.files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
 	const split = parts.map((p) => "- " + p.file + ": " + p.task).join("\n");
@@ -14279,15 +14305,14 @@ async function teamBuild(text, ask, rules, msg, cands, effOf) {
 		// (each part by the best builder; one that fails or is cut off goes to the next)
 		for (const m of cands.slice(0, 3)) {
 			try {
-				msg.cut = false;
-				const r = parseFiles(await stream(m.id, job, () => {}, busy.signal, effOf(m), msg));
-				const code = r.files && r.files[p.file];
-				if (code && !msg.cut) return { ...p, code, model: m };
+				// (finished = it reached its NOTES: a reply cut off part way is never used; parts run at once, so no shared flag)
+				const said = await stream(m.id, job, () => {}, busy.signal, effOf(m), msg);
+				const code = /^===\s*NOTES\s*===/m.test(said) && (parseFiles(said).files || {})[p.file];
+				if (code) return { ...p, code, model: m };
 			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
 		}
 		return { ...p, code: null, model: null };
 	}).map((pr) => pr.then((r) => { msg.status = "The team is building it (" + (parts.length - --left) + " of " + parts.length + " parts written)"; updateLast(); return r; })));
-	delete msg.cut;
 	const ok = done.filter((d) => d.code);
 	if (ok.length < Math.ceil(parts.length / 2)) return null;
 	msg.used = [...msg.used, ...ok.map((d) => ({ name: shortName(d.model), desc: "Engineer: built " + d.file }))];
