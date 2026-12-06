@@ -11495,7 +11495,7 @@ async function refVerdict(made, msg) {
 	const sage = bestFirst(quarkFirst(arenaRank("research", { "factuality:overall": 0.7, "text:expert": 0.3 })))[0];
 	if (!sage) return null;
 	try {
-		const raw = await stream((sage.m || sage).id, [{ role: "user", content: "You researched what this work should be like:\n" + REF_NOTE + "\n\nThis is what was made:\n" + String(made).slice(0, 16000) + "\n\nJudge it against what you found: is it really like it (the personality, the way they talk, the facts, the style)? Only real misses, said plainly (\"he swears less and jokes more\", \"his catchphrase is ...\"). Reply with ONLY this JSON: {\"match\": true or false, \"notes\": [\"...\"]}" }], () => {}, busy.signal, { max_tokens: 900, temperature: 0, ...effortFor((sage.m || sage).id, "low") }, msg);
+		const raw = await stream((sage.m || sage).id, [{ role: "user", content: "You researched what this work should be like:\n" + REF_NOTE + "\n\nThis is what was made:\n" + String(made).slice(0, 16000) + "\n\nJudge it against what you found: is it really like it (whatever applies: what it has and does, how it plays or works and how that feels, the look, the personality and the way they talk, the facts, the style)? Only real misses that matter, most important first, said plainly (\"he swears less and jokes more\", \"his catchphrase is ...\"). Reply with ONLY this JSON: {\"match\": true or false, \"notes\": [\"...\"]}" }], () => {}, busy.signal, { max_tokens: 900, temperature: 0, ...effortFor((sage.m || sage).id, "low") }, msg);
 		const j = parseJSON(raw) || {};
 		return { match: j.match !== false, notes: (Array.isArray(j.notes) ? j.notes : []).map(String).filter(Boolean).slice(0, 6) };
 	} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; }
@@ -11503,7 +11503,7 @@ async function refVerdict(made, msg) {
 async function refCheckAll(request, mark) {
 	const last = () => [...current.msgs.slice(mark)].reverse().find((x) => x.role === "assistant" && !x.error && (x.kind === "app" || x.kind === "agent"));
 	if (!last()) { if (REF_WATCH) await refRevise(request, mark); return; }
-	for (let round = 1; round <= 2; round++) {
+	for (let round = 1; round <= 3; round++) {
 		const m = last();
 		if (!m || busy.signal.aborted) return;
 		const made = m.kind === "app" ? Object.entries((m.data && m.data.files) || {}).filter(([p]) => p !== "celestin.js").map(([p, c]) => "=== " + p + " ===\n" + c).join("\n\n") : (m.text || "") + "\n\nWhat it changed:\n" + JSON.stringify((m.data && m.data.diffs) || []).slice(0, 14000);
@@ -11511,9 +11511,11 @@ async function refCheckAll(request, mark) {
 		const v = await refVerdict(made, m);
 		m.streaming = false;
 		if (!v) { updateLast(); return; }
-		(m.used = m.used || []).push({ name: shortName(REF_WATCH ? REF_WATCH.model : "Celestin"), desc: "Checked it against what they watched and read" + (v.match ? ": it's like it" : ": " + v.notes.length + (v.notes.length === 1 ? " thing" : " things") + " to change") });
+		(m.used = m.used || []).push({ name: shortName(REF_WATCH ? REF_WATCH.model : { name: "Celestin" }), desc: "Checked it against what they watched and read" + (v.match ? ": it's like it" : ": " + v.notes.length + (v.notes.length === 1 ? " thing" : " things") + " to change") });
 		updateLast();
 		if (v.match || !v.notes.length) return;
+		// (two rounds of changes made and still not like it: told plainly, most important first, never left to be found)
+		if (round === 3) { m.text = String(m.text || "") + "\n\n**Not like the reference yet:**\n- " + v.notes.join("\n- ") + "\nAsk for any of these and it's done next."; updateLast(); save(); return; }
 		const fix = "The ones who watched and read the references checked what was made and say it isn't like them yet:\n- " + v.notes.join("\n- ") + "\nChange it so it is, keeping everything that already works.";
 		if (m.kind === "agent") { await runAgent(request + "\n\n" + fix, []); continue; }
 		// (an app: its maker changes it with their notes; kept only if it still runs)
@@ -11696,7 +11698,7 @@ async function serve(text, atts, tool, o = {}) {
 		const tried = [], start = current.msgs.length;
 		for (let round = 0; ; round++) {
 			const mark = current.msgs.length;
-			try { await runWay(plan, text, atts); if ((REF_WATCH || REF_NOTE) && !LANE) await refCheckAll(text, start); break; }
+			try { await runWay(plan, text, atts); if ((REF_WATCH || REF_NOTE) && !LANE) await refCheckAll(text, start).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }); break; }
 			catch (e) {
 				// (something this server can't make yet isn't made into something else)
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402 || e.quiet || round >= 2) throw e;
