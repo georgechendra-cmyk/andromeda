@@ -4191,7 +4191,10 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 	const parts = LONG_RUN && CANT_FINISH.has(model) && !(Number(extra.max_tokens) > 0 && Number(extra.max_tokens) <= PART_TOK);
 	if (parts) {
 		extra = { ...extra, chunk: PART_TOK };
-		if (extra.reasoning && LEVELS.indexOf(extra.reasoning.effort) > LEVELS.indexOf("high")) extra.reasoning = { ...extra.reasoning, effort: "high" };
+		// (no thinking in parts: a part's whole length, thinking included, has to finish inside the gateway's two minutes;
+		// Dec 6 a "GTA" build's parts at "high" spent all of it thinking and wrote nothing, twice, about $0.09 each, and the
+		// build fell to a model the rule ranks lower)
+		delete extra.reasoning;
 	}
 	// (whether a reply reached its length is known even when the caller keeps no record)
 	const box = acc || {};
@@ -14303,7 +14306,11 @@ const TEAM_LEAD = "You lead a team of engineers who will build this together, AT
 	"Keep each file quick to write: core.js about 250 lines at most, each part about 300 lines at most (use up to 6 parts rather than bigger ones), so every engineer finishes in one go.\n" +
 	"If it's small enough for one engineer to build fully and well in one go, write it all yourself and leave the parts list empty.\n" +
 	"Reply with the files in the output format, then the NOTES section, then exactly:\n=== PARTS ===\n[{\"file\": \"player.js\", \"task\": \"what this part builds, every feature, the core API it uses, what it adds\"}]";
-const bigBuild = (text) => !!(PROFILE && PROFILE.level === "hard") || longRunOf(text) || deepWanted(text);
+// (a game with a world is built on Celestin Kit 3D, which already does the heavy parts: one builder writes the game
+// itself, at a fraction of a team's cost; Dec 6, the owner: "lower the price", "GTA 5 graphics for a dollar")
+const KIT_WORLD = /\b(gta|grand theft|open[- ]world|city|driving|drive|cars?|racing|race|shooter|fps|third[- ]person|heist|cops?|police|mafia|gangsters?|traffic)\b/i;
+const kitGame = (text) => GAME_ASK.test(text) && KIT_WORLD.test(text);
+const bigBuild = (text) => !kitGame(text) && (!!(PROFILE && PROFILE.level === "hard") || longRunOf(text) || deepWanted(text));
 // { parsed, by } (the lead's foundation plus every part written), or null when a team couldn't build it
 async function teamBuild(text, ask, rules, msg, cands, effOf) {
 	// (the lead: the best builder, or the next when its reply is cut off or fails; finished = it reached its parts list)
