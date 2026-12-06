@@ -12945,6 +12945,8 @@ function gameProbe(id, phone, game) {
 					let big = 0;
 					try { [].slice.call(document.querySelectorAll("canvas")).forEach(function (c) { const r = c.getBoundingClientRect(), w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); big = Math.max(big, (w * h) / (innerWidth * innerHeight)); }); } catch (e) {}
 					if (big > 0 && big < 0.45) out.push(where + "the play area is only " + Math.round(big * 100) + "% of the screen: the game should fill most of it, with its score and controls over it");
+					// (words over the game while it's played, measured (Dec 6: a "GTA" build had five panels of instructions and readouts covering ~40% of the screen))
+					try { var hud = 0, nHud = 0, ex = ""; [].slice.call(document.querySelectorAll("body *")).forEach(function (el) { var cs = getComputedStyle(el); if (!/fixed|absolute/.test(cs.position) || cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return; for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/fixed|absolute/.test(getComputedStyle(p).position)) return; var t = (el.innerText || "").trim(); if (t.length < 12 || el.tagName === "CANVAS" || el.querySelector("canvas")) return; var r = el.getBoundingClientRect(), a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); if (a < innerWidth * innerHeight * 0.004) return; hud += a; nHud++; if (!ex) ex = t.split("\n")[0].slice(0, 40); }); hud /= innerWidth * innerHeight; if (game && hud > 0.16) out.push(where + "while it's played, " + nHud + " panels of words cover about " + Math.round(hud * 100) + "% of the screen (such as \"" + ex + "\"): keep on screen only what playing needs (a small score, objective, health or speed readout, a minimap), small and at the edges; instructions go on the start screen in one short line, and the rest goes"); } catch (e) {}
 					const de = document.documentElement, tall = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
 					if (tall > innerHeight * 1.25) out.push(where + "the game's page scrolls (about " + (tall / innerHeight).toFixed(1) + " screens tall): a game fits one screen, with nothing to scroll past (no panels of instructions or tips beside or below it)");
 					if (window.name === "playdebug") out.push("DEBUG " + JSON.stringify({ heard: heard, frames: frames, idleFrames: idleFrames, big: big, tall: tall, h: innerHeight, same: [f0 === f1, f1 === f2], game: game }));
@@ -14240,6 +14242,62 @@ async function runApp(text, atts, pick) {
 	LONG_RUN = true;
 	try { return await buildApp(text, atts, pick); } finally { LONG_RUN = false; }
 }
+// ---- a big build by a team (Dec 6): "make a game like gta 6" came back as a driving demo: one model's single reply
+// (about 11,000 words of code for a city, people, cars, weapons, police and missions), after the best builder's own
+// try was cut off (a gateway stops a reply that runs past about a hundred seconds). Now a big new build is led and
+// split: the lead lists every feature it needs, writes the page and the shared core every part builds on, and names
+// 2-5 parts, one file each; the engineers write their parts AT THE SAME TIME against that core; then the usual checks
+// run on the whole and the builder fixes how the parts meet. A build small enough for one engineer stays one
+const TEAM_LEAD = "You lead a team of engineers who will build this together, AT THE SAME TIME, each writing one part. You go first:\n" +
+	"1. List (for yourself) every feature it needs: everything they asked for, and everything the thing they named is known for (its core actions, systems, modes and feel), so that nothing that defines it is missing and each works fully, not as a token.\n" +
+	"2. Write the foundation, whole and running on its own: index.html (the whole page; it loads style.css, then core.js, then each part's file in the order you list the parts, as plain classic scripts), style.css, and core.js: the shared core every part builds on (the state, the world or data, the main loop, input, the camera or layout, and a small clear API: the objects and functions the parts call, and the hooks they register into, such as a list of updaters the loop calls each frame and a list of drawers or UI panels).\n" +
+	"3. Split everything else into 2-5 parts, each ONE new file that only its engineer writes, each a whole system (for a game, for example: the player and what they can do; vehicles and traffic; the people, enemies and their AI; missions, the map and progress; the world and how it looks (detailed models built from many shapes, real lighting and shadows, sky, materials, effects); the screens and a minimal HUD). Each part's task says exactly which features it builds (every one, fully), which of the core's API it uses, and what it adds for the others to use.\n" +
+	"If it's small enough for one engineer to build fully and well in one go, write it all yourself and leave the parts list empty.\n" +
+	"Reply with the files in the output format, then the NOTES section, then exactly:\n=== PARTS ===\n[{\"file\": \"player.js\", \"task\": \"what this part builds, every feature, the core API it uses, what it adds\"}]";
+const bigBuild = (text) => !!(PROFILE && PROFILE.level === "hard") || longRunOf(text) || deepWanted(text);
+// { parsed, by } (the lead's foundation plus every part written), or null when a team couldn't build it
+async function teamBuild(text, ask, rules, msg, cands, effOf) {
+	const lead = cands[0];
+	msg.used = [{ name: shortName(lead), desc: "Lead: listed every feature, wrote the core and split the build" }];
+	msg.status = "The lead is planning it and writing the core";
+	updateLast();
+	const out = await stream(lead.id, [sys(rules), { role: "user", content: ask + "\n\n" + TEAM_LEAD }], (t) => { msg.status = "The lead is writing the core (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, effOf(lead), msg);
+	const at = out.search(/^===\s*PARTS\s*===/m);
+	const core = parseFiles(at >= 0 ? out.slice(0, at) : out);
+	if (!core.files || !core.files["index.html"] || cutShort(core, false)) return null;
+	const j = at >= 0 ? parseJSON(out.slice(at).replace(/^===\s*PARTS\s*===/m, "")) : null;
+	const parts = (Array.isArray(j) ? j : (j && j.parts) || []).filter((p) => p && p.file && p.task).map((p) => ({ file: normPath(String(p.file)), task: String(p.task).slice(0, 4000) })).filter((p, i, a) => p.file && !core.files[p.file] && a.findIndex((q) => q.file === p.file) === i).slice(0, 5);
+	if (parts.length < 2) return { parsed: core, by: lead };
+	const base = Object.entries(core.files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
+	const split = parts.map((p) => "- " + p.file + ": " + p.task).join("\n");
+	let left = parts.length;
+	msg.status = "The team is building " + parts.length + " parts at the same time";
+	updateLast();
+	const done = await Promise.all(parts.map(async (p) => {
+		const job = [sys(rules), { role: "user", content: ask + "\n\nYou're one of " + parts.length + " engineers writing parts of it AT THE SAME TIME. The lead wrote the page and the shared core:\n\n" + base + "\n\nThe whole split:\n" + split +
+			"\n\nYour part: " + p.file + ": " + p.task + "\n\nWrite ONLY " + p.file + ", whole and working: every feature of your part done fully and well, no placeholders, no TODOs. Use the core's API exactly as it's written above; never redefine or rewrite what the core or another part owns; use another part only through what the split says it adds. Reply with exactly:\n=== FILE: " + p.file + " ===\n(the whole file)\n=== NOTES ===\n(one line)" }];
+		// (each part by the best builder; one that fails or is cut off goes to the next)
+		for (const m of cands.slice(0, 3)) {
+			try {
+				msg.cut = false;
+				const r = parseFiles(await stream(m.id, job, () => {}, busy.signal, effOf(m), msg));
+				const code = r.files && r.files[p.file];
+				if (code && !msg.cut) return { ...p, code, model: m };
+			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+		}
+		return { ...p, code: null, model: null };
+	}).map((pr) => pr.then((r) => { msg.status = "The team is building it (" + (parts.length - --left) + " of " + parts.length + " parts written)"; updateLast(); return r; })));
+	delete msg.cut;
+	const ok = done.filter((d) => d.code);
+	if (ok.length < Math.ceil(parts.length / 2)) return null;
+	msg.used = [...msg.used, ...ok.map((d) => ({ name: shortName(d.model), desc: "Engineer: built " + d.file }))];
+	const files = { ...core.files };
+	for (const d of ok) files[d.file] = d.code;
+	// (a part nobody could write: the page stops loading it, and the fix rounds hear it's missing)
+	const lost = done.filter((d) => !d.code);
+	if (lost.length) files["index.html"] = files["index.html"].replace(new RegExp("<script[^>]*src=[\"']\\.?/?" + lost.map((d) => d.file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "[\"'][^>]*>\\s*<\\/script>\\s*", "g"), "");
+	return { parsed: { ...core, files, notes: (core.notes || "") + (lost.length ? "\n\nNot built yet: " + lost.map((d) => d.file + " (" + d.task.slice(0, 120) + ")").join("; ") + "." : "") }, by: lead };
+}
 async function buildApp(text, atts, pick) {
 	// (which of their apps are connected, so an app for their own use can use them live)
 	if (creditsMode() && account && !PLG.at) await syncPlugins();
@@ -14296,7 +14354,7 @@ async function buildApp(text, atts, pick) {
 		"- Design it like a top product studio (Apple's restraint, Emil Kowalski's craft), never the generic AI look (listed below). Instead: the typefaces and palette decided for this request, exactly as given (when none were given: chosen from evidence about this subject, never your usual picks), on a real type scale, light or dark as the palette says; a layout built for the content (asymmetry where it helps, varied section rhythm, clear hierarchy, every screen holding the subject and its words, edges that line up on an 8px grid); the details done properly (hover and pressed states without glows, visible keyboard focus, empty, loading and error states); motion with a purpose: a signature moment or two that belongs to this subject and answers the person (scroll, hover, drag), quick 150 to 300 ms ease-out transitions elsewhere, transform and opacity, nothing looping for no reason, and prefers-reduced-motion respected. Responsive down to a phone; keyboard support where it makes sense. A game: one consistent art style and a clean, readable HUD.\n" +
 		"- " + tellsFor("type", "colour", "layout", "parts", "motion", "copy", "padding") + "\n" +
 		"- A game or simulation: play it through in your head before you finish. Every computer-controlled player or character acts in every state (one holding the ball passes, shoots or runs on; none just stands there), every timer and cooldown really runs out (never reset or counted back every frame), starting positions and rules follow the real thing (at a football kick-off each team is in its own half), and every control does what it says, with an effect the person can see or feel (none whose effect is cancelled out in the code, too small to notice, or only a label). Only the controls, options and on-screen readouts it needs: none added to look deep. The camera and HUD show what the person needs at every moment: the ball, the target and what they aim at are never hidden behind a character, the HUD or a panel (a view from behind a player sits high and to one side, so the ball is seen past them).\n" +
-		"- A game feels right: movement works with both WASD and the arrow keys unless asked otherwise; players and vehicles speed up and slow down (never full speed or a dead stop at once) and a ball rolls on with momentum and slows with friction; computer players think for themselves, each keeping its own position and job, reacting to the ball after a short delay and sometimes getting it wrong (difficulty changes how often), and never copying or mirroring the person's moves; it never restarts, resets or pauses by itself (only a goal, the clock or a key the person presses does that).\n" +
+		"- A game feels right: movement works with both WASD and the arrow keys unless asked otherwise; players and vehicles speed up and slow down (never full speed or a dead stop at once); turning is proportional and scaled by the frame time: a tap turns a little, holding turns at a steady capped rate, letting go stops the turn (a car steers only while it moves, and never spins on a tap) and a ball rolls on with momentum and slows with friction; computer players think for themselves, each keeping its own position and job, reacting to the ball after a short delay and sometimes getting it wrong (difficulty changes how often), and never copying or mirroring the person's moves; it never restarts, resets or pauses by itself (only a goal, the clock or a key the person presses does that).\n" +
 		"- A game is the whole page: the play area fills the screen (score, timer and the few controls it needs sit over it; no panels of instructions or tips beside or below it, one short line on the start screen at most), it fits one screen with nothing to scroll, and it plays on a phone as well as with a keyboard: on a touch screen it shows on-screen controls sized for thumbs (a stick or arrows and its action buttons, only when touch is used) and taps work on its menus.\n" +
 		(MODEL3D_RE.test(text) ? "- It's a 3D model they'll use elsewhere (to sell, print or put in a game): they download what's on screen as .glb, .stl or .obj, so build it as a real object: real-world size in metres, its parts as separate meshes with clear names, MeshStandardMaterial with real colours, roughness and metalness, smooth enough geometry (enough segments), and nothing else in the scene that would end up in the file (no ground, grid, helpers or text); show it on a turntable with good studio lighting.\n" : "") +
 		"- Use index.html as the entry. For anything non-trivial split into index.html, style.css and script.js (link them with relative paths).\n" +
@@ -14346,7 +14404,12 @@ async function buildApp(text, atts, pick) {
 	const asked = [sys(rules), { role: "user", content: withPics(ask, pics) }];
 	// (the models that have written this in parts: one cut off writing it whole gets one go in parts first)
 	const parted = new Set();
-	for (let k = 0; k < cands.length; k++) {
+	// (a big new build: built by a team when it can be; otherwise, as before, by one builder)
+	if (!prev && !pics.length && cands.length && bigBuild(text)) {
+		try { const t = await teamBuild(text, ask, rules, msg, cands, (m) => (buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id))); if (t) { parsed = t.parsed; by = t.by; } }
+		catch (e) { delete msg.cut; if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; lastErr = e; }
+	}
+	for (let k = 0; !parsed && k < cands.length; k++) {
 		const m = cands[k];
 		if (CANT_FINISH.has(m.id)) parted.add(m.id);
 		msg.used = [{ name: shortName(m), desc: "Code: " + (prev ? "edited the project" : "wrote the project") }];
