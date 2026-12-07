@@ -6644,6 +6644,8 @@ async function runAgent(text, atts) {
 	const P = PROJECT;
 	const run = { before: new Map() };
 	const msg = { role: "assistant", kind: "agent", text: "", streaming: true, status: "Looking at " + P.name, data: { project: P.name, pkind: P.kind, self: !!P.self, log: [], diffs: [] }, used: [] };
+	// (what they asked for, item by item, made while the engineer starts: the finish tester checks each one)
+	const askedP = String(text || "").trim().length > 15 ? askedList(text, msg).catch(() => null) : Promise.resolve(null);
 	current.msgs.push(msg);
 	updateLast();
 	const paths = projectPaths();
@@ -6907,7 +6909,7 @@ async function runAgent(text, atts) {
 					const work = wantReview ? await changes() : "";
 					const [rv, ts] = await Promise.all([
 						work ? reviewWork("the changes for: " + String(text || "").slice(0, 300), work, "code", model.id, msg).catch(soft) : null,
-						wantTest ? tester("The request: " + String(text || "").slice(0, 4000) + "\n\nWhat the engineer says it did, and how to run it:\n" + String(summary).slice(0, 4000)).catch(soft) : null,
+						wantTest ? tester("The request: " + String(text || "").slice(0, 4000) + askedFor(askedP, msg) + "\n\nWhat the engineer says it did, and how to run it:\n" + String(summary).slice(0, 4000)).catch(soft) : null,
 					]);
 					const back = [];
 					if (rv && rv.text) {
@@ -6919,6 +6921,7 @@ async function runAgent(text, atts) {
 						if (!REVIEW_CLEAN.test(String(rv.text))) back.push(who + " from another company reviewed every change:\n" + String(rv.text).slice(0, 6000) + "\n(Check each point first: a reviewer can be wrong.)");
 					}
 					const failed = ts && ts.verdict === "FAIL" && run.testRounds < 3;
+					if (ts && ts.text) { const l = String(ts.text).split("\n").filter((x) => /^\s*[-*]?\s*[✓◐✗]/.test(x)).map((x) => x.replace(/^\s*[-*]?\s*/, "").slice(0, 240)); if (l.length) run.askedLines = l.slice(0, 12); }
 					if (ts && !failed) run.keepTested = true;
 					if (failed) learnEv(msg, "A tester from another company ran it and found: " + String(ts.text).slice(0, 600));
 					if (failed) back.push(ts.who + " from another company tested it by really running and using it:\n" + String(ts.text).slice(0, 8000) + "\n(Check it first: a tester can misread what was asked.)");
@@ -6953,6 +6956,7 @@ async function runAgent(text, atts) {
 			save();
 		}).catch(() => {});
 		summary += longNote(long, msg);
+		if (run.askedLines) summary += "\n\n**What you asked for** (" + run.askedLines.filter((x) => /^✓/.test(x)).length + " of " + run.askedLines.length + " done, checked by the tester running it):\n" + run.askedLines.map((x) => "- " + x).join("\n");
 		// (the tester's last run still found something broken: said plainly, never "done")
 		if (run.verdict === "FAIL" && run.testText) summary += "\n\n**Not fully working yet:** the tester still found problems when it ran it:\n" + String(run.testText).replace(/^.*VERDICT:.*$/gim, "").trim().slice(0, 1800);
 	} finally {
@@ -12129,7 +12133,21 @@ const CHECK = {
 	write: ["openai", "google", "anthropic"],
 	vision: ["google", "openai", "anthropic"],
 };
-function checkersFor(task, writerLab) {
+// ---- checks that finish in time: a checker that ran out of time goes last for three days (Dec 7: MiMo v2.6 Pro was still
+// writing after 200 s, and 7.8 minutes on Dec 6, so what it found was paid for and thrown away)
+const CHECK_SLOW_DAYS = 3;
+function checkSlow() {
+	const m = store.get("checkSlow", { "xiaomi/mimo-v2.6-pro": Date.parse("2026-12-07T12:00:00Z") }), t = Date.now();
+	for (const k in m) if (!(t - m[k] < CHECK_SLOW_DAYS * 864e5)) delete m[k];
+	return m;
+}
+function noteCheckSlow(id) { const m = checkSlow(); m[id] = Date.now(); store.set("checkSlow", m); }
+function checkInTime(m, p, ms) {
+	p.catch(() => {});
+	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && m) noteCheckSlow(m.id); return r; });
+}
+function checkersFor(task, writerLab) { const s = checkSlow(), a = checkersFor0(task, writerLab); return [...a.filter((m) => !s[m.id]), ...a.filter((m) => s[m.id])]; }
+function checkersFor0(task, writerLab) {
 	// measured: the best at this exact work from each of the other labs, best first (on Free, the best under its price
 	// cap: a tester reads the whole project, about 12k tokens, and writes a short report)
 	// The 54/46 and 1.8x rules here too: of the other labs, the cheapest level with the best checker, or fair (found Nov 7:
@@ -13967,6 +13985,7 @@ async function askedList(request, msg) {
 	}
 	return null;
 }
+const askedFor = (x, msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item. When you run it, check each one, and before your VERDICT line list every item on its own line as \"✓ item: how well\", \"◐ item: what's missing\" or \"✗ item: not there\" (any ◐ or ✗ makes it a FAIL):\n" + a.items.map((y, i) => i + 1 + ". " + y).join("\n") : ""; };
 const askedRule = (msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item (each one must be in it and work when they use it; nothing added beyond it for show):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") : ""; };
 function askedAsk(msg, alone) {
 	const a = ASKED.get(msg);
@@ -13994,7 +14013,8 @@ async function askedCheck(files, msg, by) {
 		if (!testers.length) return "";
 		msg.status = "Checking each thing you asked for";
 		updateLast();
-		const r = await askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium");
+		const r = await checkInTime(testers[0], askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium"), 100e3);
+		if (!r) return "";
 		askedGot(msg, parseJSON(r.out), code);
 		if (!a.verdict) return "";
 		if (!msg.used.some((u) => /^Checklist/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Checklist: checked each thing you asked for in the finished work" });
@@ -14020,8 +14040,10 @@ async function findBugs(files, request, msg, by) {
 	if (code.length > 120000) { const d = await withDead([]); return d.length ? d : null; }
 	const testers = checkersFor("code", by ? provider(by.id) : "");
 	if (!testers.length) { const d = await withDead([]); return d.length ? d : null; }
-	const look = await askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
-			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium");
+	const look = await checkInTime(testers[0], askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
+			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium"), 140e3);
+	// (no answer in time: what the browser checks found still counts)
+	if (!look) { const d = await withDead([]); return d.length ? d : null; }
 	const bugs = [...((parseJSON(look.out) || {}).bugs || []).map((x) => String(x).slice(0, 400)).filter((x) => x.trim()).slice(0, 8), ...askedGot(msg, parseJSON(look.out), code)];
 	if (!msg.used.some((u) => /^Tester/.test(u.desc))) msg.used.push({ name: shortName(look.model), desc: "Tester: played it through, looking for what doesn't work" });
 	return withDead(bugs);
@@ -14800,9 +14822,14 @@ async function buildApp(text, atts, pick) {
 		try { const t = await teamBuild(text, ask, rules, msg, cands, (m) => (buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id))); if (t) { parsed = t.parsed; by = t.by; } }
 		catch (e) { delete msg.cut; if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; lastErr = e; }
 	}
+	// (models the gateway is known to cut on long work go last, not in parts: parts wrote nothing 4 times of 4; one cut
+	// here leaves its whole lab out of this build, since the gateway cuts that lab's long replies alike)
+	cands.sort((a, b) => (CANT_FINISH.has(a.id) ? 1 : 0) - (CANT_FINISH.has(b.id) ? 1 : 0));
+	const cutLabs = new Set();
 	for (let k = 0; !parsed && k < cands.length; k++) {
 		const m = cands[k];
-		if (CANT_FINISH.has(m.id)) parted.add(m.id);
+		parted.add(m.id);
+		if (cutLabs.has(provider(m.id)) && cands.slice(k + 1).some((x) => !cutLabs.has(provider(x.id)))) continue;
 		msg.used = [{ name: shortName(m), desc: "Code: " + (prev ? "edited the project" : "wrote the project") }];
 		try {
 			msg.cut = false;
@@ -14825,7 +14852,7 @@ async function buildApp(text, atts, pick) {
 			lastErr = e;
 			if (e.status === 429) await sleep(1200);
 			// cut off writing it whole (the gateway's limit): the same model again, in parts
-			if (CANT_FINISH.has(m.id) && !parted.has(m.id)) { msg.status = shortName(m) + " is writing it in parts (its gateway cuts off long replies)"; updateLast(); k--; continue; }
+			if (CANT_FINISH.has(m.id)) cutLabs.add(provider(m.id));
 			// (said so, as the next one starts)
 			const next = cands[k + 1];
 			if (next) { msg.status = shortName(m) + " couldn't finish it in time, so " + shortName(next) + " is building it"; updateLast(); }
