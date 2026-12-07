@@ -13979,7 +13979,7 @@ async function askedList(request, msg) {
 	for (const m of bestFor("spec").slice(0, 2)) {
 		try {
 			const p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) }));
-			const items = ((p && p.items) || []).map((x) => String(x).replace(/\s+/g, " ").trim().slice(0, 200)).filter((x) => x.length > 2).slice(0, 12);
+			const items = ((p && p.items) || []).map((x) => String(x).replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "").slice(0, 200)).filter((x) => x.length > 2).slice(0, 12);
 			if (items.length) { ASKED.set(msg, { items, verdict: null, code: null }); return items; }
 		} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
 	}
