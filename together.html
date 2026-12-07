@@ -13952,6 +13952,56 @@ function securityTells(files) {
 	}
 	return out;
 }
+// ---- what they asked for, item by item (Dec 7; the owner wants every job precise): the request becomes a short checklist
+// before it's built; the builder and every fixer work from it, the tester checks each item in the call it already makes,
+// one that's partly there or missing is fixed like a bug, and the answer shows each with how well it's done
+const ASKED = new WeakMap();
+async function askedList(request, msg) {
+	const q = "Someone asked for this to be built:\n" + String(request).slice(0, 4000) + "\n\nList what they asked for, item by item, so each can be checked in the finished work by using it: everything they said (each feature, behaviour, look, piece of content or limit they named), plus only what it can't do its job without (a game can be started, played and lost or won; a form sends). Nothing they didn't ask for: no extras, no nice-to-haves. A request \"like\" something they named: the few core things you DO in that (named plainly, as an original work). 1 to 12 items (a small change is one or two), each short, concrete and checkable. Reply with ONLY JSON: {\"items\": [\"\"]}";
+	for (const m of bestFor("spec").slice(0, 2)) {
+		try {
+			const p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) }));
+			const items = ((p && p.items) || []).map((x) => String(x).replace(/\s+/g, " ").trim().slice(0, 200)).filter((x) => x.length > 2).slice(0, 12);
+			if (items.length) { ASKED.set(msg, { items, verdict: null, code: null }); return items; }
+		} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	return null;
+}
+const askedRule = (msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item (each one must be in it and work when they use it; nothing added beyond it for show):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") : ""; };
+function askedAsk(msg, alone) {
+	const a = ASKED.get(msg);
+	if (!a) return "";
+	const fmt = "\"asked\": [{\"n\": 1, \"state\": \"done\" or \"partly\" or \"missing\", \"how\": \"how well it's done, in a few plain words\"}], one for every item";
+	return "\n\n" + (alone ? "Check" : "Also check") + " each thing they asked for, in the code as it is now (would it be there and work when they use it? \"done\" only when it really is):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") + (alone ? "\n\nReply with ONLY JSON: {" + fmt + "}" : "\nAdd to the same JSON " + fmt + ".");
+}
+function askedGot(msg, p, code) {
+	const a = ASKED.get(msg);
+	if (!a || !p || !Array.isArray(p.asked)) return [];
+	const v = a.items.map((x, i) => { const r = p.asked.find((y) => y && Number(y.n) === i + 1) || {}; return { state: /^(done|partly|missing)$/.test(r.state) ? r.state : "unknown", how: String(r.how || "").replace(/\s+/g, " ").trim().slice(0, 160) }; });
+	if (v.every((r) => r.state === "unknown")) return [];
+	a.verdict = v;
+	a.code = code;
+	return v.map((r, i) => (r.state === "partly" || r.state === "missing" ? "They asked for \"" + a.items[i] + "\" and it's " + (r.state === "missing" ? "not there" : "only partly there") + (r.how ? " (" + r.how + ")" : "") + ": build it properly so it works when they use it." : "")).filter(Boolean);
+}
+// (the list in the answer: the tester's verdict when nothing changed after it, else one check by another lab)
+async function askedCheck(files, msg, by) {
+	const a = ASKED.get(msg);
+	if (!a) return "";
+	const code = Object.entries(files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
+	if (!a.verdict || a.code !== code) {
+		a.verdict = null;
+		const testers = code.length <= 120000 ? checkersFor("code", by ? provider(by.id) : "") : [];
+		if (!testers.length) return "";
+		msg.status = "Checking each thing you asked for";
+		updateLast();
+		const r = await askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium");
+		askedGot(msg, parseJSON(r.out), code);
+		if (!a.verdict) return "";
+		if (!msg.used.some((u) => /^Checklist/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Checklist: checked each thing you asked for in the finished work" });
+	}
+	const mark = { done: "✓", partly: "◐", missing: "✗", unknown: "?" }, n = a.verdict.filter((r) => r.state === "done").length;
+	return "\n\n**What you asked for** (" + n + " of " + a.verdict.length + " done, checked in the finished code):\n" + a.verdict.map((r, i) => "- " + mark[r.state] + " " + a.items[i] + (r.how ? ": " + r.how : "")).join("\n");
+}
 async function findBugs(files, request, msg, by) {
 	// (every control pressed for real, and a canvas played for real, while the tester reads the code)
 	const deadP = deadControls(files).catch(() => []), playP = playCheck(files).catch(() => []);
@@ -13971,8 +14021,8 @@ async function findBugs(files, request, msg, by) {
 	const testers = checkersFor("code", by ? provider(by.id) : "");
 	if (!testers.length) { const d = await withDead([]); return d.length ? d : null; }
 	const look = await askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
-			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." }], msg, undefined, "medium");
-	const bugs = ((parseJSON(look.out) || {}).bugs || []).map((x) => String(x).slice(0, 400)).filter((x) => x.trim()).slice(0, 8);
+			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium");
+	const bugs = [...((parseJSON(look.out) || {}).bugs || []).map((x) => String(x).slice(0, 400)).filter((x) => x.trim()).slice(0, 8), ...askedGot(msg, parseJSON(look.out), code)];
 	if (!msg.used.some((u) => /^Tester/.test(u.desc))) msg.used.push({ name: shortName(look.model), desc: "Tester: played it through, looking for what doesn't work" });
 	return withDead(bugs);
 }
@@ -14681,6 +14731,8 @@ async function buildApp(text, atts, pick) {
 	const asks = prev ? (prev.data.asks || []).filter(Boolean) : [];
 	const goal = asks.length ? "What they've asked for, in order (the last is the change being made now; everything before it must keep working):\n- " + [...asks, text].join("\n- ") : text;
 	const source = sourceOf(atts, 30000);
+	// (what they asked for, item by item, before it's built: the builder, every fixer and the tester work from it)
+	await askedList(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
 	// (its backend: one key for its whole life, kept through every change; signed out, an app has none)
 	let appKey = prev ? String(prev.data.appKey || "") : "";
 	if (!appKey && creditsMode() && account) { try { appKey = String((await api("/api/apps", { method: "POST", body: JSON.stringify({ title: pick.title || text.slice(0, 60) }) })).key || ""); } catch {} }
@@ -14700,7 +14752,7 @@ async function buildApp(text, atts, pick) {
 		(appKey ? BACKEND_RULE + appToolsRule() : "- Don't store anything the app can't lose (no localStorage needed).\n") + SECURITY_RULE +
 		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short plain sentences: what you built or changed and how to use it)\n" +
 		"Write each file COMPLETE. No markdown fences around files.\n" +
-		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg));
+		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
@@ -14788,6 +14840,7 @@ async function buildApp(text, atts, pick) {
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
 	// (what this build's own checks taught Celestin, for the next one like it: after it's handed over)
+	const askedNote = unfinished ? "" : await askedCheck(files, msg, by).catch((e) => { if (e.name === "AbortError" || e.status === 401) throw e; return ""; });
 	if (!unfinished) learnLesson("app", goal, msg, !!(msg.tested && msg.tested.ok), null).catch(() => {});
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
@@ -14797,7 +14850,7 @@ async function buildApp(text, atts, pick) {
 		const i = current ? current.msgs.indexOf(msg) : -1;
 		if (i >= 0 && ART && ART.cid === current.id && ART.i === i) refreshArt(artFor(i));
 	}
-	msg.text = (parsed.notes || (prev ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + testedLine(msg.tested)
+	msg.text = (parsed.notes || (prev ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + testedLine(msg.tested) + askedNote
 		+ (msg.lighter ? "\n\n*Built thinking a little less than the builder's most, so it finishes within your credits.*" : "");
 	delete msg.lighter;
 }
