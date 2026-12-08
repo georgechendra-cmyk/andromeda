@@ -6864,6 +6864,8 @@ async function runAgent(text, atts) {
 				run.glance = null;
 			}
 			if (cutNote) messages.push({ role: "user", content: cutNote });
+			// (what they asked for, item by item, once it's ready: the engineer works to it, the finish tester checks each one)
+			if (!run.askedSaid && ASKED.get(msg)) { run.askedSaid = true; messages.push({ role: "user", content: "(Celestin: what they asked for, item by item. Each one must be done and work when they use it, and nothing beyond it; a tester from another company will check every one:\n" + ASKED.get(msg).items.map((x, i) => i + 1 + ". " + x).join("\n") + ")" }); }
 			if (pics.length) shots = pics.slice(-3);
 			if (pics.length && (model.input || []).includes("image")) messages.push({ role: "user", content: [{ type: "text", text: "What the tools showed:" }, ...pics.slice(-3).map((url) => ({ type: "image_url", image_url: { url } }))] });
 			// the ladder: stuck (many turns and nothing changed) or "done" while Celestin's own check still finds problems, the
@@ -14773,7 +14775,7 @@ async function buildApp(text, atts, pick) {
 		(MODEL3D_RE.test(text) ? "- It's a 3D model they'll use elsewhere (to sell, print or put in a game): they download what's on screen as .glb, .stl or .obj, so build it as a real object: real-world size in metres, its parts as separate meshes with clear names, MeshStandardMaterial with real colours, roughness and metalness, smooth enough geometry (enough segments), and nothing else in the scene that would end up in the file (no ground, grid, helpers or text); show it on a turntable with good studio lighting.\n" : "") +
 		"- Use index.html as the entry. For anything non-trivial split into index.html, style.css and script.js (link them with relative paths).\n" +
 		(appKey ? BACKEND_RULE + appToolsRule() : "- Don't store anything the app can't lose (no localStorage needed).\n") + SECURITY_RULE +
-		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short plain sentences: what you built or changed and how to use it)\n" +
+		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short sentences for the person, in everyday words: what it is or what changed, and how to use or play it, controls included. No technical words (no loops, frame rates, state, buffering, DPI, engines or library names) and no praise of it)\n" +
 		"Write each file COMPLETE. No markdown fences around files.\n" +
 		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
