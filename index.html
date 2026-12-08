@@ -14026,6 +14026,7 @@ async function askedCheck(files, msg, by) {
 		if (!msg.used.some((u) => /^Checklist/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Checklist: checked each thing you asked for in the finished work" });
 	}
 	const notDone = a.verdict.map((r, i) => (r.state === "done" ? "" : a.items[i] + " (" + r.state + (r.how ? ": " + r.how : "") + ")")).filter(Boolean);
+	a.notDone = notDone.slice(0, 12);
 	if (notDone.length) learnEv(msg, "At the end, not done of what they asked: " + notDone.slice(0, 5).join("; "));
 	const mark = { done: "✓", partly: "◐", missing: "✗", unknown: "?" }, n = a.verdict.filter((r) => r.state === "done").length;
 	return "\n\n**What you asked for** (" + n + " of " + a.verdict.length + " done, checked in the finished code):\n" + a.verdict.map((r, i) => "- " + mark[r.state] + " " + a.items[i] + (r.how ? ": " + r.how : "")).join("\n");
@@ -14789,7 +14790,8 @@ async function buildApp(text, atts, pick) {
 	const goal = asks.length ? "What they've asked for, in order (the last is the change being made now; everything before it must keep working):\n- " + [...asks, text].join("\n- ") : text;
 	const source = sourceOf(atts, 30000);
 	// (what they asked for, item by item, before it's built: the builder, every fixer and the tester work from it)
-	await askedList(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
+	const notDoneBefore = prev && Array.isArray(prev.data.notDone) && prev.data.notDone.length ? prev.data.notDone : null;
+	await askedList(notDoneBefore ? text + "\n\n(Still not done from what they asked before, checked in the code: " + notDoneBefore.join("; ") + ")" : text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
 	// (its backend: one key for its whole life, kept through every change; signed out, an app has none)
 	let appKey = prev ? String(prev.data.appKey || "") : "";
 	if (!appKey && creditsMode() && account) { try { appKey = String((await api("/api/apps", { method: "POST", body: JSON.stringify({ title: pick.title || text.slice(0, 60) }) })).key || ""); } catch {} }
@@ -14813,7 +14815,7 @@ async function buildApp(text, atts, pick) {
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
-		? "The project right now:\n\n" + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
+		? "The project right now:\n\n" + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
 		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote())
 		+ (pics.length ? "\n\nThe attached picture" + (pics.length > 1 ? "s show" : " shows") + " what it should look like: match the layout, colours, text and details exactly." : "");
 	const cands = noDearer(bestFor(pics.length ? "appFromImage" : "app", autoCap)).slice(0, 5);
@@ -14922,7 +14924,7 @@ async function buildApp(text, atts, pick) {
 	if (!unfinished) learnLesson("app", goal, msg, !!(msg.tested && msg.tested.ok), null).catch(() => {});
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
-	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8) };
+	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8), notDone: (ASKED.get(msg) || {}).notDone || [] };
 	msg.tab = "preview";
 	{
 		const i = current ? current.msgs.indexOf(msg) : -1;
