@@ -12137,7 +12137,8 @@ const CHECK = {
 // writing after 200 s, and 7.8 minutes on Dec 6, so what it found was paid for and thrown away)
 const CHECK_SLOW_DAYS = 3;
 function checkSlow() {
-	const m = store.get("checkSlow", { "xiaomi/mimo-v2.6-pro": Date.parse("2026-12-07T12:00:00Z") }), t = Date.now();
+	// (measured in real runs: MiMo v2.6 Pro Dec 6 + 7, GLM 5.3 Dec 7)
+	const seen = Date.parse("2026-12-07T12:00:00Z"), m = { "xiaomi/mimo-v2.6-pro": seen, "z-ai/glm-5.3": seen, ...store.get("checkSlow", {}) }, t = Date.now();
 	for (const k in m) if (!(t - m[k] < CHECK_SLOW_DAYS * 864e5)) delete m[k];
 	return m;
 }
