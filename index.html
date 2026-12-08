@@ -13989,6 +13989,9 @@ async function askedList(request, msg) {
 	return null;
 }
 const askedFor = (x, msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item. When you run it, check each one, and before your VERDICT line list every item on its own line as \"✓ item: how well\", \"◐ item: what's missing\" or \"✗ item: not there\" (any ◐ or ✗ makes it a FAIL):\n" + a.items.map((y, i) => i + 1 + ". " + y).join("\n") : ""; };
+// (it runs without errors, but the checklist found something they asked for not done: said in the same line)
+const ASKED_REST = "it runs without errors, but not everything you asked for is done yet (below). Say \"finish it\" and the rest will be.";
+const askedTested = (line, note) => (/^- [✗◐] /m.test(note || "") ? String(line).replace(/(and it now runs clean|it runs clean)\./, (m, w) => (w === "it runs clean" ? ASKED_REST : "and " + ASKED_REST.replace(/^it runs/, "it now runs"))) : line);
 const askedRule = (msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item (each one must be in it and work when they use it; nothing added beyond it for show):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") : ""; };
 function askedAsk(msg, alone) {
 	const a = ASKED.get(msg);
@@ -14022,6 +14025,8 @@ async function askedCheck(files, msg, by) {
 		if (!a.verdict) return "";
 		if (!msg.used.some((u) => /^Checklist/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Checklist: checked each thing you asked for in the finished work" });
 	}
+	const notDone = a.verdict.map((r, i) => (r.state === "done" ? "" : a.items[i] + " (" + r.state + (r.how ? ": " + r.how : "") + ")")).filter(Boolean);
+	if (notDone.length) learnEv(msg, "At the end, not done of what they asked: " + notDone.slice(0, 5).join("; "));
 	const mark = { done: "✓", partly: "◐", missing: "✗", unknown: "?" }, n = a.verdict.filter((r) => r.state === "done").length;
 	return "\n\n**What you asked for** (" + n + " of " + a.verdict.length + " done, checked in the finished code):\n" + a.verdict.map((r, i) => "- " + mark[r.state] + " " + a.items[i] + (r.how ? ": " + r.how : "")).join("\n");
 }
@@ -14923,7 +14928,7 @@ async function buildApp(text, atts, pick) {
 		const i = current ? current.msgs.indexOf(msg) : -1;
 		if (i >= 0 && ART && ART.cid === current.id && ART.i === i) refreshArt(artFor(i));
 	}
-	msg.text = (parsed.notes || (prev ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + testedLine(msg.tested) + askedNote
+	msg.text = (parsed.notes || (prev ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + askedTested(testedLine(msg.tested), askedNote) + askedNote
 		+ (msg.lighter ? "\n\n*Built thinking a little less than the builder's most, so it finishes within your credits.*" : "");
 	delete msg.lighter;
 }
