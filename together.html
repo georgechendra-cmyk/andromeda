@@ -14242,6 +14242,17 @@ function missingFiles(files) {
 			if (!have.has(f) && !out.some((x) => x.includes("\"" + f + "\""))) out.push(p + " loads \"" + f + "\", but that file was never written, so nothing in it runs. Write " + f + " complete: everything the page needs from it.");
 		}
 	}
+	// (pictures from local files that don't exist: a broken image where the person expects one)
+	for (const [p, c] of Object.entries(files)) {
+		if (!/\.(html?|css)$/i.test(p)) continue;
+		const re = /\.css$/i.test(p) ? /url\(\s*["']?([^"')#?]+)/gi : /<img[^>]*?\bsrc\s*=\s*["']([^"'#?]+)|url\(\s*["']?([^"')#?]+)/gi;
+		for (const m of String(c).matchAll(re)) {
+			const u = String(m[1] || m[2] || "").trim();
+			if (!u || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(u) || !/\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i.test(u)) continue;
+			const f = u.replace(/^\.?\//, "");
+			if (!have.has(f) && !out.some((x) => x.includes("\"" + f + "\""))) out.push(p + " shows \"" + f + "\", a picture that doesn't exist (nothing outside the code can be loaded), so a broken image shows. Draw it in code (inline SVG or CSS) or leave it out.");
+		}
+	}
 	return out;
 }
 async function heal(files, request, msg, rules, look = true, by = null) {
