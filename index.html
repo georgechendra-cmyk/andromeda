@@ -14889,6 +14889,22 @@ async function buildApp(text, atts, pick) {
 		}
 	}
 	if (!parsed) throw lastErr || new Error("No model could build that.");
+	// (a file its page loads that it never wrote: the same builder writes just that file, in a reply of its own)
+	if (!prev && !unfinished && by) {
+		const wants = [...new Set(missingFiles(parsed.files).map((x) => (x.match(/loads "([^"]+)"/) || [])[1]).filter(Boolean))].slice(0, 3);
+		for (const want of wants) {
+			msg.status = shortName(by) + " is writing " + want + ", which its first reply left out";
+			updateLast();
+			try {
+				const r = await askFirst([by, ...cands.filter((m) => m.id !== by.id)].slice(0, 3), [...asked, { role: "assistant", content: said }, { role: "user", content: "Your page loads " + want + ", but you didn't write it, so nothing in it runs. Write " + want + " now, complete: everything the page needs from it, matching the ids, classes and files you wrote. Only that file, in this format, nothing before or after:\n=== FILE: " + want + " ===\n(full file)" }], msg, undefined, "high");
+				const got = parseFiles(r.out).files || {}, code = got[want] || (Object.keys(got).length === 1 ? Object.values(got)[0] : "");
+				if (String(code).trim().length > 40) {
+					parsed.files[want] = code;
+					msg.used.push({ name: shortName(r.model), desc: "Code: wrote " + want + ", which the first reply left out" });
+				}
+			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+		}
+	}
 	let files = prev ? await applyChange(prev.data.files, parsed, by, asked, said, msg) : Object.assign({}, parsed.files);
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey) };
 	if (unfinished) msg.tested = { ok: false, fixed: 0, rounds: 0, problems: [unfinished + " was cut off before it was finished"], short: true };
