@@ -14055,6 +14055,7 @@ async function findBugs(files, request, msg, by) {
 // running, both at the same time; then ONE fix by the builder does what both found, reading the project and thinking it
 // through once. { changed, files, logic, polished }, or null when it couldn't be done
 async function reviewBoth(files, request, msg, rules, by, look) {
+	let found = [];
 	try {
 		if (creditsMode()) { await refreshMe(); if (me && me.credits < APP_MIN_CREDITS) return null; }
 		msg.status = look ? "A second AI is playing it through while a designer looks at it" : "A second AI is playing it through, looking for bugs";
@@ -14068,13 +14069,14 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		const tells = look ? aiTells(files, request) : [];
 		if (tells.length && !msg.used.some((u) => /^AI-look check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "AI-look check: found " + tells.length + " generic AI " + (tells.length === 1 ? "tell" : "tells") + " in the code, fixed with the rest" });
 		const bugs = bugs0 || [], problems = [...(sized || []).map((t) => "Measured in a real browser: " + t), ...(problems0 || []), ...tells.map((t) => "In the code: " + t)].slice(0, 20);
+		found = bugs;
 		if (bugs.length) learnEv(msg, "A tester playing it found: " + bugs.slice(0, 5).map(String).join("; "));
 		if (problems.length) learnEv(msg, "Looking at it, a designer found: " + problems.slice(0, 4).map(String).join("; "));
 		if (look && (bugs0 || problems0 || tells.length || (sized || []).length)) learnFrom(by, !bugs.length && !problems.length);
 		if (!bugs.length && !problems.length) return { changed: false, files, logic: 0, polished: 0 };
 		const fixers = bestFor("app"), fixer = (by && fixers.find((m) => m.id === by.id)) || fixers[0];
 		const room = await roundCap(fixer, files, "high");
-		if (room.need) return { changed: false, files, logic: 0, polished: 0 };
+		if (room.need) return { changed: false, files, logic: 0, polished: 0, unfixed: bugs };
 		msg.status = "Fixing what they found (" + [bugs.length && bugs.length + (bugs.length === 1 ? " bug" : " bugs"), problems.length && problems.length + " about how it looks"].filter(Boolean).join(", ") + ")";
 		updateLast();
 		const code = Object.entries(files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
@@ -14085,7 +14087,7 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 			"\n\nFix all of it properly in one go, keeping every feature and everything that already works. " + CHANGE_FORMAT + " (In NOTES, one line per thing fixed.)" }];
 		const r = await askFirst([fixer, ...fixers.filter((m) => m !== fixer)].slice(0, 3), ask, msg, undefined, room.cap);
 		const p = parseFiles(r.out);
-		if (cutShort(p, msg.cut) || !changed(p)) { delete msg.cut; return { changed: false, files, logic: 0, polished: 0 }; }
+		if (cutShort(p, msg.cut) || !changed(p)) { delete msg.cut; return { changed: false, files, logic: 0, polished: 0, unfixed: bugs }; }
 		delete msg.cut;
 		const next = await applyChange(files, p, r.model, ask, r.out, msg);
 		if (problems.length && !msg.used.some((u) => u.name === shortName(r.model) && /^Polish/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Polish: fixed what the designer saw" });
@@ -14093,7 +14095,8 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 	} catch (e) {
 		delete msg.cut;
 		if (e.name === "AbortError" || e.status === 401) throw e;
-		return null;
+		// (the fix couldn't be made: what the tester found is still said, never "runs clean")
+		return found.length ? { changed: false, files, logic: 0, polished: 0, unfixed: found } : null;
 	}
 }
 async function reviewLogic(files, request, msg, rules, by) {
@@ -14220,6 +14223,21 @@ function routinesFor(text) {
 	}).filter((x) => x.n >= 1).sort((a, b) => b.n - a.n || b.r.at - a.r.at).slice(0, 2);
 	return hits.length ? "How they do this, as they showed you (do it their way, filling in what changes this time and asking for it if you can't tell; read each page before acting, since sites change):\n" + hits.map((x) => "Routine “" + x.r.name + "”" + (x.r.when ? " (" + x.r.when + ")" : "") + ":\n" + x.r.steps).join("\n\n") : "";
 }
+// a file a page loads that was never written (Dec 8: a build wrote index.html and style.css and stopped; its script.js never
+// existed, so nothing ran, and it was handed over as working): found without a model, and given to the fixer
+function missingFiles(files) {
+	const out = [], have = new Set(Object.keys(files).map((p) => p.replace(/^\.?\//, "")));
+	for (const [p, c] of Object.entries(files)) {
+		if (!/\.html?$/i.test(p)) continue;
+		for (const m of String(c).matchAll(/<(?:script[^>]*?\bsrc|link[^>]*?\bhref)\s*=\s*["']([^"'#?]+)/gi)) {
+			const u = m[1].trim();
+			if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(u) || !/\.(m?js|css)$/i.test(u)) continue;
+			const f = u.replace(/^\.?\//, "");
+			if (!have.has(f) && !out.some((x) => x.includes("\"" + f + "\""))) out.push(p + " loads \"" + f + "\", but that file was never written, so nothing in it runs. Write " + f + " complete: everything the page needs from it.");
+		}
+	}
+	return out;
+}
 async function heal(files, request, msg, rules, look = true, by = null) {
 	const fixers = bestFor("app");
 	// (a change the person asked for (look false) is played through too (Dec 7: a change went out unplayed, so one that
@@ -14231,6 +14249,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 		msg.status = round === 1 ? "Testing it" : "Testing the fix";
 		updateLast();
 		const t = await probeApp(files);
+		{ const gone = missingFiles(files); if (gone.length) t.errors = [...gone, ...(t.errors || [])]; }
 		if (!t.errors.length && !t.blank) {
 			// it runs clean: once, the tester plays it through and (look) the designer looks at it, at the same time, and one fix
 			// does what both found; that's run again
@@ -14238,6 +14257,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 				reviewed = true;
 				const rb = await reviewBoth(files, request, msg, rules, by, look);
 				if (rb && rb.changed) { files = rb.files; logic = rb.logic; polished = rb.polished; continue; }
+				if (rb && rb.unfixed && rb.unfixed.length) { learnEv(msg, "The fix for what the tester found didn't finish"); msg.tested = { ok: false, unfixed: true, fixed, rounds: round - 1, problems: rb.unfixed.map((x) => String(x).slice(0, 220)) }; return files; }
 			}
 			msg.tested = { ok: true, fixed, rounds: round - 1, polished, logic };
 			return files;
@@ -14286,6 +14306,7 @@ function testedLine(t) {
 	if (!t) return "";
 	const looked = (t.deep && !t.deep.rounds && t.deep.busy ? " Deep work couldn't start: the models it runs on were busy. Say \"keep improving it\" in a few minutes." : "") + (t.deep && t.deep.rounds ? " Then deep work: " + t.deep.rounds + " round" + (t.deep.rounds === 1 ? "" : "s") + " of a critic from another lab playing it and naming what would make it much better, and " + t.deep.upgrades + " improvement" + (t.deep.upgrades === 1 ? "" : "s") + " built and tested" + (t.deep.short ? " (it stopped there: the credits ran low)" : t.deep.busy ? " (it stopped there: the models it runs on got busy)" : "") + "." : "") + (t.logic ? " A second AI played it through and fixed " + t.logic + (t.logic === 1 ? " bug" : " bugs") + " in how it works." : "") + (t.polished ? " Then looked at like a designer would, and " + t.polished + " thing" + (t.polished === 1 ? "" : "s") + " about how it looks fixed." : "");
 	if (t.ok) return t.fixed ? "\n\n*Tested in the browser: found and fixed " + t.fixed + " problem" + (t.fixed === 1 ? "" : "s") + ", and it now runs clean." + looked + "*" : "\n\n*Tested in the browser: it runs clean." + looked + "*";
+	if (t.unfixed) return "\n\n*Tested and played through in the browser: a tester found problems, and the fix didn't finish in time: " + t.problems.slice(0, 3).join("; ") + ". Say \"fix it\" and they'll be fixed.*";
 	if (t.short) return "\n\n*Tested in the browser: it still has problems (" + t.problems.slice(0, 3).join("; ") + "), and there weren't enough credits left to fix them. Get more credits, then say \"fix it\".*";
 	return "\n\n*Tested in the browser: still has problems after " + t.rounds + " fix round" + (t.rounds === 1 ? "" : "s") + ": " + t.problems.slice(0, 3).join("; ") + ". Tell me what you see and I'll fix it.*";
 }
@@ -14612,7 +14633,12 @@ async function askFirst(cands, messages, msg, onText, cap, more) {
 	// (long work: a model whose parts came back empty lately is asked only when nothing else is left)
 	const dry = (m) => LONG_RUN && CANT_FINISH.has(m.id) && partsDry(m.id);
 	if (cands.some((m) => !dry(m))) cands = [...cands.filter((m) => !dry(m)), ...cands.filter(dry)];
+	// (one cut by the gateway on long work takes its lab out of the rest of this ask: Dec 8 a fix waited 125 s on Sonnet 5.5,
+	// then 125 s more on Sonnet 5, the same cut)
+	const cutLabs = new Set();
 	for (const m of cands) {
+		if (cutLabs.has(provider(m.id))) continue;
+		const t0 = Date.now();
 		try {
 			const out = await stream(m.id, messages, onText || (() => {}), busy.signal, { ...(cap && speed() !== "max" ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", cap, m.id)) : effortExtra(m.id)), ...(more || {}) }, msg);
 			return { out, model: m };
@@ -14620,6 +14646,7 @@ async function askFirst(cands, messages, msg, onText, cap, more) {
 			if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 			lastErr = e;
 			if (e.status === 429) await sleep(1200);
+			if (!e.said && (e.status === 524 || Date.now() - t0 >= 80e3)) cutLabs.add(provider(m.id));
 		}
 	}
 	throw lastErr || new Error("No model answered");
