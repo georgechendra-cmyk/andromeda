@@ -2003,7 +2003,9 @@ async function tooSlow(env, model, effort) {
 // The models the gateway cuts off on long work (a whole app) even thinking little, kept for a few days (it may change):
 // the site gives long work to another model first
 let CANT = { at: 0, map: {} };
-const CANT_DAYS = 3;
+// (two weeks: Dec 11, Sonnet 5.5 was handed four game builds in five days, each one cut off or empty, 2 to 6 minutes and up
+// to $0.17 lost every time, because three days had passed since it was last found out)
+const CANT_DAYS = 14;
 async function cantMap(env) {
 	if (Date.now() - CANT.at < 300e3 && Date.now() >= CANT.at) return CANT.map;
 	try { const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'cant-finish'").first(); CANT = { at: Date.now(), map: row ? JSON.parse(row.v) || {} : {} }; }
@@ -2384,6 +2386,9 @@ async function chat(req, env, ctx, user) {
 		} finally {
 			// cut off before a word came, after a long wait: too slow at this level (unless it was the person who went away)
 			if (!gone && !outChars && !used() && now() - started >= 80e3) await tooSlow(env, b.model, effort);
+			// (or it ended with not one word after half a minute or more on long work, no tools asked for: billed for its
+			// thinking and nothing written. Dec 11: Sonnet 5.5 and 5 did this to three game builds and a tester, $0.08 each)
+			else if (!gone && !outChars && used() && !(Array.isArray(b.tools) && b.tools.length) && inTokens > 4000 && now() - started >= 30e3) await tooSlow(env, b.model, effort);
 			// (the person stopped it, or went away, while the model was still thinking: the gateway took the request and bills
 			// what it read, so that much is charged, like the labs' own APIs. Found Nov 8: a stop before the first word charged
 			// nothing, and the owner paid the input of every one: each Stop, each stalled retry, six at once in a Together run)

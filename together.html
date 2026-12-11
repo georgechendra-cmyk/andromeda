@@ -3929,6 +3929,8 @@ async function conduct(text, atts, tried, only, team) {
 	// bills that long start at its cached price
 	const prompt = "You are Celestin's conductor. Celestin is an AI that makes whatever people ask for, using the best AI model for every part. Read the request and decide for yourself what would truly serve this person, then how Celestin should do it.\n\n"
 		+ "The ways Celestin can deliver:\n" + ways.map(([k, d]) => k + ": " + d).join("\n")
+		+ "\n\nOne thing that a way above makes (a game, an app, a site, a film, a picture) goes to that way, even when it has to be original, researched, marketable or made to go viral: that way invents, researches and designs it itself, in minutes, better than steps with tools. Something that should look good in an ad or sell well is still one thing; act is for real tool work, or for a job of several different pieces they asked for."
+		+ " When they ask for a game and leave its kind open, \"request\" is their whole request plus one fresh, original concept for it (its own name, hook, world and look; never a copy or a version of an existing game) set in a 3D world that Celestin's kit builds at a console-game look, and say which it is: driving, racing, a city, third-person action, a shooter, a heist."
 		+ "\n\nThink for yourself. Nobody listed what people may ask for: if no way does it directly (a rollercoaster in Blender, a song in a style, a mod for a game, a business plan with charts), choose the way that gets them closest to the real thing, and say exactly what you'll deliver in \"how\" (for Blender: a complete Blender Python script that builds it, with how to run it; or a 3D version running right here). Ask yourself what they actually want to end up with.\nThen think like the best human professional for this would, the moment they hear it: where will it be used, who for, and what does that quietly demand that nobody said? (\"a unique animation design for my YouTube channel\": it must be recognisable in one second, even as a small thumbnail; simple enough to repeat on every video and cheap to make again; truly theirs, never a stock style; fitting their channel's topic and audience. \"a website for my café\": opens on a phone, shows the menu, prices, hours, where it is and how to order or book at once. \"a birthday message for my mum\": warm, personal, short enough to read aloud.) Write those in \"needs\": 2 to 6 short, specific lines, the things that decide whether it truly works for them; never generic advice, never what they already said.\nThen plan it the way the smartest user would have asked for it, so nobody needs to know how to ask: a thin request gets the expert version of itself. (\"build me an app\": first the problem it solves, the experience its user should have, and the best existing apps to model it on. \"give me video ideas\", or posts, products, names: first the real, specific, observable pain points of that exact audience, then ideas that each answer one. \"reply to this email\": in their own voice, knowing the whole thread. \"teach me X\": from the best sources, made into things to learn with.) Put those steps in \"how\", never as questions back to them.\n"
 		+ "\nCelestin's expert playbooks, all switched on: pick every one that fits this request (in \"skills\"):\n" + Object.entries(SKILLBOOK).filter(([k]) => skillOn(k)).map(([k, v]) => k + ": " + v[0]).join("\n") + "\n"
 		+ (skills.length ? "\nAlso say how much each of these measured skills matters for the work itself (0 to 1, only the ones that matter):\n" + skills.map((k) => k + ": " + SKILLS[k]).join("\n") + "\n" : "")
@@ -4188,6 +4190,45 @@ function markPartsDry(id) {
 const PART_NEXT = "Your reply above stopped at its length limit. Continue it from the very next character, exactly where it stopped (mid-word or mid-line if that's where it was): no repeating, no note, only the rest.";
 // (a part that starts by repeating the end of the one before: the repeat left out)
 const joinPart = (a, b) => { for (let k = Math.min(300, a.length, b.length); k >= 16; k--) if (a.endsWith(b.slice(0, k))) return a + b.slice(k); return a + b; };
+// How fast each model really was in this session: until its first word, and characters a second after it (the server's
+// week of calls, SPEED, when it hasn't been asked here yet)
+const SPEED_LOCAL = {};
+function noteSpeed(id, t0, first, out) {
+	const n = String(out || "").length, end = Date.now();
+	if (n < 400 || end - first < 1000) return;
+	SPEED_LOCAL[id] = { first: first - t0, cps: (n * 1000) / (end - first) };
+}
+// the minutes a model would take here to write a whole build (about 60,000 characters), from what's measured; 0 = unknown
+function longMinutes(id) {
+	const l = SPEED_LOCAL[id], s = SPEED[id];
+	const first = l ? l.first : s && s.n > 0 ? s.first : 0, cps = l ? l.cps : s && s.tps > 0 ? s.tps * 3.5 : 0;
+	return cps > 0 ? (first + (60000 / cps) * 1000) / 60000 : 0;
+}
+// Long work that thinks for minutes without writing a word (Dec 11: a game's lead on Qwen3.8 Max thought 17 minutes before
+// its first line, 21 minutes and $0.58 in all, while Opus writes a whole build in about 2): stopped at 4 minutes,
+// remembered here for 3 days, and the next model takes it
+const THINK_MAX = 240e3;
+const thinkSlow = (id) => { const t = (store.get("thinkSlow", {}) || {})[id]; return !!t && Date.now() - t < 3 * 864e5; };
+// (the order for long work: the rules' order, except that the gateway's cut-offs, models that thought too long before
+// writing and ones measured to need over 10 minutes for a whole build go behind the ones that finish in good time)
+const longRisk = (id) => (CANT_FINISH.has(id) ? 2 : thinkSlow(id) || longMinutes(id) > 10 ? 1 : 0);
+async function watchedStream(model, messages, onText, signal, extra, acc) {
+	const ac = new AbortController(), stop = () => ac.abort(), t0 = Date.now();
+	if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener("abort", stop, { once: true }); }
+	let wrote = false, slow = false;
+	const tick = setInterval(() => { if (!wrote && navigator.onLine !== false && Date.now() - t0 > THINK_MAX) { slow = true; ac.abort(); } }, 5000);
+	try { return await stream(model, messages, (t) => { if (t) wrote = true; if (onText) onText(t); }, ac.signal, extra, acc); }
+	catch (e) {
+		if (slow && !(signal && signal.aborted)) {
+			const m = store.get("thinkSlow", {}) || {};
+			m[model] = Date.now();
+			store.set("thinkSlow", m);
+			throw Object.assign(new Error("It thought for 4 minutes without writing a line: the next model takes it"), { status: 504, slow: true });
+		}
+		throw e;
+	}
+	finally { clearInterval(tick); if (signal) signal.removeEventListener("abort", stop); }
+}
 async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 	extra = slowCap(model, extra);
 	// (never Claude: its thinking can't be switched off, so a part is spent thinking and writes nothing, 5 of 5 through Flaz)
@@ -4205,7 +4246,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 	// (what came before the connection dropped: kept, shown, and the same model asked to carry on from there)
 	// (resumes: at most 20 pick-ups in one answer, so a connection that always breaks part way can't go on forever)
 	let sofar = "", ask = messages, net = 0, since = 0, resumes = 0;
-	const say = typeof onText === "function" ? onText : () => {}, show = (t) => say(sofar + t);
+	let firstAt = 0;
+	const say = typeof onText === "function" ? onText : () => {}, show = (t) => { if (!firstAt && t) firstAt = Date.now(); say(sofar + t); };
 	for (let tries = 0; ; tries++) {
 		const t0 = Date.now(), think0 = acc ? acc.think : undefined;
 		try {
@@ -4232,6 +4274,7 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 				tries--;
 				continue;
 			}
+			if (firstAt > t0) noteSpeed(model, t0, firstAt, out);
 			return joinPart(sofar, out);
 		}
 		catch (e) {
@@ -11973,6 +12016,14 @@ async function serve(text, atts, tool, o = {}) {
 	if (PROFILE && o.check) PROFILE.check = true;
 	// (a team's piece the Reviewer checks at the end anyway: no check of its own, unless it's code, run and fixed as it's made)
 	if (PROFILE && o.check === false && PROFILE.kind !== "code" && speed() !== "max") PROFILE.check = false;
+	// (a new app's checklist needs only their words: it's read now, while the references, the research and the look are
+	// worked out, instead of after them)
+	EARLY_ASKED = null;
+	if (plan && plan.way === "app" && !plan.edit && !LANE && !(PROJECT && !PROJECT.asleep)) {
+		const tmp = {}, w = wholeRequest(plan, text);
+		EARLY_ASKED = { text: w, tmp, p: askedList(w, tmp, "") };
+		EARLY_ASKED.p.catch(() => {});
+	}
 	// a named reference to match: looked up first
 	REF_WATCH = null; REF_NOTE = "";
 	if (plan && plan.refs && plan.refs.length && !LANE) useRefs(plan, text, await studyRefs(plan, text, atts));
@@ -12464,6 +12515,8 @@ async function skillRecord(tags) {
 // picture's marks, a team checker's verdict, whether code ran) teach its routing: the model that made it held up, or didn't,
 // on exactly this kind of work. Nothing waits on anyone saying anything: every task's routing gets better by itself
 var CRAFT_TAG = "";
+// (a new app's checklist, being read while the research and the look are worked out: { text, tmp, p })
+var EARLY_ASKED = null;
 const routeTags = () => [...new Set([...((PROFILE && PROFILE.tags) || []).filter((t) => !/^k-/.test(t) && t !== CRAFT_TAG).slice(0, 4), ...(CRAFT_TAG ? [CRAFT_TAG] : []), ...(PROFILE && PROFILE.kind ? ["k-" + PROFILE.kind] : [])])].slice(0, 6);
 function learnFrom(model, ok) {
 	const id = model && (model.id || model);
@@ -13047,7 +13100,7 @@ const ART_ANIMS = "static, idle, walk, sprint, sit, drive, die, pick-up, emote-y
 // the game itself, so it's far shorter (cheaper) and starts from a world that already looks and plays right
 // (the kit's version in its address: the site caches assets for 30 days, so a new kit reaches every new build at once;
 // raised with each change to ckdev/ck-src.js)
-const KIT_V = "20261211";
+const KIT_V = "20261211b";
 const KIT_NOTE = "  • Celestin Kit 3D, for any 3D game with a world (driving, open world, city, shooter, racing, third person, heists, cops): <script src=\"" + THREE_SRC + "\"><\/script><script src=\"" + ART_BASE + "lib/ck.js?v=" + KIT_V + "\"><\/script> (it already includes GLTFLoader, SkeletonUtils, bloom and FXAA: don't load those again). It does the hard parts, tested: the sky, sun, shadows and post-processing; a whole city with traffic and people; car physics that feel right; walking, aiming and shooting; explosions; sound; touch controls; a minimap. Your code is the game itself (its goal, missions, rules, enemies, progress, score, HUD): never rewrite what the kit already does. API (await the async ones):\n" +
 	"    const game = await CK.start({ sky: \"sunset\" | \"day\" | \"night\" }) -> game.scene, game.camera, game.renderer, game.onUpdate((dt, t) => ...), game.paused, game.time, game.onDeath = (person, why, by) => ..., game.onExplode = (car) => ..., game.onCrash = (a, b, speed) => ...;\n" +
 	"    const city = await CK.city({ blocks: 6 (4-9), traffic: 14, people: 28, parked: 12, style: \"mixed\" | \"downtown\" | \"suburb\", seed }) -> roads, towers, shops and houses, street lamps, parked cars, traffic that follows the lanes, pedestrians who walk and flee; city.addCar(null, { mode: \"ai\" | \"parked\" | \"chase\", min, max }) (chase: a police car with its siren on that hunts the player), city.lanePoint(x, z, min, max) -> { x, z, heading }, city.walkPoint(x, z, min, max), city.X(i) a tile's centre, city.tile, city.size;\n" +
@@ -13055,6 +13108,7 @@ const KIT_NOTE = "  • Celestin Kit 3D, for any 3D game with a world (driving, 
 	"    cars: const v = await CK.car(\"police\", { x, z, heading, mode: \"parked\" }) (any car-kit name); v.hp, v.speed, v.alive, v.explode(), v.siren = true, v.mode = \"ai\" with v.ai = CK.chaseAI(() => me.car || me) to chase; people: await CK.person(\"character-c\", { x, z, hp }) with p.brain = (p, dt) => ... (or city.walker); cars and people have hurt(damage), alive, onDie;\n" +
 	"    CK.shoot(fromVector3, dirVector3, { damage, spread, by }) for enemies' shots (tracer, flash, sound, hits); CK.blast(at, radius, damage); CK.fx.explode(at), CK.fx.sparks(at); CK.shake(amount); CK.sound.shot / boom / crash / horn / pickup(at); CK.minimap() for a round minimap; CK.prompt(text) for one short hint; CK.key(code), CK.tap(code) for your own keys.\n" +
 	"    racing (any driving or racing game): const v = await CK.drive(\"sedan-sports\", { look, parts, tune, tough: true }) puts the player in a car on a lane; every car then has a gearbox (v.gear, v.rpm; v.manual = true shifts with X and Z), throttle oversteer held in a drift by counter-steering (v.slip is the drift angle), brakes that turn the nose in, downforce; C changes the camera (chase, far, roof, bumper). CK.tune(v, { parts: { engine, turbo, tyres, brakes, weight, gearbox, aero: 0 to 3 }, tune: { gearing, balance, brakeBias, steering, springs, downforce, height: -1 to 1 } }) -> { pi, cls (D C B A S X), kmh, zero (0-100 in s), bars }; CK.paint(v, { color, finish: \"gloss\" | \"metallic\" | \"pearl\" | \"satin\" | \"matte\" | \"chrome\", rims, glow (underglow), smoke (tyre smoke), spoiler }) repaints on clear-coated paint. const gar = CK.garage({ cars: [{ model, name, price }], money, accent, title, onDrive }) is a whole garage (G opens it: buy and pick cars, paint, wheels, upgrades with prices, tuning sliders, class rating and stats, all saved); await gar.spawn() drives the chosen car, gar.add(credits) pays. CK.dash({ accent, mph }) a rev counter with speed and gear; CK.skills({ accent, onBank: (pts) => gar.add(pts) }) drift, near-miss and speed chains with a multiplier, lost in a crash; CK.rewind({ seconds: 10 }) hold R to rewind; CK.events([{ type: \"circuit\" | \"sprint\" | \"drift\" | \"speed\", name, laps, rivals, prize }], { accent, onResult: (e, res) => ... }) glowing event markers across the city (drive in, Enter starts) and speed traps; await CK.race({ type, laps, rivals, prize, name, accent }) runs one now (countdown, rivals on the racing line, checkpoints, a driving line on the road that turns red where to brake, positions, laps, results) -> { place, time, prize, list }. Name the cars and events yourself; with these, the game's own code is its world, story and progression.\n" +
+	"    the game around it, done and tested (use these; never write your own title screen, pause menu, mission system, banners or saving): await CK.title({ name, kicker, tagline, accent, play: \"Play\", menu: [{ label, onClick }] }) shows the game's title over the live world with the camera circling the city, and resolves when they press Play or Enter (call it after CK.city, before the player gets a car); CK.pause({ accent, controls: \"its keys in one line\", menu: [{ label, onClick }], onRestart }) gives Esc/P a pause menu with sound, picture quality and restart, saved; const story = CK.missions([{ name, brief, reward: 1500, steps: [{ type: \"drive\" | \"walk\" | \"goto\", text, min: 80, max: 300 (metres away on the roads, or x, z), radius, time: 60 }, { type: \"collect\", n: 5, spread: 200, text }, { type: \"survive\", seconds: 45, text }, { type: \"race\", kind: \"circuit\" | \"sprint\" | \"drift\", laps, rivals, win: true }, { type: \"custom\", text, check: (step, seconds) => true when done }], onDone, onFail }], { accent, auto: false, onReward: (reward, mission) => ..., onAllDone }) runs them in order like a story: the next one waits at a glowing beacon on the map (Enter starts it; auto: true starts each by itself), with the objective, distance and timer in one line at the top, Mission passed and failed banners with sound, the reward, retries and saved progress; any step also takes fail: (step, seconds) => a reason it's lost, onStart, onDone and say (a note as it starts); story.pass(), story.next(), story.fail(reason), story.current, story.start(i) from the game's own code (spawn the enemies or cops a step needs in its onStart); CK.banner(title, sub, { accent, fail }) a big centred moment; CK.notify(text) a small note in the corner; CK.keep(key) / CK.keep(key, value) saves anything (money, unlocks, best times); CK.beacon(x, z, colour) a glowing marker.\n" +
 	"    While it's played the screen stays clear: a small corner HUD (health, ammo, money, wanted stars) and a mission as one short line, never panels over the world.\n";
 const ART_NOTE = "\n- Celestin's art kit, free (CC0) and loaded straight from " + ART_BASE + " (use it whenever it fits; a 3D world in flat colours or plain boxes only looks like a prototype):\n" + KIT_NOTE +
 	"  • 3D models (glTF): load three.js, then <script src=\"" + ART_BASE + "lib/GLTFLoader.js\"><\/script> and <script src=\"" + ART_BASE + "lib/SkeletonUtils.js\"><\/script>; new THREE.GLTFLoader().load('" + ART_BASE + "3d/<pack>/<name>.glb', (g) => ...). Load each file once and clone it for every copy (THREE.SkeletonUtils.clone(g.scene) for characters). Measure each with new THREE.Box3().setFromObject(g.scene) and scale it to real size (a person 1.8 m, a car about 4.5 m long, a road tile 8-10 m, a building to its storeys), and set castShadow/receiveShadow on its meshes. Characters (blocky-characters) carry these animations: " + ART_ANIMS + ": play them with an AnimationMixer per character (mixer.clipAction(THREE.AnimationClip.findByName(g.animations, 'walk')).play()), crossfade when the state changes, mixer.update(dt) every frame. The packs: " + Object.entries(ART_3D).map(([k, v]) => k + " (" + v.join(" ") + ")").join("; ") + ".\n" +
@@ -14769,6 +14823,9 @@ async function askFirst(cands, messages, msg, onText, cap, more, track) {
 	// (long work: a model whose parts came back empty lately is asked only when nothing else is left)
 	const dry = (m) => LONG_RUN && CANT_FINISH.has(m.id) && partsDry(m.id);
 	if (cands.some((m) => !dry(m))) cands = [...cands.filter((m) => !dry(m)), ...cands.filter(dry)];
+	// (and on long work, any model the gateway cuts off or that sends back nothing goes behind the ones that answer: Dec 11 a
+	// tester on Sonnet 5.5 thought 44 s and wrote nothing, $0.08, before GPT-5.4 tested it in 15 s)
+	if (LONG_RUN) cands = [...cands.filter((m) => !CANT_FINISH.has(m.id)), ...cands.filter((m) => CANT_FINISH.has(m.id))];
 	// (one cut by the gateway on long work takes its lab out of the rest of this ask: Dec 8 a fix waited 125 s on Sonnet 5.5,
 	// then 125 s more on Sonnet 5, the same cut)
 	const cutLabs = new Set();
@@ -14832,11 +14889,13 @@ const bigBuild = (text) => !kitGame(text) && (!!(PROFILE && PROFILE.level === "h
 async function teamBuild(text, ask, rules, msg, cands, effOf) {
 	// (the lead: the best builder, or the next when its reply is cut off or fails; finished = it reached its parts list)
 	let lead = null, out = "", at = -1, core = null;
-	for (const m of cands.slice(0, 2)) {
+	const leadCut = new Set();
+	for (const m of cands.filter((x) => !leadCut.has(provider(x.id))).slice(0, 3)) {
+		if (leadCut.has(provider(m.id))) continue;
 		msg.status = "The lead is planning it and writing the core";
 		updateLast();
-		try { out = await stream(m.id, [sys(rules), { role: "user", content: ask + "\n\n" + TEAM_LEAD }], (t) => { msg.status = "The lead is writing the core (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, effOf(m), msg); }
-		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; continue; }
+		try { out = await watchedStream(m.id, [sys(rules), { role: "user", content: ask + "\n\n" + TEAM_LEAD }], (t) => { msg.status = "The lead is writing the core (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, effOf(m), msg); }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; if (e.empty && LONG_RUN) CANT_FINISH.add(m.id); if (CANT_FINISH.has(m.id)) leadCut.add(provider(m.id)); continue; }
 		at = out.search(/^===\s*PARTS\s*===/m);
 		const c = parseFiles(at >= 0 ? out.slice(0, at) : out);
 		if (c.files && c.files["index.html"] && (at >= 0 || /^===\s*NOTES\s*===/m.test(out))) { lead = m; core = c; break; }
@@ -14858,7 +14917,7 @@ async function teamBuild(text, ask, rules, msg, cands, effOf) {
 		for (const m of cands.slice(0, 3)) {
 			try {
 				// (finished = it reached its NOTES: a reply cut off part way is never used; parts run at once, so no shared flag)
-				const said = await stream(m.id, job, () => {}, busy.signal, effOf(m), msg);
+				const said = await watchedStream(m.id, job, () => {}, busy.signal, effOf(m), msg);
 				const code = /^===\s*NOTES\s*===/m.test(said) && (parseFiles(said).files || {})[p.file];
 				if (code) return { ...p, code, model: m };
 			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
@@ -14933,7 +14992,10 @@ async function buildApp(text, atts, pick) {
 	const source = sourceOf(atts, 30000);
 	// (what they asked for, item by item, before it's built: the builder, every fixer and the tester work from it)
 	const notDoneBefore = prev && Array.isArray(prev.data.notDone) && prev.data.notDone.length ? prev.data.notDone : null;
-	await askedList(notDoneBefore ? text + "\n\n(Still not done from what they asked before, checked in the code: " + notDoneBefore.join("; ") + ")" : text, msg, asks.length ? "What they asked for before, in order:\n- " + asks.join("\n- ") : "").catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
+	const early = EARLY_ASKED && !notDoneBefore && !asks.length && EARLY_ASKED.text === text ? EARLY_ASKED : null;
+	EARLY_ASKED = null;
+	if (early && (await early.p.catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; })) && ASKED.get(early.tmp)) ASKED.set(msg, ASKED.get(early.tmp));
+	else await askedList(notDoneBefore ? text + "\n\n(Still not done from what they asked before, checked in the code: " + notDoneBefore.join("; ") + ")" : text, msg, asks.length ? "What they asked for before, in order:\n- " + asks.join("\n- ") : "").catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
 	// (its backend: one key for its whole life, kept through every change; signed out, an app has none)
 	let appKey = prev ? String(prev.data.appKey || "") : "";
 	if (!appKey && creditsMode() && account) { try { appKey = String((await api("/api/apps", { method: "POST", body: JSON.stringify({ title: pick.title || text.slice(0, 60) }) })).key || ""); } catch {} }
@@ -14996,6 +15058,8 @@ async function buildApp(text, atts, pick) {
 	const asked = [sys(rules), { role: "user", content: withPics(ask, pics) }];
 	// (the models that have written this in parts: one cut off writing it whole gets one go in parts first)
 	const parted = new Set();
+	// (long work goes first to the models that finish it in good time, in the rules' order: see longRisk)
+	cands.sort((a, b) => longRisk(a.id) - longRisk(b.id));
 	// (a big new build: built by a team when it can be; otherwise, as before, by one builder)
 	if (!prev && !pics.length && cands.length && bigBuild(text)) {
 		try { const t = await teamBuild(text, ask, rules, msg, cands, (m) => (buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id))); if (t) { parsed = t.parsed; by = t.by; } }
@@ -15003,7 +15067,7 @@ async function buildApp(text, atts, pick) {
 	}
 	// (models the gateway is known to cut on long work go last, not in parts: parts wrote nothing 4 times of 4; one cut
 	// here leaves its whole lab out of this build, since the gateway cuts that lab's long replies alike)
-	cands.sort((a, b) => (CANT_FINISH.has(a.id) ? 1 : 0) - (CANT_FINISH.has(b.id) ? 1 : 0));
+	cands.sort((a, b) => longRisk(a.id) - longRisk(b.id));
 	const cutLabs = new Set();
 	for (let k = 0; !parsed && k < cands.length; k++) {
 		const m = cands[k];
@@ -15014,7 +15078,7 @@ async function buildApp(text, atts, pick) {
 			msg.cut = false;
 			// (thinking less than this mode's most only because of the balance: said so)
 			const lighter = !!buildCap && buildCap !== autoCap && capEffort(EFFORT.get(m.id) || "", buildCap, m.id) !== (autoCap ? capEffort(EFFORT.get(m.id) || "", autoCap, m.id) : EFFORT.get(m.id) || "");
-			const out = await stream(m.id, asked, (t) => { msg.status = (prev ? "Editing the project" : "Writing the code") + " (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; live(t); updateLast(); }, busy.signal, buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id), msg);
+			const out = await watchedStream(m.id, asked, (t) => { msg.status = (prev ? "Editing the project" : "Writing the code") + " (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; live(t); updateLast(); }, busy.signal, buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id), msg);
 			msg.lighter = lighter;
 			parsed = parseFiles(out);
 			// stopped early: the file it was writing is left out (not run half-written), and the person is told
@@ -15030,6 +15094,8 @@ async function buildApp(text, atts, pick) {
 			if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 			lastErr = e;
 			if (e.status === 429) await sleep(1200);
+			// (nothing written at all after thinking: it can't do long work through the gateway, like a cut-off)
+			if (e.empty && LONG_RUN) CANT_FINISH.add(m.id);
 			// cut off writing it whole (the gateway's limit): the same model again, in parts
 			if (CANT_FINISH.has(m.id)) cutLabs.add(provider(m.id));
 			// (said so, as the next one starts)
