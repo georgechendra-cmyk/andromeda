@@ -12151,8 +12151,8 @@ const CHECK = {
 // month passes and it gets one more try (Dec 11: three days by the clock put a measured slow checker first again)
 const CHECK_SLOW_DAYS = 30;
 function checkSlow() {
-	// (measured in real runs: MiMo v2.6 Pro Dec 6 + 7, GLM 5.3 Dec 7)
-	const seen = Date.parse("2026-12-07T12:00:00Z"), m = { "xiaomi/mimo-v2.6-pro": seen, "z-ai/glm-5.3": seen, ...store.get("checkSlow", {}) }, t = Date.now();
+	// (measured in real runs: MiMo v2.6 Pro Dec 6 + 7, GLM 5.3 Dec 7, Qwen3.8 Max Dec 11)
+	const seen = Date.parse("2026-12-07T12:00:00Z"), m = { "xiaomi/mimo-v2.6-pro": seen, "z-ai/glm-5.3": seen, "qwen/qwen3.8-max-0902": Date.parse("2026-12-11T12:00:00Z"), ...store.get("checkSlow", {}) }, t = Date.now();
 	for (const k in m) if (!(t - m[k] < CHECK_SLOW_DAYS * 864e5)) delete m[k];
 	return m;
 }
@@ -12162,8 +12162,8 @@ function checkInTime(m, p, ms, track) {
 	p.catch(() => {});
 	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && (track && track.id || m)) noteCheckSlow(track && track.id || m.id); else if (r && r.model && r.model.id && checkSlow()[r.model.id]) noteCheckFast(r.model.id); return r; });
 }
-function checkersFor(task, writerLab) { const s = checkSlow(), a = checkersFor0(task, writerLab); return [...a.filter((m) => !s[m.id]), ...a.filter((m) => s[m.id])]; }
-function checkersFor0(task, writerLab) {
+function checkersFor(task, writerLab) { const s = checkSlow(), a = checkersFor0(task, writerLab, s); return [...a.filter((m) => !s[m.id]), ...a.filter((m) => s[m.id])]; }
+function checkersFor0(task, writerLab, slow) {
 	// measured: the best at this exact work from each of the other labs, best first (on Free, the best under its price
 	// cap: a tester reads the whole project, about 12k tokens, and writes a short report)
 	// The 54/46 and 1.8x rules here too: of the other labs, the cheapest level with the best checker, or fair (found Nov 7:
@@ -12177,7 +12177,8 @@ function checkersFor0(task, writerLab) {
 			if (labs.has(p)) continue;
 			labs.add(p);
 			out.push(x.m);
-			if (out.length >= 3) break;
+			// (three that answer in time; one measured too slow doesn't count toward them)
+			if (out.filter((m) => !(slow && slow[m.id])).length >= 3 || out.length >= 6) break;
 		}
 		if (out.length) return out;
 	}
