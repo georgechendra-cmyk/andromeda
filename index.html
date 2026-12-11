@@ -4188,7 +4188,8 @@ const PART_NEXT = "Your reply above stopped at its length limit. Continue it fro
 const joinPart = (a, b) => { for (let k = Math.min(300, a.length, b.length); k >= 16; k--) if (a.endsWith(b.slice(0, k))) return a + b.slice(k); return a + b; };
 async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 	extra = slowCap(model, extra);
-	const parts = LONG_RUN && CANT_FINISH.has(model) && !(Number(extra.max_tokens) > 0 && Number(extra.max_tokens) <= PART_TOK);
+	// (never Claude: its thinking can't be switched off, so a part is spent thinking and writes nothing, 5 of 5 through Flaz)
+	const parts = LONG_RUN && CANT_FINISH.has(model) && !/^anthropic\//.test(model) && !(Number(extra.max_tokens) > 0 && Number(extra.max_tokens) <= PART_TOK);
 	if (parts) {
 		extra = { ...extra, chunk: PART_TOK };
 		// (no thinking in parts: a part's whole length, thinking included, has to finish inside the gateway's two minutes;
@@ -14071,7 +14072,7 @@ const playOut = (r) => {
 	if (v === "false") return { ok: false, saw: "" };
 	let j = null;
 	try { j = parseJSON(v); } catch (e) {}
-	if (j && typeof j === "object" && "ok" in j) return { ok: !!j.ok, saw: String(j.saw || "").slice(0, 200) };
+	if (j && typeof j === "object" && "ok" in j) return { ok: !!j.ok, saw: (j.saw && typeof j.saw === "object" ? JSON.stringify(j.saw) : String(j.saw || "")).slice(0, 200) };
 	return { ok: null, saw: v.slice(0, 200) };
 };
 async function playAsked(files, msg, p) {
@@ -14098,6 +14099,8 @@ async function playAsked(files, msg, p) {
 		p.asked = [...p.asked.filter((y) => !(y && Number(y.n) === x.n)), v];
 	}
 	a.played = played;
+	if (!played && outs.length && !msg.used.some((u) => /^Play check of what you asked/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check of what you asked: " + outs.length + (outs.length === 1 ? " play" : " plays") + " written, none gave a clear answer (" + String(outs[0].o.saw || "no answer").slice(0, 120) + ")" });
+	if (played) msg.used = msg.used.filter((u) => !/^Play check of what you asked: \d+ plays? written, none/.test(u.desc));
 	if (played && !msg.used.some((u) => /^Play check of what you asked/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check of what you asked: played " + played + (played === 1 ? " thing" : " things") + " for real; " + worked + " worked" });
 	if (played) learnEv(msg, "Playing what they asked for: " + worked + " of " + played + " worked");
 	return played;
@@ -14148,7 +14151,7 @@ async function findBugs(files, request, msg, by) {
 	if (!testers.length) { const d = await withDead([]); return d.length ? d : null; }
 	const trk = {};
 	const look = await checkInTime(testers[0], askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
-			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself; a character, message or label that says one thing while what happens is another (a character says it will stop or follow and doesn't, 'You win' while play goes on, a hint naming a key that does something else); a control that answers late or the wrong way. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium", undefined, trk), 140e3, trk);
+			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself; a character, message or label that says one thing while what happens is another (a character says it will stop or follow and doesn't, 'You win' while play goes on, a hint naming a key that does something else); a control that answers late or the wrong way. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]" + (ASKED.get(msg) ? ", \"asked\": [...], \"plays\": [...] (both explained below; a play for every item that can be checked by using it)" : "") + "}\nAn empty bugs list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium", undefined, trk), 140e3, trk);
 	// (no answer in time: what the browser checks found still counts)
 	if (!look) { const d = await withDead([]); return d.length ? d : null; }
 	const said = parseJSON(look.out) || {};
