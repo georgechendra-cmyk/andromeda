@@ -6645,7 +6645,13 @@ async function runAgent(text, atts) {
 	const run = { before: new Map() };
 	const msg = { role: "assistant", kind: "agent", text: "", streaming: true, status: "Looking at " + P.name, data: { project: P.name, pkind: P.kind, self: !!P.self, log: [], diffs: [] }, used: [] };
 	// (what they asked for, item by item, made while the engineer starts: the finish tester checks each one)
-	const askedP = String(text || "").trim().length > 15 ? askedList(text, msg).catch(() => null) : Promise.resolve(null);
+	const askedP = (async () => {
+		const before = current.msgs.filter((m) => m.role === "user" && !m.brief && typeof m.text === "string" && m.text.trim()).map((m) => m.text.trim().slice(0, 600)).slice(-7, -1);
+		const nt = await readFirst(["README.md", "AGENTS.md", "CLAUDE.md"]).catch(() => null);
+		const ctx = (P.name ? "The project: " + P.name + "\n" : "") + (nt ? "Its notes (" + nt.name + "):\n" + nt.text.slice(0, 1500) + "\n" : "") + (before.length ? "What they asked for before, in order:\n- " + before.join("\n- ") : "");
+		if (String(text || "").trim().length <= 15 && !nt && !before.length) return null;
+		return askedList(text, msg, ctx.trim());
+	})().catch(() => null);
 	current.msgs.push(msg);
 	updateLast();
 	const paths = projectPaths();
@@ -12135,19 +12141,21 @@ const CHECK = {
 	write: ["openai", "google", "anthropic"],
 	vision: ["google", "openai", "anthropic"],
 };
-// ---- checks that finish in time: a checker that ran out of time goes last for three days (Dec 7: MiMo v2.6 Pro was still
-// writing after 200 s, and 7.8 minutes on Dec 6, so what it found was paid for and thrown away)
-const CHECK_SLOW_DAYS = 3;
+// ---- checks that finish in time: a checker that ran out of time goes last (Dec 7: MiMo v2.6 Pro was still writing after
+// 200 s, and 7.8 minutes on Dec 6, so what it found was paid for and thrown away) until it's seen answering in time, or a
+// month passes and it gets one more try (Dec 11: three days by the clock put a measured slow checker first again)
+const CHECK_SLOW_DAYS = 30;
 function checkSlow() {
 	// (measured in real runs: MiMo v2.6 Pro Dec 6 + 7, GLM 5.3 Dec 7)
 	const seen = Date.parse("2026-12-07T12:00:00Z"), m = { "xiaomi/mimo-v2.6-pro": seen, "z-ai/glm-5.3": seen, ...store.get("checkSlow", {}) }, t = Date.now();
 	for (const k in m) if (!(t - m[k] < CHECK_SLOW_DAYS * 864e5)) delete m[k];
 	return m;
 }
-function noteCheckSlow(id) { const m = checkSlow(); m[id] = Date.now(); store.set("checkSlow", m); }
+function noteCheckSlow(id) { const m = store.get("checkSlow", {}); m[id] = Date.now(); store.set("checkSlow", m); }
+function noteCheckFast(id) { const m = store.get("checkSlow", {}); m[id] = 0; store.set("checkSlow", m); }
 function checkInTime(m, p, ms) {
 	p.catch(() => {});
-	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && m) noteCheckSlow(m.id); return r; });
+	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && m) noteCheckSlow(m.id); else if (r && r.model && r.model.id && checkSlow()[r.model.id]) noteCheckFast(r.model.id); return r; });
 }
 function checkersFor(task, writerLab) { const s = checkSlow(), a = checkersFor0(task, writerLab); return [...a.filter((m) => !s[m.id]), ...a.filter((m) => s[m.id])]; }
 function checkersFor0(task, writerLab) {
@@ -13616,10 +13624,8 @@ function pageDriver(id, steps, shoot, W, H) {
 		send({ end: true, title: document.title, canvas: document.querySelectorAll("canvas,svg").length, text: (document.body ? document.body.innerText : "").trim().slice(0, 3000), errors: errors.slice(0, 20), logs: logs.slice(-20), shot: shot });
 	}, 500); });
 }
-async function drivePage(a, msg, log, pics) {
-	const doc = await projectPreview();
-	if (!doc) return "There's no web page in this project to open here (no index.html, or a framework this preview can't run, like Next.js, Vue, Svelte or Angular: start its dev server on the computer instead).";
-	const steps = (Array.isArray(a.steps) ? a.steps : []).filter((s) => s && typeof s === "object").slice(0, 40);
+// (a page run in a sealed frame, its steps done like a person would: { got: each step's result, end: the page after })
+async function driveRun(doc, steps, a = {}) {
 	const lib = a.look ? await snapLib() : "", [W, H] = a.phone ? [390, 844] : [1280, 800];
 	const id = Math.random().toString(36).slice(2), esc2 = (s) => String(s).replace(/<\/script/gi, "<\\/script");
 	const r = await new Promise((res) => {
@@ -13638,6 +13644,13 @@ async function drivePage(a, msg, log, pics) {
 		f.srcdoc = /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, (x) => x + head) : "<!doctype html>" + head + doc;
 		document.body.appendChild(f);
 	});
+	return r;
+}
+async function drivePage(a, msg, log, pics) {
+	const doc = await projectPreview();
+	if (!doc) return "There's no web page in this project to open here (no index.html, or a framework this preview can't run, like Next.js, Vue, Svelte or Angular: start its dev server on the computer instead).";
+	const steps = (Array.isArray(a.steps) ? a.steps : []).filter((s) => s && typeof s === "object").slice(0, 40);
+	const r = await driveRun(doc, steps, a);
 	const about = doc.includes("<!--celestin:bundled-->") ? "\n\n(This app runs here without its build: Celestin turns its files into the page its dev server would serve, with npm packages from esm.sh at its installed versions and routing starting at \"/\". An error that names one of its files is the app's own." + (PREVIEW_NOTES.length ? " The preview's own limits: " + PREVIEW_NOTES.join("; ") + "." : "") + ")" : "";
 	const lines = steps.map((s, k) => (k + 1) + ". " + s.do + (s.target ? " " + JSON.stringify(s.target) : s.key ? " " + s.key : "") + ": " + (r.got[k] ?? (r.end ? "(not run)" : "(never finished: the page stopped answering here)")));
 	const e = r.end, nErr = e ? (e.errors || []).length : 0;
@@ -13977,8 +13990,8 @@ function securityTells(files) {
 // before it's built; the builder and every fixer work from it, the tester checks each item in the call it already makes,
 // one that's partly there or missing is fixed like a bug, and the answer shows each with how well it's done
 const ASKED = new WeakMap();
-async function askedList(request, msg) {
-	const q = "Someone asked for this to be built:\n" + String(request).slice(0, 4000) + "\n\nList what they asked for, item by item, so each can be checked in the finished work by using it: everything they said (each feature, behaviour, look, piece of content or limit they named), plus only what it can't do its job without (a game can be started, played and lost or won; a form sends). Nothing they didn't ask for: no extras, no nice-to-haves. A request \"like\" something they named: the few core things you DO in that (named plainly, as an original work). 1 to 12 items (a small change is one or two), each short, concrete and checkable. Reply with ONLY JSON: {\"items\": [\"\"]}";
+async function askedList(request, msg, ctx) {
+	const q = (ctx ? "What this is (for your bearings):\n" + String(ctx).slice(0, 3000) + "\n\nThe newest ask, the one being done now:\n" + String(request).slice(0, 4000) : "Someone asked for this to be built:\n" + String(request).slice(0, 4000)) + "\n\nList what they asked for, item by item, so each can be checked in the finished work by using it: everything they said (each feature, behaviour, look, piece of content or limit they named), plus only what it can't do its job without (a game can be started, played and lost or won; a form sends). Nothing they didn't ask for: no extras, no nice-to-haves. A request \"like\" something they named: the few core things you DO in that (named plainly, as an original work). 1 to 12 items (a small change is one or two), each short, concrete and checkable." + ASK_REAL + " Reply with ONLY JSON: {\"items\": [\"\"]}";
 	for (const m of bestFor("spec").slice(0, 2)) {
 		try {
 			const p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) }));
@@ -13988,6 +14001,9 @@ async function askedList(request, msg) {
 	}
 	return null;
 }
+// (an ask that names nothing specific, in whatever words: what the real thing it is or imitates must do, so a plain
+// "fix it" is checked as hard as a long list; never something the real thing doesn't have)
+const ASK_REAL = " When the newest ask names nothing specific (whatever words they use for: fix it, make it better or more fun, make it realistic), the items are what the real thing this is or imitates must do, specific to it and checkable by using it, never something the real thing doesn't have. To fix: the behaviours a person would notice wrong, the big ones and the small ones (its rules as the real thing has them; whatever a character, message or label says matches what then happens, a character who agrees to stop stops; controls answer at once and the right way; nothing gets stuck; every state can be reached and left). To make it better or more fun: the specific moments that make the best-loved versions of this kind of thing fun, each as something that happens in it (the person at the centre of the action, the world reacting to what they did, close calls, comebacks, surprises), in this thing's own terms. To make it realistic: the real thing's measured numbers (how long, how often, how far, how much), each item with its number.";
 const askedFor = (x, msg) => { const a = ASKED.get(msg); return a ? "\n\nWhat they asked for, item by item. When you run it, check each one, and before your VERDICT line list every item on its own line as \"✓ item: how well\", \"◐ item: what's missing\" or \"✗ item: not there\" (any ◐ or ✗ makes it a FAIL):\n" + a.items.map((y, i) => i + 1 + ". " + y).join("\n") : ""; };
 // (it runs without errors, but the checklist found something they asked for not done: said in the same line)
 const ASKED_REST = "it runs without errors, but not everything you asked for is done yet (below). Say \"finish it\" and the rest will be.";
@@ -13997,7 +14013,7 @@ function askedAsk(msg, alone) {
 	const a = ASKED.get(msg);
 	if (!a) return "";
 	const fmt = "\"asked\": [{\"n\": 1, \"state\": \"done\" or \"partly\" or \"missing\", \"how\": \"how well it's done, in a few plain words\"}], one for every item";
-	return "\n\n" + (alone ? "Check" : "Also check") + " each thing they asked for, in the code as it is now (would it be there and work when they use it? \"done\" only when it really is):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") + (alone ? "\n\nReply with ONLY JSON: {" + fmt + "}" : "\nAdd to the same JSON " + fmt + ".");
+	return "\n\n" + (alone ? "Check" : "Also check") + " each thing they asked for, in the code as it is now (would it be there and work when they use it? \"done\" only when it really is):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") + (alone ? "\n\nReply with ONLY JSON: {" + fmt + "}" : "\nAdd to the same JSON " + fmt + "." + PLAY_FMT);
 }
 function askedGot(msg, p, code) {
 	const a = ASKED.get(msg);
@@ -14007,6 +14023,52 @@ function askedGot(msg, p, code) {
 	a.verdict = v;
 	a.code = code;
 	return v.map((r, i) => (r.state === "partly" || r.state === "missing" ? "They asked for \"" + a.items[i] + "\" and it's " + (r.state === "missing" ? "not there" : "only partly there") + (r.how ? " (" + r.how + ")" : "") + ": build it properly so it works when they use it." : "")).filter(Boolean);
+}
+// ---- playing what they asked for (Dec 11; the owner: Celestin finds what's wrong by PLAYING it, the way a person would,
+// not by reading the code): the tester writes, per item, a few steps a person takes and a check run inside the page after
+// them; each is played for real here (free), and what it measured decides that item
+const PLAY_FMT = "\nAnd add \"plays\": for each item that can be checked by using it, what a person would do and a check: {\"n\": 1, \"steps\": [like {\"do\": \"click\", \"target\": \"Play\"}, {\"do\": \"key\", \"key\": \"ArrowLeft\", \"hold\": 300}, {\"do\": \"wait\", \"ms\": 600}, {\"do\": \"type\", \"target\": \"#name\", \"text\": \"Ana\", \"enter\": true}, or {\"do\": \"js\", \"code\": \"window.__a = player.x\"} to note a value to compare later], \"check\": \"the body of a JavaScript function run inside the page after the steps, returning true only if it really worked; read the app's own top-level variables by name, the page's text and elements, or canvas pixels; return {ok: false, saw: 'what it found'} when it didn't\"}. Start it the way a person would first (a start button, a first tap or key). Measure what was asked, exactly (it moved the right way, the score went up by one, the timer counts down), never just that there's no error. Skip only what can't be checked by using it.";
+const playOut = (r) => {
+	const last = r && r.got ? r.got[r.got.length - 1] : undefined;
+	if (!r || !r.end) return { ok: false, saw: "the page froze before the check ran" };
+	if (typeof last !== "string") return { ok: null, saw: "the check didn't run" };
+	const m = /^returned ([\s\S]*)$/.exec(last);
+	if (!m) return { ok: null, saw: last.slice(0, 200) };
+	const v = m[1].trim();
+	if (v === "true") return { ok: true, saw: "" };
+	if (v === "false") return { ok: false, saw: "" };
+	let j = null;
+	try { j = parseJSON(v); } catch (e) {}
+	if (j && typeof j === "object" && "ok" in j) return { ok: !!j.ok, saw: String(j.saw || "").slice(0, 200) };
+	return { ok: null, saw: v.slice(0, 200) };
+};
+async function playAsked(files, msg, p) {
+	const a = ASKED.get(msg);
+	if (!a || !p) return 0;
+	if (Array.isArray(p.plays)) {
+		const fresh = p.plays.filter((x) => x && Number(x.n) >= 1 && Number(x.n) <= a.items.length && Array.isArray(x.steps) && typeof x.check === "string" && x.check.trim()).slice(0, 12)
+			.map((x) => ({ n: Number(x.n), steps: x.steps.filter((s) => s && typeof s === "object" && typeof s.do === "string").slice(0, 20), check: String(x.check).slice(0, 2000) }));
+		if (fresh.length) a.plays = fresh;
+	}
+	if (!a.plays || !a.plays.length) return 0;
+	const doc = appDoc(testable(files));
+	if (!doc) return 0;
+	const outs = [];
+	for (let i = 0; i < a.plays.length; i += 3) outs.push(...(await Promise.all(a.plays.slice(i, i + 3).map(async (x) => ({ x, o: playOut(await driveRun(doc, [...x.steps, { do: "js", code: x.check }], {}).catch(() => null)) })))));
+	if (!Array.isArray(p.asked)) p.asked = [];
+	let played = 0, worked = 0;
+	for (const { x, o } of outs) {
+		if (o.ok === null) continue;
+		played++;
+		if (o.ok) worked++;
+		const did = x.steps.map((s) => s.do + (s.key ? " " + s.key + (s.hold ? " for " + s.hold + " ms" : "") : s.target ? " " + JSON.stringify(s.target).slice(0, 40) : s.ms ? " " + s.ms + " ms" : "")).filter((t) => !/^js\b/.test(t)).join(", ").slice(0, 240);
+		const v = { n: x.n, state: o.ok ? "done" : "missing", how: o.ok ? "played it for real: it works" + (o.saw ? " (" + o.saw + ")" : "") : "played it for real (" + (did || "opened it") + ") and it didn't work" + (o.saw ? ": " + o.saw : "") };
+		p.asked = [...p.asked.filter((y) => !(y && Number(y.n) === x.n)), v];
+	}
+	a.played = played;
+	if (played && !msg.used.some((u) => /^Play check of what you asked/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check of what you asked: played " + played + (played === 1 ? " thing" : " things") + " for real; " + worked + " worked" });
+	if (played) learnEv(msg, "Playing what they asked for: " + worked + " of " + played + " worked");
+	return played;
 }
 // (the list in the answer: the tester's verdict when nothing changed after it, else one check by another lab)
 async function askedCheck(files, msg, by) {
@@ -14021,7 +14083,9 @@ async function askedCheck(files, msg, by) {
 		updateLast();
 		const r = await checkInTime(testers[0], askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium"), 100e3);
 		if (!r) return "";
-		askedGot(msg, parseJSON(r.out), code);
+		const pj = parseJSON(r.out) || {};
+		await playAsked(files, msg, pj).catch(() => 0);
+		askedGot(msg, pj, code);
 		if (!a.verdict) return "";
 		if (!msg.used.some((u) => /^Checklist/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Checklist: checked each thing you asked for in the finished work" });
 	}
@@ -14029,7 +14093,7 @@ async function askedCheck(files, msg, by) {
 	a.notDone = notDone.slice(0, 12);
 	if (notDone.length) learnEv(msg, "At the end, not done of what they asked: " + notDone.slice(0, 5).join("; "));
 	const mark = { done: "✓", partly: "◐", missing: "✗", unknown: "?" }, n = a.verdict.filter((r) => r.state === "done").length;
-	return "\n\n**What you asked for** (" + n + " of " + a.verdict.length + " done, checked in the finished code):\n" + a.verdict.map((r, i) => "- " + mark[r.state] + " " + a.items[i] + (r.how ? ": " + r.how : "")).join("\n");
+	return "\n\n**What you asked for** (" + n + " of " + a.verdict.length + " done" + (a.played ? (a.played >= a.verdict.length ? "; every one played for real" : "; " + a.played + " of them played for real, the rest checked in the code") : ", checked in the finished code") + "):\n" + a.verdict.map((r, i) => "- " + mark[r.state] + " " + a.items[i] + (r.how ? ": " + r.how : "")).join("\n");
 }
 async function findBugs(files, request, msg, by) {
 	// (every control pressed for real, and a canvas played for real, while the tester reads the code)
@@ -14050,10 +14114,13 @@ async function findBugs(files, request, msg, by) {
 	const testers = checkersFor("code", by ? provider(by.id) : "");
 	if (!testers.length) { const d = await withDead([]); return d.length ? d : null; }
 	const look = await checkInTime(testers[0], askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
-			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium"), 140e3);
+			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself; a character, message or label that says one thing while what happens is another (a character says it will stop or follow and doesn't, 'You win' while play goes on, a hint naming a key that does something else); a control that answers late or the wrong way. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium"), 140e3);
 	// (no answer in time: what the browser checks found still counts)
 	if (!look) { const d = await withDead([]); return d.length ? d : null; }
-	const bugs = [...((parseJSON(look.out) || {}).bugs || []).map((x) => String(x).slice(0, 400)).filter((x) => x.trim()).slice(0, 8), ...askedGot(msg, parseJSON(look.out), code)];
+	const said = parseJSON(look.out) || {};
+	// (what they asked for, played for real: what it measured decides each item it covers)
+	await playAsked(files, msg, said).catch(() => 0);
+	const bugs = [...(said.bugs || []).map((x) => String(x).slice(0, 400)).filter((x) => x.trim()).slice(0, 8), ...askedGot(msg, said, code)];
 	if (!msg.used.some((u) => /^Tester/.test(u.desc))) msg.used.push({ name: shortName(look.model), desc: "Tester: played it through, looking for what doesn't work" });
 	return withDead(bugs);
 }
@@ -14070,7 +14137,7 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		// (measured too, at a phone's size and a laptop's, while they look)
 		// (a reviewer that takes more than two and a half minutes is left behind: Nov 22, a tester took six and found nothing)
 		const within = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]);
-		const [bugs0, problems0, sized] = await Promise.all([soft(within(findBugs(files, request, msg, by), 150e3)), look ? soft(within(lookAtApp(files, request, msg), 150e3)) : actionKeys(appDoc(testable(files))).length ? soft(within(lookAtApp(files, request, msg, true), 150e3)) : null, look ? Promise.all([layoutAudit(files), pageAudit(files).catch(() => []), gameAudit(files, request).catch(() => [])]).then(([a, b, c]) => [...a, ...b, ...c]) : []]);
+		const [bugs0, problems0, sized] = await Promise.all([soft(within(findBugs(files, request, msg, by), 240e3)), look ? soft(within(lookAtApp(files, request, msg), 150e3)) : actionKeys(appDoc(testable(files))).length ? soft(within(lookAtApp(files, request, msg, true), 150e3)) : null, look ? Promise.all([layoutAudit(files), pageAudit(files).catch(() => []), gameAudit(files, request).catch(() => [])]).then(([a, b, c]) => [...a, ...b, ...c]) : []]);
 		if ((sized || []).length && !msg.used.some((u) => /^Size check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Size check: measured it on a phone and a laptop; " + sized.length + (sized.length === 1 ? " thing" : " things") + " to fix" });
 		const tells = look ? aiTells(files, request) : [];
 		if (tells.length && !msg.used.some((u) => /^AI-look check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "AI-look check: found " + tells.length + " generic AI " + (tells.length === 1 ? "tell" : "tells") + " in the code, fixed with the rest" });
@@ -14802,7 +14869,7 @@ async function buildApp(text, atts, pick) {
 	const source = sourceOf(atts, 30000);
 	// (what they asked for, item by item, before it's built: the builder, every fixer and the tester work from it)
 	const notDoneBefore = prev && Array.isArray(prev.data.notDone) && prev.data.notDone.length ? prev.data.notDone : null;
-	await askedList(notDoneBefore ? text + "\n\n(Still not done from what they asked before, checked in the code: " + notDoneBefore.join("; ") + ")" : text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
+	await askedList(notDoneBefore ? text + "\n\n(Still not done from what they asked before, checked in the code: " + notDoneBefore.join("; ") + ")" : text, msg, asks.length ? "What they asked for before, in order:\n- " + asks.join("\n- ") : "").catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; });
 	// (its backend: one key for its whole life, kept through every change; signed out, an app has none)
 	let appKey = prev ? String(prev.data.appKey || "") : "";
 	if (!appKey && creditsMode() && account) { try { appKey = String((await api("/api/apps", { method: "POST", body: JSON.stringify({ title: pick.title || text.slice(0, 60) }) })).key || ""); } catch {} }
