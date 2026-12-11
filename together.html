@@ -4216,6 +4216,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 				markPartsDry(model);
 				throw Object.assign(new Error("Its thinking used the whole part: the next model takes it"), { status: 413, dry: true });
 			}
+			// (nothing at all came back, and nothing before it: never an answer, the caller's next model takes it)
+			if (!sofar && !String(out || "").trim()) throw Object.assign(new Error("It sent back an empty answer: the next model takes it"), { status: 502, empty: true });
 			// a part that reached its length: the next one carries on from there (no thinking: it's already worked out)
 			if (parts && box.cut && out && ++part < PART_MAX) {
 				sofar = joinPart(sofar, out);
@@ -4254,6 +4256,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 			// the model itself failing (not stopped, not out of credits, not the gateway turning Celestin's key down): twice in
 			// this session and it's left out here for ten minutes
 			// (the person's own connection dropping isn't the model failing: not counted)
+			// (a model the gateway says it doesn't have: left out for six hours, never asked again on every call)
+			if (e.status === 400 && /invalid model name|model[_ ]not[_ ]found|does not exist|unknown model|no such model/i.test(e.message || "")) DOWN.set(model, Date.now() + 6 * 3600e3);
 			if (e.name !== "AbortError" && (e.status >= 500 || e.status === 404) && !/turned down Celestin's key|can't reach its AI models/.test(e.message || "")) {
 				SESSION_FAIL[model] = (SESSION_FAIL[model] || 0) + 1;
 				if (SESSION_FAIL[model] >= 2) DOWN.set(model, Date.now() + 10 * 60e3);
@@ -8724,6 +8728,7 @@ const TESTER = `You're the tester on Celestin's team, from a different company t
 - Run it for real: the project's own build and tests on their computer when it's connected (computer__run_command). Anything that keeps running (a server, a game, a bot, a watcher): computer__start_command, then computer__send_input to type into its console (commands, answers), and computer__read_job with wait_for to wait for the exact line that proves something happened (match picks lines out of a big log). A web page: drive_page (click, type, press keys, wait, read what's on screen, look at it). Logic on its own: run_javascript or run_python, which run against the project itself (Python's current folder is the project: import its modules, run its tests with pytest; JavaScript imports its files by relative path and npm packages by name), so write and run real tests of its logic, including the cases that will really happen.
 - Its own tests run here too: run_python with pytest, run_javascript importing its test files (vitest, jest, node:test).
 - Try exactly what was asked first, then the cases that will really happen (wrong or empty input, doing it twice, a restart, the edges).
+- A world with characters or players in it (a game, a mod, a simulation, a bot): play it like a person, with a scripted player when it can have one (a headless or bot client that joins, moves, talks and fights; the game's own test, server or console commands), and MEASURE instead of guessing: positions over time, how long things take, what each character says and whether what it does next matches (it says it will stop or follow: does it, within a second or two?), and how it answers the same thing said in different everyday words. When the ask names nothing specific (fix it, make it better), find every such mismatch, big and small, and every place it behaves unlike the real thing it imitates. When it was asked to be realistic, compare your measured numbers with the real thing's.
 - Logic with many cases (a parser, a calculator, a scheduler, an algorithm, money, dates): besides the examples, compare it with a slow, obviously-right version you write yourself (brute force, or the language's own library doing the same job) on a few hundred random inputs, and time it on a big input when it has to be fast. Say how many random cases agreed, and quote one that didn't.
 - You never change the project's files; you read them only to learn how to run it and where a failure comes from.
 - A case that never finishes is a failure, never a pass or a skip: print each case just before running it (a run stopped at its time limit shows what it printed, so the case after the last line is the one that hangs), and run a big or random batch in its own run, timed.
@@ -12153,9 +12158,9 @@ function checkSlow() {
 }
 function noteCheckSlow(id) { const m = store.get("checkSlow", {}); m[id] = Date.now(); store.set("checkSlow", m); }
 function noteCheckFast(id) { const m = store.get("checkSlow", {}); m[id] = 0; store.set("checkSlow", m); }
-function checkInTime(m, p, ms) {
+function checkInTime(m, p, ms, track) {
 	p.catch(() => {});
-	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && m) noteCheckSlow(m.id); else if (r && r.model && r.model.id && checkSlow()[r.model.id]) noteCheckFast(r.model.id); return r; });
+	return Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]).then((r) => { if (!r && (track && track.id || m)) noteCheckSlow(track && track.id || m.id); else if (r && r.model && r.model.id && checkSlow()[r.model.id]) noteCheckFast(r.model.id); return r; });
 }
 function checkersFor(task, writerLab) { const s = checkSlow(), a = checkersFor0(task, writerLab); return [...a.filter((m) => !s[m.id]), ...a.filter((m) => s[m.id])]; }
 function checkersFor0(task, writerLab) {
@@ -13174,13 +13179,35 @@ function gameProbe(id, phone, game) {
 		try { t.dispatchEvent(new MouseEvent("mousedown", o)); t.dispatchEvent(new MouseEvent("mouseup", o)); t.dispatchEvent(new MouseEvent("click", o)); } catch (e) {}
 	}
 	const keys = [["ArrowRight", "ArrowRight"], ["ArrowUp", "ArrowUp"], ["d", "KeyD"], ["w", "KeyW"], [" ", "Space"]];
+	// (words a person can see right now: not hidden, not faded out, on the screen)
+	function seen(re) {
+		const got = [];
+		try {
+			const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+			while (tw.nextNode() && got.length < 6) {
+				const n = tw.currentNode, p = n.parentElement;
+				if (!p || !n.nodeValue.trim() || (re && !re.test(n.nodeValue)) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/i.test(p.tagName)) continue;
+				let ok = true;
+				for (let e = p; e && ok; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity < 0.05) ok = false; }
+				const r = p.getBoundingClientRect();
+				if (ok && r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight) got.push(n.nodeValue.replace(/\s+/g, " ").trim().slice(0, 80));
+			}
+		} catch (e) {}
+		return got;
+	}
+	const LOSE = /\b(game over|you (lost|lose|died|crashed)|wasted|try again)\b/i;
 	addEventListener("load", function () { setTimeout(function () {
 		const out = [];
 		try {
 			// (its start button, the way a person begins)
 			try { const bs = [].slice.call(document.querySelectorAll("button:not([disabled]),[role=button]")); const b = bs.find(function (x) { return /start|play|begin|go\b|new game|kick ?off/i.test(x.textContent || ""); }) || null; if (b) b.click(); } catch (e) {}
 			const f0 = shot(), fr0 = frames;
+			// (left alone, the way a person reads the screen before they start: does it lose by itself?)
+			const lose0 = seen(LOSE).length > 0;
+			let loseIdle = "";
+			const lp = setInterval(function () { if (!loseIdle && !inputAt) { const l = seen(LOSE); if (l.length) loseIdle = l[0]; } }, 200);
 			setTimeout(function () {
+				clearInterval(lp);
 				const f1 = shot(), idleFrames = frames - fr0;
 				inputAt = Date.now();
 				keys.forEach(function (k) { key("keydown", k[0], k[1]); });
@@ -13192,6 +13219,9 @@ function gameProbe(id, phone, game) {
 					const keyboard = !!(heard.keydown || heard.keyup || heard.keypress || document.onkeydown || window.onkeydown);
 					const isGame = game || (keyboard && idleFrames > 10);
 					if (!isGame) { send(out); return; }
+					if (!lose0 && loseIdle) out.push(where + "the game was lost before the player did anything: \"" + loseIdle + "\" came up within about 2 seconds of opening it, with no key pressed and nothing touched. Nothing that can lose should move or count down until the player's first touch, key or click: show how to start, then wait for it");
+					// (what it tells a phone player to do: keyboard keys only, on a phone, is no help)
+					if (phone) { const said = seen(/\b(arrow keys?|arrows|wasd|space ?bar|press (space|p|enter|esc|r|e|f|shift)\b|keyboard)/i), touchSaid = seen(/\b(swipe|tap|touch|drag|thumb|joystick|stick|button)/i); if (said.length && !touchSaid.length) out.push(where + "the only controls it tells the player about are keyboard keys (\"" + said[0] + "\"), and a phone has none: there, name what to do on the screen (swipe, tap, the on-screen buttons), and keep the keys for laptops"); }
 					if (f0 === f1 && f1 === f2 && idleFrames < 3) out.push(where + "nothing on the screen moved or changed for about 3 seconds, even with its start button pressed, the arrow keys, WASD and Space held and the screen tapped: it looks frozen or never starts");
 					const late = errs.filter(function (e) { return e.at >= inputAt; });
 					if (late.length) out.push(where + "playing it threw an error: " + late[0].m);
@@ -13208,7 +13238,7 @@ function gameProbe(id, phone, game) {
 				} catch (e) { if (window.name === "playdebug") out.push("DEBUG error " + e); }
 				send(out);
 			}, 1500);
-			}, 1000);
+			}, 2500);
 		} catch (e) { send(out); }
 	}, 700); });
 }
@@ -13991,7 +14021,7 @@ function securityTells(files) {
 // one that's partly there or missing is fixed like a bug, and the answer shows each with how well it's done
 const ASKED = new WeakMap();
 async function askedList(request, msg, ctx) {
-	const q = (ctx ? "What this is (for your bearings):\n" + String(ctx).slice(0, 3000) + "\n\nThe newest ask, the one being done now:\n" + String(request).slice(0, 4000) : "Someone asked for this to be built:\n" + String(request).slice(0, 4000)) + "\n\nList what they asked for, item by item, so each can be checked in the finished work by using it: everything they said (each feature, behaviour, look, piece of content or limit they named), plus only what it can't do its job without (a game can be started, played and lost or won; a form sends). Nothing they didn't ask for: no extras, no nice-to-haves. A request \"like\" something they named: the few core things you DO in that (named plainly, as an original work). 1 to 12 items (a small change is one or two), each short, concrete and checkable." + ASK_REAL + " Reply with ONLY JSON: {\"items\": [\"\"]}";
+	const q = (ctx ? "What this is (for your bearings):\n" + String(ctx).slice(0, 3000) + "\n\nThe newest ask, the one being done now:\n" + String(request).slice(0, 4000) : "Someone asked for this to be built:\n" + String(request).slice(0, 4000)) + "\n\nList what they asked for, item by item, so each can be checked in the finished work by using it: everything they said (each feature, behaviour, look, piece of content or limit they named), plus only what it can't do its job without (a game can be started, played and lost or won; a form sends). Nothing they didn't ask for: no extras, no nice-to-haves. A request \"like\" something they named: the few core things you DO in that (named plainly, as an original work). 1 to 12 items (a small change is one or two), each short, concrete and checkable. Say what must work, never a detail of how that they didn't give (no exact numbers, sizes, speeds or starting positions, no menu or no-menu, unless they said it or asked for it to be realistic): the builder decides those, and an invented detail can make it worse." + ASK_REAL + " Reply with ONLY JSON: {\"items\": [\"\"]}";
 	for (const m of bestFor("spec").slice(0, 2)) {
 		try {
 			const p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) }));
@@ -14013,7 +14043,7 @@ function askedAsk(msg, alone) {
 	const a = ASKED.get(msg);
 	if (!a) return "";
 	const fmt = "\"asked\": [{\"n\": 1, \"state\": \"done\" or \"partly\" or \"missing\", \"how\": \"how well it's done, in a few plain words\"}], one for every item";
-	return "\n\n" + (alone ? "Check" : "Also check") + " each thing they asked for, in the code as it is now (would it be there and work when they use it? \"done\" only when it really is):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") + (alone ? "\n\nReply with ONLY JSON: {" + fmt + "}" : "\nAdd to the same JSON " + fmt + "." + PLAY_FMT);
+	return "\n\n" + (alone ? "Check" : "Also check") + " each thing they asked for, in the code as it is now (would it be there and work when they use it? \"done\" only when it really is):\n" + a.items.map((x, i) => i + 1 + ". " + x).join("\n") + (alone ? "\n\nReply with ONLY JSON: {" + fmt + "}" + (a.plays && a.plays.length ? "" : PLAY_FMT) : "\nAdd to the same JSON " + fmt + "." + PLAY_FMT);
 }
 function askedGot(msg, p, code) {
 	const a = ASKED.get(msg);
@@ -14081,7 +14111,8 @@ async function askedCheck(files, msg, by) {
 		if (!testers.length) return "";
 		msg.status = "Checking each thing you asked for";
 		updateLast();
-		const r = await checkInTime(testers[0], askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium"), 100e3);
+		const trk = {};
+		const r = await checkInTime(testers[0], askFirst(testers.slice(0, 2), [{ role: "user", content: "Someone asked for something to be built. This is the finished work:\n\n" + code + askedAsk(msg, true) }], msg, undefined, "medium", undefined, trk), 100e3, trk);
 		if (!r) return "";
 		const pj = parseJSON(r.out) || {};
 		await playAsked(files, msg, pj).catch(() => 0);
@@ -14113,8 +14144,9 @@ async function findBugs(files, request, msg, by) {
 	if (code.length > 120000) { const d = await withDead([]); return d.length ? d : null; }
 	const testers = checkersFor("code", by ? provider(by.id) : "");
 	if (!testers.length) { const d = await withDead([]); return d.length ? d : null; }
+	const trk = {};
 	const look = await checkInTime(testers[0], askFirst(testers.slice(0, 3), [{ role: "user", content: "You test apps and games for a living. Someone asked for:\n" + String(request).slice(0, 3000) + "\n\nThis was built for them:\n\n" + code +
-			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself; a character, message or label that says one thing while what happens is another (a character says it will stop or follow and doesn't, 'You win' while play goes on, a hint naming a key that does something else); a control that answers late or the wrong way. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium"), 140e3);
+			"\n\nRead the code and play it through in your head, start to finish: the first screen, every control, every state it can be in, a few minutes of real use. Find only REAL bugs: things that don't work, get stuck, or break the rules of the real thing it imitates. For example: an AI player or goalkeeper that holds the ball and never acts again; a timer or cooldown that can never run out because it's reset or counted back every frame; starting positions or rules that are wrong for the real thing (players in the wrong half at kick-off); a pass or move that comes straight back to whoever made it; a control, button, option or meter that does nothing the person can see or feel (its effect cancelled out in the code, too small to notice, or only a label: it should really work if the request needs it, otherwise be taken out); the thing the person has to watch or aim at hidden behind a character, the HUD, a panel or the camera's angle; a state with no way out; a score, clock or win condition that's wrong; movement with no speeding up or slowing down; computer players that copy or mirror the person's moves, or never make a mistake; a game that restarts, resets or pauses by itself; a character, message or label that says one thing while what happens is another (a character says it will stop or follow and doesn't, 'You win' while play goes on, a hint naming a key that does something else); a control that answers late or the wrong way. Not style, not wording, not ideas for new features.\n\nReply with ONLY this JSON:\n{\"bugs\": [\"where it is (file and function), what's wrong, and what should happen instead\"]}\nAn empty list if there are none. At most 8, the worst first." + askedAsk(msg) }], msg, undefined, "medium", undefined, trk), 140e3, trk);
 	// (no answer in time: what the browser checks found still counts)
 	if (!look) { const d = await withDead([]); return d.length ? d : null; }
 	const said = parseJSON(look.out) || {};
@@ -14712,7 +14744,7 @@ async function walletLeft() {
 	return me ? me.credits * creditUsd() : 0;
 }
 // (cap: no more thought than this, for work whose problems are already named; Max thinks fully)
-async function askFirst(cands, messages, msg, onText, cap, more) {
+async function askFirst(cands, messages, msg, onText, cap, more, track) {
 	let lastErr;
 	// (long work: a model whose parts came back empty lately is asked only when nothing else is left)
 	const dry = (m) => LONG_RUN && CANT_FINISH.has(m.id) && partsDry(m.id);
@@ -14723,6 +14755,7 @@ async function askFirst(cands, messages, msg, onText, cap, more) {
 	for (const m of cands) {
 		if (cutLabs.has(provider(m.id))) continue;
 		const t0 = Date.now();
+		if (track) track.id = m.id;
 		try {
 			const out = await stream(m.id, messages, onText || (() => {}), busy.signal, { ...(cap && speed() !== "max" ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", cap, m.id)) : effortExtra(m.id)), ...(more || {}) }, msg);
 			return { out, model: m };
