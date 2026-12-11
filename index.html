@@ -4110,6 +4110,8 @@ const SLOW = store.get("slowEffort", {});
 // Long work (a whole app): the models the gateway gives up on before they finish one (the server's list, and any seen here),
 // and whether long work is running (a model cut off waiting then isn't asked again at less thought: the next one is)
 let CANT_FINISH = new Set(), LONG_RUN = false;
+// (models that turned a thinking level down here: asked without one from then on)
+const NO_EFFORT = new Set();
 const TOP_SENT = "xhigh";
 function slowCap(model, extra) {
 	const e = extra && extra.reasoning && extra.reasoning.effort;
@@ -4257,6 +4259,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 			// the model itself failing (not stopped, not out of credits, not the gateway turning Celestin's key down): twice in
 			// this session and it's left out here for ten minutes
 			// (the person's own connection dropping isn't the model failing: not counted)
+			// (a thinking level it doesn't take: the same model asked again without one, and never sent one again here)
+			if (e.status === 400 && extra.reasoning && !sofar && /reasoning|effort|thinking|unsupported param/i.test(e.message || "") && !/invalid model name/i.test(e.message || "")) { NO_EFFORT.add(model); extra = { ...extra }; delete extra.reasoning; tries--; continue; }
 			// (a model the gateway says it doesn't have: left out for six hours, never asked again on every call)
 			if (e.status === 400 && /invalid model name|model[_ ]not[_ ]found|does not exist|unknown model|no such model/i.test(e.message || "")) DOWN.set(model, Date.now() + 6 * 3600e3);
 			if (e.name !== "AbortError" && (e.status >= 500 || e.status === 404) && !/turned down Celestin's key|can't reach its AI models/.test(e.message || "")) {
@@ -12518,7 +12522,8 @@ function liteMode() { return speed() !== "max" && creditsMode() && !!me && !(me.
 // no deeper thinking than the piece needs (never more than the model was rated at); a model that thinks but wasn't rated
 // at any level would think as long as its provider likes, so it's held to the cap too
 const capEffort = (e, cap, id) => {
-	if (!e && cap && id) { const m = catalog.find((x) => x.id === id); return m && Array.isArray(m.efforts) && m.efforts.some((x) => x !== "none") ? cap : e; }
+	// (no levels listed means it takes any: held to the cap too, unless it has turned thinking levels down here)
+	if (!e && cap && id) { const m = catalog.find((x) => x.id === id); return m && !NO_EFFORT.has(id) && (m.efforts == null || (Array.isArray(m.efforts) && m.efforts.some((x) => x !== "none"))) ? cap : e; }
 	return cap && e && LEVELS.indexOf(e) > LEVELS.indexOf(cap) ? cap : e;
 };
 // what a piece is sent: the system prompt with the project's files trimmed, and older messages kept short
@@ -14110,6 +14115,12 @@ async function askedCheck(files, msg, by) {
 	const a = ASKED.get(msg);
 	if (!a) return "";
 	const code = Object.entries(files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
+	// (changed after the tester, and every item has a play: played again, free, instead of a model reading it all again)
+	if ((!a.verdict || a.code !== code) && a.plays && a.items.every((x, i) => a.plays.some((y) => y.n === i + 1))) {
+		const pj = { asked: [] };
+		const n = await playAsked(files, msg, pj).catch(() => 0);
+		if (n === a.items.length) { askedGot(msg, pj, code); }
+	}
 	if (!a.verdict || a.code !== code) {
 		a.verdict = null;
 		const testers = code.length <= 120000 ? checkersFor("code", by ? provider(by.id) : "") : [];
