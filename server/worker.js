@@ -2389,6 +2389,9 @@ async function chat(req, env, ctx, user) {
 			// (or it ended with not one word after half a minute or more on long work, no tools asked for: billed for its
 			// thinking and nothing written. Dec 11: Sonnet 5.5 and 5 did this to three game builds and a tester, $0.08 each)
 			else if (!gone && !outChars && used() && !(Array.isArray(b.tools) && b.tools.length) && inTokens > 4000 && now() - started >= 30e3) await tooSlow(env, b.model, effort);
+			// (or the site stopped it after more than three minutes of thinking with not one word: Dec 11 Qwen3.8 Max thought 4
+			// minutes on a game and was stopped, after 17 minutes on the last one; every browser learns it from here)
+			else if (gone && !outChars && !(Array.isArray(b.tools) && b.tools.length) && inTokens > 4000 && now() - started >= 200e3) await cantFinish(env, b.model);
 			// (the person stopped it, or went away, while the model was still thinking: the gateway took the request and bills
 			// what it read, so that much is charged, like the labs' own APIs. Found Nov 8: a stop before the first word charged
 			// nothing, and the owner paid the input of every one: each Stop, each stalled retry, six at once in a Together run)
