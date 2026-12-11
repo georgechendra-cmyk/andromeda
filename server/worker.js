@@ -4180,7 +4180,7 @@ async function starterGet(env, user, key) {
 	try { files = best ? JSON.parse(best.files) : null; } catch {}
 	if (!files) return json({ starter: null });
 	const mine = best.owner !== "*";
-	return json({ starter: { files, score: best.score, runs: best.runs, mine, request: mine ? best.request || "" : "" } });
+	return json({ starter: { files, score: best.score, runs: best.runs, mine, request: best.request || "" } });
 }
 async function starterSet(req, env, user) {
 	const b = await body(req), k = craftK(b.key);
@@ -4191,7 +4191,7 @@ async function starterSet(req, env, user) {
 	const raw = JSON.stringify(files);
 	if (!files["index.html"] || raw.length > STARTER_BYTES) return json({ ok: false, why: "size" });
 	const score = Math.max(0, Math.min(10, +b.score || 0)), request = String(b.request || "").slice(0, 600), t = now();
-	const put = (owner, runs) => env.DB.prepare("INSERT INTO starters (k, owner, files, score, runs, request, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(k, owner) DO UPDATE SET files = excluded.files, score = excluded.score, runs = excluded.runs, request = excluded.request, updated_at = excluded.updated_at").bind(k, owner, raw, score, runs, owner === "*" ? "" : request, t).run();
+	const put = (owner, runs) => env.DB.prepare("INSERT INTO starters (k, owner, files, score, runs, request, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(k, owner) DO UPDATE SET files = excluded.files, score = excluded.score, runs = excluded.runs, request = excluded.request, updated_at = excluded.updated_at").bind(k, owner, raw, score, runs, request, t).run();
 	const [own, all] = await Promise.all(["SELECT score, runs FROM starters WHERE k = ? AND owner = ?", "SELECT score, runs FROM starters WHERE k = ? AND owner = '*'"].map((q, i) => (i ? env.DB.prepare(q).bind(k) : env.DB.prepare(q).bind(k, user.id)).first()));
 	const runs = Math.max(own ? own.runs : 0, all ? all.runs : 0, Math.floor(+b.runs || 0)) + 1, kept = [];
 	// (a little worse than the last is still kept when it was built from it: it has what was asked since)
