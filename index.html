@@ -13051,6 +13051,7 @@ const KIT_NOTE = "  • Celestin Kit 3D, for any 3D game with a world (driving, 
 	"    const me = await CK.player({ model: \"character-a\" ... \"character-r\" }) -> walks with WASD/arrows relative to the camera, Shift runs, Space jumps, the mouse looks (drag where the pointer can't lock), E gets in or out of the nearest car, even taking one from its driver; await me.arm({ model: \"blaster-kit/blaster-a\" ... \"blaster-r\", rate, damage, auto, spread, ammo, kick, blast }) gives a gun (hold the left mouse to fire, the right to aim); me.hp, me.alive, me.car (the car it's driving, or null), me.x, me.z, me.ammo, me.respawn(x, z), me.enter(car), me.exit(), me.onDie, me.onHurt, me.onShoot;\n" +
 	"    cars: const v = await CK.car(\"police\", { x, z, heading, mode: \"parked\" }) (any car-kit name); v.hp, v.speed, v.alive, v.explode(), v.siren = true, v.mode = \"ai\" with v.ai = CK.chaseAI(() => me.car || me) to chase; people: await CK.person(\"character-c\", { x, z, hp }) with p.brain = (p, dt) => ... (or city.walker); cars and people have hurt(damage), alive, onDie;\n" +
 	"    CK.shoot(fromVector3, dirVector3, { damage, spread, by }) for enemies' shots (tracer, flash, sound, hits); CK.blast(at, radius, damage); CK.fx.explode(at), CK.fx.sparks(at); CK.shake(amount); CK.sound.shot / boom / crash / horn / pickup(at); CK.minimap() for a round minimap; CK.prompt(text) for one short hint; CK.key(code), CK.tap(code) for your own keys.\n" +
+	"    racing (any driving or racing game): const v = await CK.drive(\"sedan-sports\", { look, parts, tune, tough: true }) puts the player in a car on a lane; every car then has a gearbox (v.gear, v.rpm; v.manual = true shifts with X and Z), throttle oversteer held in a drift by counter-steering (v.slip is the drift angle), brakes that turn the nose in, downforce; C changes the camera (chase, far, roof, bumper). CK.tune(v, { parts: { engine, turbo, tyres, brakes, weight, gearbox, aero: 0 to 3 }, tune: { gearing, balance, brakeBias, steering, springs, downforce, height: -1 to 1 } }) -> { pi, cls (D C B A S X), kmh, zero (0-100 in s), bars }; CK.paint(v, { color, finish: \"gloss\" | \"metallic\" | \"pearl\" | \"satin\" | \"matte\" | \"chrome\", rims, glow (underglow), smoke (tyre smoke), spoiler }) repaints on clear-coated paint. const gar = CK.garage({ cars: [{ model, name, price }], money, accent, title, onDrive }) is a whole garage (G opens it: buy and pick cars, paint, wheels, upgrades with prices, tuning sliders, class rating and stats, all saved); await gar.spawn() drives the chosen car, gar.add(credits) pays. CK.dash({ accent, mph }) a rev counter with speed and gear; CK.skills({ accent, onBank: (pts) => gar.add(pts) }) drift, near-miss and speed chains with a multiplier, lost in a crash; CK.rewind({ seconds: 10 }) hold R to rewind; CK.events([{ type: \"circuit\" | \"sprint\" | \"drift\" | \"speed\", name, laps, rivals, prize }], { accent, onResult: (e, res) => ... }) glowing event markers across the city (drive in, Enter starts) and speed traps; await CK.race({ type, laps, rivals, prize, name, accent }) runs one now (countdown, rivals on the racing line, checkpoints, a driving line on the road that turns red where to brake, positions, laps, results) -> { place, time, prize, list }. Name the cars and events yourself; with these, the game's own code is its world, story and progression.\n" +
 	"    While it's played the screen stays clear: a small corner HUD (health, ammo, money, wanted stars) and a mission as one short line, never panels over the world.\n";
 const ART_NOTE = "\n- Celestin's art kit, free (CC0) and loaded straight from " + ART_BASE + " (use it whenever it fits; a 3D world in flat colours or plain boxes only looks like a prototype):\n" + KIT_NOTE +
 	"  • 3D models (glTF): load three.js, then <script src=\"" + ART_BASE + "lib/GLTFLoader.js\"><\/script> and <script src=\"" + ART_BASE + "lib/SkeletonUtils.js\"><\/script>; new THREE.GLTFLoader().load('" + ART_BASE + "3d/<pack>/<name>.glb', (g) => ...). Load each file once and clone it for every copy (THREE.SkeletonUtils.clone(g.scene) for characters). Measure each with new THREE.Box3().setFromObject(g.scene) and scale it to real size (a person 1.8 m, a car about 4.5 m long, a road tile 8-10 m, a building to its storeys), and set castShadow/receiveShadow on its meshes. Characters (blocky-characters) carry these animations: " + ART_ANIMS + ": play them with an AnimationMixer per character (mixer.clipAction(THREE.AnimationClip.findByName(g.animations, 'walk')).play()), crossfade when the state changes, mixer.update(dt) every frame. The packs: " + Object.entries(ART_3D).map(([k, v]) => k + " (" + v.join(" ") + ")").join("; ") + ".\n" +
@@ -14871,6 +14872,8 @@ async function teamBuild(text, ask, rules, msg, cands, effOf) {
 	if (lost.length) files["index.html"] = files["index.html"].replace(new RegExp("<script[^>]*src=[\"']\\.?/?" + lost.map((d) => d.file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "[\"'][^>]*>\\s*<\\/script>\\s*", "g"), "");
 	return { parsed: { ...core, files, notes: (core.notes || "") + (lost.length ? "\n\nNot built yet: " + lost.map((d) => d.file + " (" + d.task.slice(0, 120) + ")").join("; ") + "." : "") }, by: lead };
 }
+// (what the builder is told about a starter: where it starts, never their project)
+const STARTER_INTRO = (tag) => "Celestin's best build so far of this kind of thing (" + String(tag || "").replace(/-/g, " ") + "), made for an earlier request like this one. It is where you start, not their project: keep everything in it that works and fits what they ask, change whatever doesn't fit (its subject, names, words, look), and make it clearly better than this version in how it looks, how it feels to play or use, and what it can do. If it can't become what they ask, replace it.\n\n";
 async function buildApp(text, atts, pick) {
 	// (which of their apps are connected, so an app for their own use can use them live)
 	if (creditsMode() && account && !PLG.at) await syncPlugins();
@@ -14903,8 +14906,17 @@ async function buildApp(text, atts, pick) {
 		buildCap = steps[k];
 	}
 	const msgs = current.msgs;
-	const prev = pick.edit ? [...msgs].reverse().find((m) => m.kind === "app" && m.data) : null;
-	const msg = { role: "assistant", kind: "app", text: "", streaming: true, status: prev ? "Editing the project" : "Writing the code", data: null, used: [], spec: null };
+	let prev = pick.edit ? [...msgs].reverse().find((m) => m.kind === "app" && m.data) : null;
+	// ---- starters (the owner, Dec 11: "let celestin's first one make it so good, and with each request that's like the
+	// same let it use the previous cache and just work on it a bit so the price doesn't go well over, and still get
+	// massively improved"): a new build of a kind Celestin has built before starts from the best one so far (theirs, or
+	// the shared one) and improves it, for a part of a fresh build's cost, each one better than the last. Not when they
+	// gave their own material (a picture, a file): that's built from what they gave
+	if (!prev && CRAFT_TAG && !atts.length && creditsMode() && account) {
+		const st = await api("/api/starter/" + encodeURIComponent(CRAFT_TAG)).then((j) => j && j.starter).catch(() => null);
+		if (st && st.files && typeof st.files["index.html"] === "string") prev = { kind: "app", starter: st, data: { files: st.files, asks: [] } };
+	}
+	const msg = { role: "assistant", kind: "app", text: "", streaming: true, status: prev ? (prev.starter ? "Improving the best one built so far" : "Editing the project") : "Writing the code", data: null, used: [], spec: null };
 	current.msgs.push(msg);
 	updateLast();
 	// ---- follow-ups (Dec 7: "the changes get worse than the first build"): a change was made seeing only the project's
@@ -14942,7 +14954,7 @@ async function buildApp(text, atts, pick) {
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
-		? "The project right now:\n\n" + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
+		? (prev.starter ? STARTER_INTRO(CRAFT_TAG) : "The project right now:\n\n") + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
 		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote())
 		+ (pics.length ? "\n\nThe attached picture" + (pics.length > 1 ? "s show" : " shows") + " what it should look like: match the layout, colours, text and details exactly." : "");
 	const cands = noDearer(bestFor(pics.length ? "appFromImage" : "app", autoCap)).slice(0, 5);
@@ -15042,7 +15054,7 @@ async function buildApp(text, atts, pick) {
 	let files = prev ? await applyChange(prev.data.files, parsed, by, asked, said, msg) : Object.assign({}, parsed.files);
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey) };
 	if (unfinished) msg.tested = { ok: false, fixed: 0, rounds: 0, problems: [unfinished + " was cut off before it was finished"], short: true };
-	else files = await heal(files, goal, msg, rules, !prev, by);
+	else files = await heal(files, goal, msg, rules, !prev || !!prev.starter, by);
 	// (a set time or Max: the full deep work; a build the conductor read as hard: up to DEEP_HARD rounds, when covered)
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && (longRunOf(text) || (hard && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
@@ -15053,11 +15065,19 @@ async function buildApp(text, atts, pick) {
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
 	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8), notDone: (ASKED.get(msg) || {}).notDone || [] };
 	msg.tab = "preview";
+	// (kept as the best one so far of its kind when it's finished and its checks passed: its score is how much of what was
+	// asked is done; a change to someone's own project stays theirs, never shared)
+	if (!unfinished && CRAFT_TAG && !atts.length && creditsMode() && account && !(msg.tested && msg.tested.ok === false)) {
+		const A = ASKED.get(msg), n = A && A.items ? A.items.length : 0, open = Math.min(n, msg.data.notDone.length);
+		const score = Math.round((n ? (n - open) / n : 0.7) * 100) / 10;
+		const keep = Object.fromEntries(Object.entries(files).filter(([p]) => p !== "celestin.js"));
+		api("/api/starter", { method: "POST", body: JSON.stringify({ key: CRAFT_TAG, files: keep, score, request: String(text).slice(0, 600), runs: prev && prev.starter ? prev.starter.runs || 0 : 0, from: !!(prev && prev.starter), personal: !!(prev && !prev.starter) }) }).catch(() => {});
+	}
 	{
 		const i = current ? current.msgs.indexOf(msg) : -1;
 		if (i >= 0 && ART && ART.cid === current.id && ART.i === i) refreshArt(artFor(i));
 	}
-	msg.text = (parsed.notes || (prev ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + askedTested(testedLine(msg.tested), askedNote) + askedNote
+	msg.text = (parsed.notes || (prev && !prev.starter ? "Done. The preview is updated." : "Here's what I built. It's running below: try it, then tell me what to change.")) + askedTested(testedLine(msg.tested), askedNote) + askedNote
 		+ (msg.lighter ? "\n\n*Built thinking a little less than the builder's most, so it finishes within your credits.*" : "");
 	delete msg.lighter;
 }

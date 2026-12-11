@@ -238,6 +238,8 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/craft/research" && m === "POST") return craftResearch(req, env, ctx, user);
 	if (p === "/api/craft/recheck" && m === "POST") return craftRecheck(req, env, ctx, user);
 	if (p === "/api/craft/tell" && m === "POST") return craftTell(req, env, ctx, user);
+	if ((cl = p.match(/^\/api\/starter\/([^/]{3,200})$/)) && m === "GET") return starterGet(env, user, decodeURIComponent(cl[1]));
+	if (p === "/api/starter" && m === "POST") return starterSet(req, env, user);
 	if (p === "/api/prefs" && m === "GET") return prefsGet(env, user);
 	if (p === "/api/prefs" && m === "POST") return prefsSet(req, env, user);
 	if (p === "/api/brief" && m === "POST") { const r = await briefOne(env, ctx, user.id, now(), true); return json({ text: (r && r.text) || "Nothing needs you right now: no meetings today, no emails waiting on you, nothing held here.", to: (r && r.to) || [] }); }
@@ -806,6 +808,8 @@ function columns(env) {
 		// (every text a desk sent from the business's number: for its daily limits and so nobody gets the same offer twice)
 		// (the craft memory: how the best make each kind of thing, and the lessons real feedback taught; written by the owner)
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS craft (k TEXT PRIMARY KEY, brief TEXT, lessons TEXT, updated_at INTEGER)").run();
+		// (starters: the best build so far of each kind of thing, a person's own and the shared one)
+		await env.DB.prepare("CREATE TABLE IF NOT EXISTS starters (k TEXT NOT NULL, owner TEXT NOT NULL, files TEXT NOT NULL, score REAL NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 1, request TEXT, updated_at INTEGER, PRIMARY KEY (k, owner))").run();
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS texts (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, user_id TEXT NOT NULL, num TEXT NOT NULL, kind TEXT NOT NULL, slot TEXT, created_at INTEGER NOT NULL)").run();
 		await env.DB.prepare("CREATE INDEX IF NOT EXISTS texts_num ON texts (bot_id, num, created_at)").run();
 		const icols = new Set(((await env.DB.prepare("PRAGMA table_info(bot_items)").all()).results || []).map((r) => r.name));
@@ -4135,6 +4139,64 @@ const craftK = (k) => {
 	const words = [...new Set(raw.replace(/^\s*(mood|where):/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
 	return ((pre ? pre.toLowerCase() + ": " : "") + words.join(" ")).slice(0, 60);
 };
+// ------------------------------------------------------------------ starters: the best build so far of each kind of thing
+// (the owner, Dec 11: "let celestin's first one make it so good, and with each request that's like the same let it use the
+// previous cache and just work on it a bit so the price doesn't go well over, and still get massively improved": the first
+// build of a kind is made as well as it can be; an ask of the same kind later starts from the best build so far and
+// improves it, for a part of what a fresh build costs, each one better than the last.) A person's own builds serve them.
+// The shared one serves everyone, so it's only ever written by a build that really ran here (paid model work in the last
+// hours), that holds nothing about the person who asked, that passes the safety scan, and that scored at least as well
+const STARTER_BYTES = 1500000;
+const STARTER_HOSTS = /^(fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|unpkg\.com|celestin\.pages\.dev|dl\.polyhaven\.org|threejs\.org|www\.w3\.org)$/i;
+// what a shared build may never hold: sending or fetching anything, asking for passwords or cards, running code hidden in
+// a string, going to or framing another site
+const STARTER_RISK = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /\bEventSource\b/, /\beval\s*\(/, /new\s+Function\s*\(/, /\bimport\s*\(/,
+	/<form\b[^>]*\baction\s*=/i, /type\s*=\s*["']?password/i, /autocomplete\s*=\s*["']?(cc-|current-password)/i, /<iframe\b/i, /<object\b|<embed\b/i, /\batob\s*\(/, /document\.cookie/,
+	/navigator\.(clipboard|credentials|geolocation|serviceWorker)/, /\bwindow\.open\s*\(/, /\blocation(\.href)?\s*=(?!=)|location\.(assign|replace)\s*\(/, /\\x[0-9a-f]{2}\\x[0-9a-f]{2}\\x[0-9a-f]{2}/i,
+	/String\.fromCharCode\s*\((?:\s*\d+\s*,){6}/];
+// (and nothing about the person who asked: their own people, places, contacts and numbers stay theirs)
+const STARTER_PERSONAL = /@|\d{4,}|\b(my|our|me|mine|i'?m|i am|we'?re|for (my|our|him|her|them))\b|\b[A-Z][a-z]+ [A-Z][a-z]+\b/;
+function starterRisk(files) {
+	for (const [p, c] of Object.entries(files)) {
+		for (const r of STARTER_RISK) if (r.test(c)) return p + ": " + String(r).slice(1, 40);
+		for (const m of c.matchAll(/(?:src|href|action|url)\s*[=(]\s*["']?\s*(?:https?:)?\/\/([^/"'\s)]+)/gi)) if (!STARTER_HOSTS.test(m[1])) return p + ": " + m[1];
+	}
+	return "";
+}
+async function starterGet(env, user, key) {
+	const k = craftK(key);
+	if (!k) return json({ starter: null });
+	const rows = (await env.DB.prepare("SELECT owner, files, score, runs, request FROM starters WHERE k = ? AND owner IN (?, '*')").bind(k, user.id).all().catch(() => ({ results: [] }))).results || [];
+	const best = rows.sort((a, b) => b.score - a.score || (a.owner === "*" ? 1 : -1))[0];
+	let files = null;
+	try { files = best ? JSON.parse(best.files) : null; } catch {}
+	if (!files) return json({ starter: null });
+	const mine = best.owner !== "*";
+	return json({ starter: { files, score: best.score, runs: best.runs, mine, request: mine ? best.request || "" : "" } });
+}
+async function starterSet(req, env, user) {
+	const b = await body(req), k = craftK(b.key);
+	if (!k || !b.files || typeof b.files !== "object") return json({ error: "Nothing to keep." }, 400);
+	const files = {};
+	for (const [p, c] of Object.entries(b.files).slice(0, 40)) if (typeof c === "string" && /^[\w./ -]{1,120}$/.test(p) && p !== "celestin.js") files[p] = c;
+	if (files["index.html"]) files["index.html"] = files["index.html"].replace(/<script\b[^>]*celestin\.js[^>]*>\s*<\/script>\s*/gi, "");
+	const raw = JSON.stringify(files);
+	if (!files["index.html"] || raw.length > STARTER_BYTES) return json({ ok: false, why: "size" });
+	const score = Math.max(0, Math.min(10, +b.score || 0)), request = String(b.request || "").slice(0, 600), t = now();
+	const put = (owner, runs) => env.DB.prepare("INSERT INTO starters (k, owner, files, score, runs, request, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(k, owner) DO UPDATE SET files = excluded.files, score = excluded.score, runs = excluded.runs, request = excluded.request, updated_at = excluded.updated_at").bind(k, owner, raw, score, runs, owner === "*" ? "" : request, t).run();
+	const [own, all] = await Promise.all(["SELECT score, runs FROM starters WHERE k = ? AND owner = ?", "SELECT score, runs FROM starters WHERE k = ? AND owner = '*'"].map((q, i) => (i ? env.DB.prepare(q).bind(k) : env.DB.prepare(q).bind(k, user.id)).first()));
+	const runs = Math.max(own ? own.runs : 0, all ? all.runs : 0, Math.floor(+b.runs || 0)) + 1, kept = [];
+	// (a little worse than the last is still kept when it was built from it: it has what was asked since)
+	if (!own || score >= own.score - (b.from ? 0.5 : 0)) { await put(user.id, runs); kept.push("own"); }
+	let why = b.personal || STARTER_PERSONAL.test(request) ? "personal" : starterRisk(files);
+	if (!why) {
+		const spent = isOwner(user.id) ? { s: 1 } : await env.DB.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM usage WHERE user_id = ? AND created_at > ?").bind(user.id, t - 3 * 3600e3).first();
+		if (!spent || spent.s < 0.05) why = "not built here";
+		else if (all && score < all.score) why = "the shared one scored higher";
+		else { await put("*", runs); kept.push("shared"); }
+	}
+	return json({ ok: true, kept, why: why || undefined });
+}
 async function craftGet(env, key) {
 	const r = await env.DB.prepare("SELECT brief, lessons FROM craft WHERE k = ?").bind(craftK(key)).first().catch(() => null);
 	if (!r) return json({ brief: null, lessons: [] });
