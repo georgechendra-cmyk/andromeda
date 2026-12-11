@@ -13201,7 +13201,8 @@ function gameProbe(id, phone, game) {
 		const out = [];
 		try {
 			// (its start button, the way a person begins)
-			try { const bs = [].slice.call(document.querySelectorAll("button:not([disabled]),[role=button]")); const b = bs.find(function (x) { return /start|play|begin|go\b|new game|kick ?off/i.test(x.textContent || ""); }) || null; if (b) b.click(); } catch (e) {}
+			let pressed = false;
+			try { const bs = [].slice.call(document.querySelectorAll("button:not([disabled]),[role=button]")); const b = bs.find(function (x) { return x.getClientRects().length > 0 && /start|play|begin|go\b|new game|kick ?off/i.test(x.textContent || ""); }) || null; if (b) { b.click(); pressed = true; } } catch (e) {}
 			const f0 = shot(), fr0 = frames;
 			// (left alone, the way a person reads the screen before they start: does it lose by itself?)
 			const lose0 = seen(LOSE).length > 0;
@@ -13220,7 +13221,7 @@ function gameProbe(id, phone, game) {
 					const keyboard = !!(heard.keydown || heard.keyup || heard.keypress || document.onkeydown || window.onkeydown);
 					const isGame = game || (keyboard && idleFrames > 10);
 					if (!isGame) { send(out); return; }
-					if (!lose0 && loseIdle) out.push(where + "the game was lost before the player did anything: \"" + loseIdle + "\" came up within about 2 seconds of opening it, with no key pressed and nothing touched. Nothing that can lose should move or count down until the player's first touch, key or click: show how to start, then wait for it");
+					if (!lose0 && loseIdle && !pressed) out.push(where + "the game was lost before the player did anything: \"" + loseIdle + "\" came up within about 2 seconds of opening it, with no key pressed and nothing touched. Nothing that can lose should move or count down until the player's first touch, key or click: show how to start, then wait for it");
 					// (what it tells a phone player to do: keyboard keys only, on a phone, is no help)
 					if (phone) { const said = seen(/\b(arrow keys?|arrows|wasd|space ?bar|press (space|p|enter|esc|r|e|f|shift)\b|keyboard)/i), touchSaid = seen(/\b(swipe|tap|touch|drag|thumb|joystick|stick|button)/i); if (said.length && !touchSaid.length) out.push(where + "the only controls it tells the player about are keyboard keys (\"" + said[0] + "\"), and a phone has none: there, name what to do on the screen (swipe, tap, the on-screen buttons), and keep the keys for laptops"); }
 					if (f0 === f1 && f1 === f2 && idleFrames < 3) out.push(where + "nothing on the screen moved or changed for about 3 seconds, even with its start button pressed, the arrow keys, WASD and Space held and the screen tapped: it looks frozen or never starts");
