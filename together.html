@@ -15116,6 +15116,9 @@ async function askFirst(cands, messages, msg, onText, cap, more, track) {
 		if (track) track.id = m.id;
 		try {
 			const out = await stream(m.id, messages, onText || (() => {}), busy.signal, { ...(cap && speed() !== "max" ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", cap, m.id)) : effortExtra(m.id)), ...(more || {}) }, msg);
+			// (an empty answer is no answer: the next one is asked. Dec 12 a tester sent back nothing in 0 s and the build went
+			// out as "tested, no bugs")
+			if (typeof out === "string" && !out.trim()) { lastErr = Object.assign(new Error(shortName(m) + " sent back nothing"), { empty: true }); continue; }
 			return { out, model: m };
 		} catch (e) {
 			if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;

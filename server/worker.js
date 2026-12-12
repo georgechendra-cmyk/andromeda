@@ -1228,6 +1228,9 @@ async function gatewayCatalog(g) {
 		for (const m of items.slice().sort((a, b) => a.id.length - b.id.length)) put(bareKey(m.id), m.id);
 		for (const m of items) put(bareKey(m.id.replace(/-(openrouter(-backup)?|or)$/i, "")), m.id);
 		for (const m of items) if (m.name && m.name !== m.id) put(bareKey(m.name), m.id);
+		// (a name it only has with a date tag on the end stands for the model too, the newest date first: Dec 12 Flaz had
+		// "deepseek-v4.1-flash-1017" and no plain "deepseek-v4.1-flash", so a cheap strong model was never offered)
+		for (const m of items.slice().sort((a, b) => (a.id < b.id ? 1 : -1))) { const k = bareKey(m.id), d = /[a-z]\d{4,8}$/.test(k) ? k.replace(/\d{4,8}$/, "") : ""; if (d.length >= 6) put(d, m.id); }
 		// its picture and video models (a gateway that lists them with type: image or video, as MarkasAI does)
 		const objs = raw.map((m) => (typeof m === "string" ? { id: m } : m)).filter((m) => m && m.id);
 		const typed = objs.some((m) => m.type);
