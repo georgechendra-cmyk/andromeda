@@ -1254,6 +1254,9 @@ textarea#input { padding: 16px 20px 6px; }
 .art .icon[hidden] { display: none; }
 .art-b { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .art-frame { flex: 1; width: 100%; border: 0; display: block; background: #fff; }
+.art-phone { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 18px; background: var(--bg2, #f0f0f2); overflow: auto; }
+.art-phone .art-frame { flex: none; width: 390px; height: min(844px, 100%); max-height: 844px; border-radius: 46px; border: 11px solid #121214; box-shadow: 0 30px 60px -20px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.08) inset; }
+#artDevice.on { color: var(--fg, #0d0d0e); background: rgba(127,127,127,.16); }
 .art-files { flex: none; margin: 0; padding: 10px 12px 0; }
 .art-code { flex: 1; min-height: 0; margin: 0; padding: 16px 18px; overflow: auto; font: 12.5px/1.6 var(--mono); white-space: pre; tab-size: 4; }
 .art-drag { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 3; }
@@ -2399,6 +2402,7 @@ html[data-app="together"] .auth-main { align-self: center; }
 			<div class="art-t"><b id="artTitle"></b><small id="artSub"></small></div>
 			<button class="art-next" id="artNext" hidden>New version ready · Load it</button>
 			<div class="seg2" id="artViews" role="tablist"><button data-artview="preview" role="tab" class="on">Preview</button><button data-artview="code" role="tab">Code</button></div>
+			<button class="icon" id="artDevice" title="As on a phone, or wide" aria-label="As on a phone, or wide" hidden><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></button>
 			<button class="icon" id="artReload" title="Start it again" aria-label="Start it again"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
 			<button class="icon" id="artCopy" title="Copy the code" aria-label="Copy the code"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3"/><rect x="3" y="8" width="13" height="13" rx="2"/></svg></button>
 			<button class="icon" id="artDl" title="Download" aria-label="Download"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
@@ -11759,10 +11763,12 @@ function kindOf(text, project) {
 const isGameAsk = (text, project) => kindOf(text, project) === "game";
 async function anyDesign(text, msg) {
 	const ask = String(text).slice(0, 3000);
-	const out = await designCall("gameDesign", "Someone asked for this:\n\n" + ask + "\n\nFirst decide what they want made, from what they mean (never from which words they used): a GAME (anything played), a WEBSITE (pages people visit about someone or something), or an APP (a tool, or anything else code makes). The first line of your answer is exactly \"KIND: game\", \"KIND: website\" or \"KIND: app\". Then follow only the brief for that kind, for the request above.\n\n=== THE BRIEF FOR A GAME ===\n" + GAME_BRIEF() + "\n\n=== THE BRIEF FOR A WEBSITE ===\n" + SITE_BRIEF() + "\n\n=== THE BRIEF FOR AN APP ===\n" + APP_BRIEF(), msg, "The designer is deciding what to make", "design");
+	const out = await designCall("gameDesign", "Someone asked for this:\n\n" + ask + "\n\nFirst decide what they want made, from what they mean (never from which words they used): a GAME (anything played), a WEBSITE (pages people visit about someone or something), or an APP (a tool, or anything else code makes). The first line of your answer is exactly \"KIND: game\", \"KIND: website\" or \"KIND: app\", and the second exactly \"SCREEN: phone\" or \"SCREEN: computer\": the screen it's mostly used on, from what it is (something people reach for in their hand through the day is phone; something worked at on a desk is computer). Then follow only the brief for that kind, for the request above.\n\n=== THE BRIEF FOR A GAME ===\n" + GAME_BRIEF() + "\n\n=== THE BRIEF FOR A WEBSITE ===\n" + SITE_BRIEF() + "\n\n=== THE BRIEF FOR AN APP ===\n" + APP_BRIEF(), msg, "The designer is deciding what to make", "design");
 	const m = /^\s*\**\s*KIND:\s*\**\s*(game|website|app)/im.exec(String(out || ""));
 	if (m) { const k = m[1].toLowerCase() === "website" ? "site" : m[1].toLowerCase(); KIND_OF.set(ask, k); msg.what = k; if (KIND_OF.size > 200) KIND_OF.delete(KIND_OF.keys().next().value); }
-	return String(out || "").replace(/^\s*\**\s*KIND:.*(\n|$)/im, "").trim();
+	const sc = /^\s*\**\s*SCREEN:\s*\**\s*(phone|computer)/im.exec(String(out || ""));
+	if (sc) msg.screen = sc[1].toLowerCase();
+	return String(out || "").replace(/^\s*\**\s*KIND:.*(\n|$)/im, "").replace(/^\s*\**\s*SCREEN:.*(\n|$)/im, "").trim();
 }
 // a complaint or correction about what was made: kept as a lesson for that kind of thing (or that occasion's look), from now on
 async function craftLesson(raw, lesson, mood) {
@@ -15881,9 +15887,11 @@ async function buildApp(text, atts, pick) {
 	const had = !prev || prev.starter ? DESIGNED.get(dkey) : null;
 	if (had && had.who && !msg.designer) msg.designer = had.who;
 	const design = !prev || prev.starter ? (had && had.d) || await anyDesign(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
-	if (design && !had) { DESIGNED.set(dkey, { d: design, who: msg.designer || null, what: msg.what || null }); if (DESIGNED.size > 20) DESIGNED.delete(DESIGNED.keys().next().value); }
+	if (design && !had) { DESIGNED.set(dkey, { d: design, who: msg.designer || null, what: msg.what || null, screen: msg.screen || null }); if (DESIGNED.size > 20) DESIGNED.delete(DESIGNED.keys().next().value); }
 	// (what it is: the designer's decision, kept on the project for its later changes)
 	if (had && had.what) { msg.what = had.what; KIND_OF.set(String(text).slice(0, 3000), had.what); }
+	if (had && had.screen) msg.screen = had.screen;
+	if (current && msg.screen) current.screen = msg.screen;
 	if (current && msg.what) current.what = msg.what; else if (current && current.what) KIND_OF.set(String(text).slice(0, 3000), current.what);
 	const isGame = isGameAsk(text, current);
 	const rules = "You are an expert engineer working in a browser sandbox with a live preview.\n" +
@@ -15902,7 +15910,9 @@ async function buildApp(text, atts, pick) {
 		(appKey ? BACKEND_RULE + appToolsRule() : "- Don't store anything the app can't lose (no localStorage needed).\n") + SECURITY_RULE +
 		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short sentences for the person, in everyday words: what it is or what changed, and how to use or play it, controls included. No technical words (no loops, frame rates, state, buffering, DPI, engines or library names) and no praise of it)\n" +
 		"Write each file COMPLETE. No markdown fences around files.\n" +
-		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
+		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg)
+		// (made for phones, by the designer's call: built for one held in the hand first)
+		+ ((msg.screen || (current && current.screen)) === "phone" && !isGameAsk(text, current) ? "\n\nIt's made for phones (the designer's call, and it's shown in a phone): build it for a 390 by 844 screen held in one hand first, the way the best native apps are (a bottom tab bar or the main action within the thumb's reach, large titles, sheets that slide up, safe areas respected, nothing that needs hover), and let it widen gracefully on a computer." : "");
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
@@ -16031,7 +16041,7 @@ async function buildApp(text, atts, pick) {
 	if (!unfinished) learnLesson("app", goal, msg, !!(msg.tested && msg.tested.ok), null).catch(() => {});
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey), "index.html": withBackendTag(files["index.html"]) };
-	msg.data = { files, title, appKey, asks: [...asks, String(text).slice(0, 1500)].slice(-8), notDone: (ASKED.get(msg) || {}).notDone || [] };
+	msg.data = { files, title, appKey, screen: msg.screen || (current && current.screen) || "", asks: [...asks, String(text).slice(0, 1500)].slice(-8), notDone: (ASKED.get(msg) || {}).notDone || [] };
 	// (remembered as made: its title and what it is, from its own page)
 	if (!unfinished && (!prev || prev.starter)) {
 		const h = String(files["index.html"] || ""), what = ((h.match(/<meta\s+name=["']description["']\s+content=["']([^"']{8,200})/i) || [])[1] || (h.match(/<h1[^>]*>([^<]{3,80})/i) || [])[1] || String(text).slice(0, 120)).trim();
@@ -23162,12 +23172,21 @@ const SANDBOX_META = SANDBOX_CSP;
 // that won't be framed, like a map, would otherwise show nothing)
 const LINK_OUT = "<script>document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(/^(https?:)?\\/\\//i.test(h)){a.target='_blank';a.rel='noopener'}},true)<\/script>";
 const sealed = (h) => (/<head[^>]*>/i.test(h) ? h.replace(/<head[^>]*>/i, (x) => x + SANDBOX_META + LINK_OUT) : "<!doctype html>" + SANDBOX_META + LINK_OUT + h);
+// (the phone button: an app shown in a phone, or wide; remembered for each app while the page is open)
+const ART_PHONE = new Set(), ART_WIDE = new Set();
+document.addEventListener("click", (e) => {
+	if (!e.target.closest || !e.target.closest("#artDevice") || !ART) return;
+	const k = ART.i + ":" + (current && current.id), now = $("#artDevice").classList.contains("on");
+	ART_PHONE.delete(k); ART_WIDE.delete(k);
+	(now ? ART_WIDE : ART_PHONE).add(k);
+	drawArt();
+});
 function artFor(i) {
 	const m = current && current.msgs[i];
 	if (!m || !m.data) return null;
 	if (m.kind === "app") {
 		const files = m.data.files || {}, page = appDoc(files);
-		return { kind: "app", i, title: m.data.title || "App", sub: "App · " + Object.keys(files).length + " file" + (Object.keys(files).length === 1 ? "" : "s"), sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", doc: sealed(page), page, files: Object.entries(files).map(([name, text]) => ({ name, text })) };
+		return { kind: "app", i, phone: m.data.screen === "phone", title: m.data.title || "App", sub: "App · " + Object.keys(files).length + " file" + (Object.keys(files).length === 1 ? "" : "s"), sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", doc: sealed(page), page, files: Object.entries(files).map(([name, text]) => ({ name, text })) };
 	}
 	if (m.kind === "sim") {
 		const h = m.data.html || "";
@@ -23292,9 +23311,13 @@ function drawArt() {
 	$("#artInst").hidden = a.kind !== "app" || building;
 	if (isDoc) { $("#artViews").hidden = true; drawCanvas(); return; }
 	const body = $("#artBody");
+	$("#artDevice").hidden = a.kind !== "app" || building || a.view !== "preview" || onPhone();
 	if (a.view === "preview") {
-		body.innerHTML = '<iframe class="art-frame"></iframe>';
-		const f = body.firstChild;
+		// (an app made for phones, on a computer: shown in a phone, as it'll be used; the phone button shows it wide)
+		const inPhone = a.kind === "app" && !onPhone() && (ART_WIDE.has(a.i + ":" + (current && current.id)) ? false : a.phone || ART_PHONE.has(a.i + ":" + (current && current.id)));
+		$("#artDevice").classList.toggle("on", inPhone);
+		body.innerHTML = inPhone ? '<div class="art-phone"><iframe class="art-frame"></iframe></div>' : '<iframe class="art-frame"></iframe>';
+		const f = body.querySelector(".art-frame");
 		f.setAttribute("sandbox", a.sandbox || "allow-scripts");
 		f.setAttribute("allow", "fullscreen; clipboard-write");
 		f.setAttribute("title", a.title);
