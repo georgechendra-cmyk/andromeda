@@ -11341,19 +11341,22 @@ async function craftBrief(raw, mood) {
 // ---- the game designer (Dec 12): three concepts that differ in what the person left open, each judged on what makes a
 // game spread (a moment worth clipping, fun in the first ten seconds, one clear twist), the strongest picked and designed:
 // hook, loop, twists, a fair ramp, the feel, the look (from what the kit makes well), win and lose. Whatever they named
-// stays exactly as they said. One call, its thinking held to medium: a few cents (7,000 tokens at most)
+// stays exactly as they said. One call, never capped: it thinks as hard as its rank was earned at (the owner, Dec 12: "never
+// cap only for testing")
 const DESIGN_KIT = "What the build can do well (Celestin Kit 3D, tested): 3D lands (themes: meadow, alpine, snow, desert, autumn, tropical, volcanic, alien, dusk, night) or cities by day or night, with real lighting, sun shafts and fog; people the kit makes itself with any look (kind: human, zombie, ghoul with glowing eyes, robot, knight; clothes: jacket, hoodie, tee, vest, armor, robe; hats, hair, colours), who walk, run, aim, fall; a third-person player who runs, jumps, shoots, drives any car; cars with chases; guns; explosions, sparks, camera shake; landmarks (campfire, tent, ruin, tower, cabin, shrine, standing stones, wreck, chest, crate, barrel, torch, sign); missions with steps, money, a minimap, a title screen, pause, notices. Or a 2D canvas game when that's the better game.";
 // one designer's call, shared by games, websites and apps: the design from its TITLE on, credited to the designer
 async function designCall(job, prompt, msg, status, thing) {
 	const m = bestFor(job)[0];
 	if (!m) return "";
-	const id = (m.m || m).id;
+	const id = (m.m || m).id, s = speed(), lvl = m.effort || EFFORT.get(id) || "";
+	// (the level it earned its rank at; Max as hard as it can, Fast lightly, Auto never at max: the same as every call)
+	const think = s === "max" ? effortFor(id, "max") : s === "fast" ? effortFor(id, lvl && LEVELS.indexOf(lvl) > LEVELS.indexOf("low") ? "low" : lvl) : effortFor(id, lvl === "max" ? "xhigh" : lvl);
 	const prevStatus = msg.status;
 	msg.status = status; updateLast();
 	let out = "";
-	try { out = String(await stream(id, [{ role: "user", content: prompt }], () => {}, busy.signal, { max_tokens: 7000, ...effortFor(id, "medium") }, msg)); }
+	try { out = String(await stream(id, [{ role: "user", content: prompt }], () => {}, busy.signal, { ...think }, msg)); }
 	finally { msg.status = prevStatus; updateLast(); }
-	const at = out.search(/^\W*TITLE\b/im), design = (at >= 0 ? out.slice(at) : out).trim().slice(0, 6000);
+	const at = out.search(/^\W*TITLE\b/im), design = (at >= 0 ? out.slice(at) : out).trim();
 	if (design.length < 300) return "";
 	const name = ((design.match(/^\W*TITLE\W*[:\-–]?\s*(.+)$/im) || [])[1] || "").replace(/[*_#]/g, "").trim().slice(0, 60);
 	msg.designer = { name: shortName(m.m || m), desc: "Designer: " + (/\b(pitch|concept|idea)/i.test(out.slice(0, Math.max(0, at))) ? "pitched three " + thing + "s and picked " : "designed ") + (name || "the " + thing) + " before it was built" };
@@ -15433,7 +15436,7 @@ async function buildApp(text, atts, pick) {
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && hard && !prev && (await canDeepen(by))) msg.deepNow = true;
 	// (the design's own tries go to the tester with the request: each one is something that must work)
-	const tries = design ? String(design).split(/\n(?=\W*[A-Z][A-Z ,']{3,}\b)/).filter((p) => /^\W*(THE CHECKS|WHAT WORKS)\b/.test(p)).join("\n").trim().slice(0, 1500) : "";
+	const tries = design ? String(design).split(/\n(?=\W*[A-Z][A-Z ,']{3,}\b)/).filter((p) => /^\W*(THE CHECKS|WHAT WORKS)\b/.test(p)).join("\n").trim() : "";
 	if (!unfinished) files = await heal(files, tries ? goal + "\n\nThe team's design says these must work (try each one):\n" + tries : goal, msg, rules, !prev || !!prev.starter, by);
 	const merged = !!msg.deepMerged;
 	delete msg.deepNow; delete msg.deepMerged;
