@@ -13476,12 +13476,12 @@ function layoutProbe(id, phone) {
 // (its start button, then the arrows, WASD and Space held and the screen tapped) and reports what a player would hit
 function gameProbe(id, phone, game) {
 	function send(d) { try { parent.postMessage({ andromedaGame: id, data: d }, "*"); } catch (e) {} }
-	const heard = {}, errs = [];
+	const heard = {}, errs = [], hears = new Set();
 	let frames = 0, inputAt = 0;
 	try {
 		const add = EventTarget.prototype.addEventListener;
 		// (a click on a menu button isn't a way to play: those are counted apart)
-		EventTarget.prototype.addEventListener = function (t, fn, o) { try { const k = String(t) + (/^(BUTTON|A|INPUT|SELECT|LABEL)$/.test((this && this.tagName) || "") && /^(click|mousedown|mouseup)$/.test(String(t)) ? ":menu" : ""); heard[k] = (heard[k] || 0) + 1; } catch (e) {} return add.call(this, t, fn, o); };
+		EventTarget.prototype.addEventListener = function (t, fn, o) { try { const k = String(t) + (/^(BUTTON|A|INPUT|SELECT|LABEL)$/.test((this && this.tagName) || "") && /^(click|mousedown|mouseup)$/.test(String(t)) ? ":menu" : ""); heard[k] = (heard[k] || 0) + 1; if (/^(click|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)$/.test(String(t))) { const top = this === window || this === document || this === document.documentElement || this === document.body; let kit = false; if (top) { try { kit = /\/(ck|three(\.min)?)\.js/.test(String(new Error().stack || "")); } catch (e) {} } if (!kit) hears.add(this); } } catch (e) {} return add.call(this, t, fn, o); };
 		const raf = window.requestAnimationFrame;
 		if (raf) window.requestAnimationFrame = function (cb) { frames++; return raf.call(window, cb); };
 	} catch (e) {}
@@ -13564,9 +13564,27 @@ function gameProbe(id, phone, game) {
 					try { [].slice.call(document.querySelectorAll("canvas")).forEach(function (c) { const r = c.getBoundingClientRect(), w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); big = Math.max(big, (w * h) / (innerWidth * innerHeight)); }); } catch (e) {}
 					if (big > 0 && big < 0.45) out.push(where + "the play area is only " + Math.round(big * 100) + "% of the screen: the game should fill most of it, with its score and controls over it");
 					// (words over the game while it's played, measured (Dec 6: a "GTA" build had five panels of instructions and readouts covering ~40% of the screen))
-					try { var hud = 0, nHud = 0, ex = ""; [].slice.call(document.querySelectorAll("body *")).forEach(function (el) { var cs = getComputedStyle(el); if (!/fixed|absolute/.test(cs.position) || cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return; for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/fixed|absolute/.test(getComputedStyle(p).position)) return; var t = (el.innerText || "").trim(); if (t.length < 12 || el.tagName === "CANVAS" || el.querySelector("canvas")) return; var r = el.getBoundingClientRect(), a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); if (a < innerWidth * innerHeight * 0.004) return; hud += a; nHud++; if (!ex) ex = t.split("\n")[0].slice(0, 40); }); hud /= innerWidth * innerHeight; if (game && hud > 0.16) out.push(where + "while it's played, " + nHud + " panels of words cover about " + Math.round(hud * 100) + "% of the screen (such as \"" + ex + "\"): keep on screen only what playing needs (a small score, objective, health or speed readout, a minimap), small and at the edges; instructions go on the start screen in one short line, and the rest goes"); } catch (e) {}
+					try { var hud = 0, nHud = 0, ex = ""; var paints = function (cs) { var bg = cs.backgroundColor || ""; return (cs.backgroundImage && cs.backgroundImage !== "none") || (bg && bg !== "transparent" && !/rgba\([^)]*,\s*0(\.0+)?\)$/.test(bg)) || (cs.backdropFilter && cs.backdropFilter !== "none") || (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== "none") || (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none"); };
+					var measure = function (el, cs) { cs = cs || getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return; var t = (el.innerText || "").trim(); if (t.length < 12 || el.tagName === "CANVAS" || el.querySelector("canvas")) return; var kids = [].slice.call(el.children); if (!paints(cs) && kids.length) { kids.forEach(function (k) { measure(k); }); return; } var r = el.getBoundingClientRect(), a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); if (a < innerWidth * innerHeight * 0.004) return; hud += a; nHud++; if (!ex) ex = t.split("\n")[0].slice(0, 40); };
+					[].slice.call(document.querySelectorAll("body *")).forEach(function (el) { var cs = getComputedStyle(el); if (!/fixed|absolute/.test(cs.position) || cs.visibility === "hidden" || cs.display === "none" || +cs.opacity < 0.05) return; for (var p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/fixed|absolute/.test(getComputedStyle(p).position)) return; measure(el, cs); }); hud /= innerWidth * innerHeight; if (game && hud > 0.16) out.push(where + "while it's played, " + nHud + " panels of words cover about " + Math.round(hud * 100) + "% of the screen (such as \"" + ex + "\"): keep on screen only what playing needs (a small score, objective, health or speed readout, a minimap), small and at the edges; instructions go on the start screen in one short line, and the rest goes"); } catch (e) {}
 					const de = document.documentElement, tall = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
 					if (tall > innerHeight * 1.25) out.push(where + "the game's page scrolls (about " + (tall / innerHeight).toFixed(1) + " screens tall): a game fits one screen, with nothing to scroll past (no panels of instructions or tips beside or below it)");
+					// (its buttons not on screen yet that nothing will ever hear)
+					try {
+						const code = [].slice.call(document.scripts).map(function (s) { return s.src ? "" : s.text; }).join("\n");
+						const hidden = function (el) { if (!el.getClientRects().length) return true; for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity < 0.05) return true; } return false; };
+						const on = function (e) { return hears.has(e) || !!(e.onclick || e.onpointerdown || e.onpointerup || e.onmousedown || e.onmouseup || e.ontouchstart || e.ontouchend); };
+						const deaf = [];
+						if (!on(window)) [].slice.call(document.querySelectorAll("button:not([disabled]),[role=button],input[type=button]")).forEach(function (b) {
+							if (deaf.length >= 3 || b.closest(".ckr,form,a[href]") || !hidden(b)) return;
+							const names = [b.id].concat([].slice.call(b.classList)).concat([].slice.call(b.attributes).map(function (a) { return a.name; }).filter(function (n) { return /^data-/.test(n); })).filter(Boolean);
+							if (!names.length || names.some(function (n) { return code.indexOf(n) >= 0; })) return;
+							for (let e = b; e; e = e.parentNode) if (on(e)) return;
+							const t = (b.innerText || b.textContent || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 40);
+							if (t) deaf.push("\"" + t + "\"");
+						});
+						if (deaf.length) out.push(where + deaf.join(", ") + (deaf.length > 1 ? " (buttons" : " (a button") + " on a screen that isn't showing yet, such as the end, results or pause screen) " + (deaf.length > 1 ? "have" : "has") + " nothing listening for a click or tap, and the code never wires " + (deaf.length > 1 ? "them" : "it") + " up: pressing " + (deaf.length > 1 ? "them" : "it") + " will do nothing. Give " + (deaf.length > 1 ? "each" : "it") + " its action (the same as its key, when it has one)");
+					} catch (e) {}
 					if (window.name === "playdebug") out.push("DEBUG " + JSON.stringify({ heard: heard, frames: frames, idleFrames: idleFrames, big: big, tall: tall, h: innerHeight, same: [f0 === f1, f1 === f2], game: game }));
 				} catch (e) { if (window.name === "playdebug") out.push("DEBUG error " + e); }
 				send(out);
