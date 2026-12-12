@@ -4992,8 +4992,9 @@ function renderConvoList() {
 	const sp = spaces().filter((s) => !q || s.name.toLowerCase().includes(q)), here = SPACE_VIEW || (current && current.msgs.length && current.space);
 	const projects = q && !sp.length ? "" : '<div class="convo-group">Projects</div>' + (q ? "" : '<button class="sp-i sp-new" data-spacenew>' + svgOf(FOLDER_D + '<path d="M12 10.5v5M9.5 13h5"/>', 17) + '<span class="t">New project</span></button>') +
 		sp.map((s) => '<div class="sp-row"><button class="sp-i' + (here === s.id ? " active" : "") + '" data-space="' + esc(s.id) + '">' + svgOf(FOLDER_D, 17) + '<span class="t">' + esc(s.name) + '</span></button><button class="x" data-spacedelid="' + esc(s.id) + '" title="Delete" aria-label="Delete the project ' + esc(s.name) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button></div>').join("");
-	$("#convos").innerHTML = projects + (html || '<div class="convo-group">No chats yet</div><button class="bring" id="bringChats">Bring your chats from ChatGPT or Claude</button>');
+	$("#convos").innerHTML = projects + (html || '<div class="convo-group">No chats yet</div><button class="bring" id="startChat">Start a new chat</button><button class="bring" id="bringChats">Import chats</button>');
 	if ($("#bringChats")) $("#bringChats").onclick = bringChats;
+	if ($("#startChat")) $("#startChat").onclick = () => $("#newChat").click();
 }
 // what to try, by kind of thing: a row of topics, four ideas under the chosen one
 const ico = (d) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
@@ -13236,15 +13237,21 @@ function kitPlay(send, play) {
 				} catch (e) { R.stepErr = String(e && e.message || e).slice(0, 120); }
 			}
 			// (the main thing a person does to others, where there's someone to do it to: the nearest aimed at, fired on six times)
-			var near = foes().filter(function (f) { return Math.hypot(f.x - p.x, f.z - p.z) < 80; }).sort(function (u, v) { return Math.hypot(u.x - p.x, u.z - p.z) - Math.hypot(v.x - p.x, v.z - p.z); })[0];
+			// (a target 3-80 m away where there is one (a person right on top of the player is hard to aim at from behind), the
+			// camera given time to turn to it, aimed again, then fired; shots only counted while the player is up)
+			var pick = function () { var L = foes().map(function (f) { return [f, Math.hypot(f.x - p.x, f.z - p.z)]; }).filter(function (a) { return a[1] < 80; }).sort(function (u, v) { return (u[1] < 3) - (v[1] < 3) || u[1] - v[1]; }); return L.length ? L[0][0] : null; };
+			var aim = function (t) { var cam = p.cam; if (!cam || !t.obj || !p.obj) return; for (var k = 0; k < 2; k++) { var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), px = p.x - cy * 0.6, pz = p.z + sy * 0.6, py = p.obj.position.y + 1.7, ex = t.obj.position.x, ez = t.obj.position.z, ey = t.obj.position.y + 1.1; cam.yaw = Math.atan2(ex - px, ez - pz); cam.pitch = Math.max(-0.55, Math.min(1.05, -Math.atan2(ey - py, Math.hypot(ex - px, ez - pz)))); } };
+			var near = pick();
 			if (near && !p.car && (p.armed || acts.some(function (x) { return x.mouse; }))) {
-				var hp = function () { return foes().reduce(function (s, f) { return s + (+f.hp || 0); }, 0); }, n0 = foes().length, h0 = hp(), cam = p.cam, e0 = { fire: ev.fire, hurt: ev.hurt };
-				for (i = 0; i < 6; i++) {
-					if (cam && near.obj && p.obj) for (var k = 0; k < 2; k++) { var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), px = p.x - cy * 0.6, pz = p.z + sy * 0.6, py = p.obj.position.y + 1.7, ex = near.obj.position.x, ez = near.obj.position.z, ey = near.obj.position.y + 1.1; cam.yaw = Math.atan2(ex - px, ez - pz); cam.pitch = Math.max(-0.55, Math.min(1.05, -Math.atan2(ey - py, Math.hypot(ex - px, ez - pz)))); }
-					await GW(0.28, 3000); await click(); await GW(0.12, 1500);
+				var e0 = { hurt: ev.hurt }, fired = 0, dist = Math.round(Math.hypot(near.x - p.x, near.z - p.z));
+				for (var tries = 0; tries < 14 && fired < 6; tries++) {
+					if (!p.alive) { await GW(1, 6000); continue; }
+					var tg = pick(); if (!tg) break;
+					aim(tg); await GW(0.45, 4000); aim(tg);
+					var f0 = ev.fire; await click(); await GW(0.15, 2000); if (ev.fire > f0) fired++;
 				}
 				await GW(0.5, 4000);
-				R.shot = { dist: Math.round(Math.hypot(near.x - p.x, near.z - p.z)), fired: ev.fire - e0.fire, hit: ev.hurt > e0.hurt || foes().length < n0 || hp() < h0 - 0.01 || !near.alive };
+				R.shot = { dist: dist, fired: fired, hit: ev.hurt > e0.hurt };
 			}
 			R.progress = txt() !== text0;
 			clearInterval(sample); R.seen = mx; R.expect = play.expect || null;
@@ -24842,7 +24849,7 @@ async function exportAll() {
 }
 // for someone coming from ChatGPT or Claude: how to get their export, then pick it
 function bringChats() {
-	openModal('<h2>Bring your chats</h2><p class="sub">Everything you talked about in ChatGPT or Claude, here, so you can pick up where you left off. It\'s read in this browser; nothing is uploaded.</p>' +
+	openModal('<h2>Import chats</h2><p class="sub">Your chats from another AI, here, so you can pick up where you left off. It\'s read in this browser; nothing is uploaded.</p>' +
 		'<div class="field"><label>1. Ask for your export</label><div class="help"><b>ChatGPT:</b> Settings → Data controls → Export data.<br><b>Claude:</b> Settings → Privacy → Export data.<br>A link comes by email in a few minutes; download the .zip.</div></div>' +
 		'<div class="field"><label>2. Pick it here</label><div class="row" style="gap:8px"><button class="btn dark" id="bringPick">Choose the .zip</button></div><input type="file" id="bringFile" accept=".zip,.json,application/zip,application/json" hidden><div class="help">Or the conversations.json inside it. Your chats (and Claude\'s projects, with their files) come over as they were.</div></div>');
 	$("#bringPick").onclick = () => $("#bringFile").click();
