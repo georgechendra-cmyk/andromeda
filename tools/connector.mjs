@@ -15,7 +15,7 @@
 // pairing code it prints (paste it into Celestin once, under Connect apps).
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, dirname, resolve, extname, relative } from "node:path";
@@ -158,7 +158,9 @@ const COMPUTER = [
 	["list_files", "List the files under a folder, optionally only those matching a pattern like **/*.java.", { path: S("the folder"), pattern: S("a glob pattern") }, ["path"]],
 	["search_files", "Search the files under a folder for a regular expression (like grep). Returns the matching lines with where they are.", { path: S("the folder (or one file)"), regex: S("the regular expression"), pattern: S("only files matching this glob, like *.ts") }, ["path", "regex"]],
 	["open", "Open a file, folder or web link in its usual app on the user's computer.", { target: S("the path or link") }, ["target"]],
-	["screenshot", "See the user's whole screen right now.", {}, []],
+	["screenshot", "See the user's whole screen right now, as a picture whose pixels are what act's x and y mean.", {}, []],
+	["windows", "The windows open on the user's computer right now: each one's title and app, and which one is in front. To work in one, give its title (or part of it) as act's window.", {}, []],
+	["act", "Use the mouse and keyboard on the user's computer, the way a person does: for any desktop app or game (Roblox, Minecraft, a program that has no website), or anything the browse tools can't reach. Look first with screenshot: x and y are pixels in the last screenshot. Steps run in order, each {do, ...}: click {x, y, button: left|right|middle, count: 2 for a double click}; move {x, y}; drag {x, y, to_x, to_y}; look {dx, dy, ms} turns a game's camera by moving the mouse that far (dx right, dy down), over ms; scroll {x, y, amount: notches, + down, - up}; type {text}; press {key} taps a key or combo (enter, esc, space, tab, ctrl+s, alt+tab, f5); hold {key, ms} holds keys down for that long (w for 2000 ms walks forward in most games; w+shift runs; w+a goes diagonally); down {key} / up {key} keep a key or mouse_left / mouse_right held across the steps that follow (hold mouse_left to mine in Minecraft while you look); wait {ms}. Everything held is let go at the end. It brings window to the front first when given, and returns a screenshot of how it ended: look at it before the next move. It stops if the user moves the mouse (it's their computer). Never buy anything, type a password or card, or accept terms with it.", { steps: { type: "array", description: "what to do, in order", items: { type: "object", properties: { do: { type: "string", enum: ["click", "move", "drag", "look", "scroll", "type", "press", "hold", "down", "up", "wait"] }, x: N("from the left of the last screenshot, in its pixels"), y: N("from the top of the last screenshot, in its pixels"), to_x: N("where a drag ends"), to_y: N("where a drag ends"), dx: N("look: how far right (negative: left)"), dy: N("look: how far down (negative: up)"), button: S("left, right or middle"), count: N("clicks (2: a double click)"), amount: N("scroll notches"), text: S("what to type"), key: S("a key or keys joined by +, like w, space, ctrl+c, w+shift, mouse_left"), ms: N("how long, in milliseconds") }, required: ["do"] } }, window: S("part of the title of the window to do it in (from windows), brought to the front first"), what: S("what this does, in a few words, as the user will see it when asked (like: walk to the tree and mine it)") }, ["what"]],
 	["browse_open", "Open a website in Celestin's own browser window on the user's computer (they can see it; sites they've signed in to there stay signed in). Returns the page's words and its links, buttons and fields, numbered.", { url: S("the address") }, ["url"]],
 	["browse_read", "Read the open page again (after it changed), with its controls numbered.", {}, []],
 	["browse_click", "Click a link or button on the open page by its number (from browse_open or browse_read). Returns the page after.", { n: N("its number"), what: S("what it is, in a few words, as the user will see it when asked (like: the Post button)") }, ["n", "what"]],
@@ -166,6 +168,7 @@ const COMPUTER = [
 	["browse_login", "Sign in on the open page with the login the user saved for this site in their password vault on their computer: the computer types it in itself, so you never see it, and only on the exact site it was saved for. If none is saved, ask them to add it under Plugins, then Passwords. Never ask the user for a password.", { site: S("the site, as the user will see it when asked (like: instagram.com)") }, ["site"]],
 	["browse_pay", "Pay on the open payment page with a card the user saved on this computer, once they've said yes to it in the chat (Celestin asks them, with these details): this computer types the card in itself (number, expiry, security code, name), so you never see it, then presses the page's pay button. Only on the site and for the amount they agreed to: both are checked on the page first. Fill everything else on the page before (a plate or bill number, an email) and get to the step that asks for the card. Afterwards read the page: it's paid only if it says so. A code their bank sends goes to them with browse_ask. Never for moving money to a person or between accounts.", { amount: S("the amount exactly as the page shows it (like Rp15.000)"), payee: S("who gets paid, as the page names them (like: Parkir Kota Jakarta)"), site: S("the payment page's site (like: pay.parkir.go.id)"), card: S("the last 4 digits of the saved card, when they have more than one"), n: N("the pay button's number, if you know it (from browse_read)") }, ["amount", "payee", "site"]],
 	["browse_look", "See the open page as a picture.", {}, []],
+	["browse_upload", "Put files from the user's computer into the open page's upload: a photo or video to post on Instagram, TikTok, YouTube or X, an attachment, a CV. n is the upload button's or file field's number (from browse_read); with no n, the page's own file field is used. Only files the user asked to share there; it doesn't post anything by itself (the page's own Share or Post button does, with browse_click).", { paths: { type: "array", items: S("a file (absolute, or from the user's home folder)"), description: "the files" }, n: N("the upload button or file field's number"), what: S("what's uploaded where, in a few words, as the user will see it when asked (like: the beach photo to a new Instagram post)") }, ["paths", "what"]],
 	["browse_ask", "Hand the window to the user for something only they can or should do: type a code a site sent them, a search or detail only they know, a password that isn't saved, or prove they're human. Celestin's cursor clicks into the field (n, when there is one), highlights it and waits until they press Continue or Enter. Returns the page after.", { what: S("what they need to do, in a few words (like: type the code the bank texted you)"), n: N("the field's number, if it's one field") }, ["what"]],
 	["browse_teach", "Watch the user do a task once in Celestin's window, so you can do it for them after: they do it their way (open sites, click, type) and press Done, and you get every step they took in words (never a password or a card detail). Use it when they want to show you or teach you how they do something. Then save it with remember_routine.", { what: S("the task they'll show you, in a few words"), url: S("a site to open first, if they named one") }, ["what"]],
 	["call_join", "Join a video call (Google Meet, Zoom, Microsoft Teams) from its link, in Celestin's browser on the user's computer, as a guest with the name given (Celestin unless they say), with no microphone or camera: it follows the call through its captions and reads its chat. Someone in the call may have to let it in. Only when the user asked for it.", { url: S("the call's full link (https://...)"), name: S("the name to join as (Celestin unless the user says)") }, ["url"]],
@@ -276,7 +279,7 @@ async function vaultRoute(req, res, u) {
 // visible on the screen, so the user sees what their team does and types any code a site sends them themselves.
 const BROWSERS = WIN ? [join(process.env["ProgramFiles(x86)"] || "C:/Program Files (x86)", "Microsoft/Edge/Application/msedge.exe"), join(process.env.ProgramFiles || "C:/Program Files", "Microsoft/Edge/Application/msedge.exe"), join(process.env.ProgramFiles || "C:/Program Files", "Google/Chrome/Application/chrome.exe"), join(process.env["ProgramFiles(x86)"] || "C:/Program Files (x86)", "Google/Chrome/Application/chrome.exe"), join(process.env.LOCALAPPDATA || HOME, "Google/Chrome/Application/chrome.exe")]
 	: process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"] : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
-let BR = null;
+let BR = null, CHOOSER = null;
 // (each frame from another site on the open page, by its frame id: its own session with the browser)
 const KIDS = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -338,7 +341,7 @@ async function br() {
 	let n = 0;
 	// (the cursor and its bar live in a world of their own, "celestin": the page's own code can't see them, fake them, or
 	// press Continue for the user; the page tells the connector what the user pressed through a binding only that world has)
-	ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.method === "Target.attachedToTarget" && m.params) { const ti = m.params.targetInfo || {}; if (ti.type === "iframe") KIDS.set(ti.targetId, { session: m.params.sessionId, url: ti.url }); } else if (m.method === "Target.detachedFromTarget" && m.params) { for (const [k, v] of KIDS) if (v.session === m.params.sessionId) KIDS.delete(k); } else if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } else if (m.method === "Runtime.bindingCalled" && m.params && m.params.name === "__celSay") { try { const pl = JSON.parse(m.params.payload), st = pl.state; if (pl.rec && CEL.state === "teach") teachRec(pl.rec); if (["work", "paused", "hand", "stop", "teach", "taught"].includes(st)) CEL.state = st; } catch {} } else if (m.method === "Page.frameNavigated" && !m.sessionId && m.params && m.params.frame && !m.params.frame.parentId && CEL.state === "teach") { teachRec({ t: "page", url: m.params.frame.url }); } else if (m.method === "Runtime.executionContextCreated" && m.params && m.params.context && m.params.context.name === "celestin" && m.params.context.auxData && m.params.context.auxData.frameId === CEL_FRAME) { CEL_CTX = m.params.context.id; if (CEL.state === "teach") setTimeout(() => { celSync(); celIn("window.__cel ? window.__cel.teach(" + JSON.stringify(CEL.hand) + ") : 0").catch(() => 0); }, 60); } };
+	ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.method === "Page.fileChooserOpened" && m.params) CHOOSER = m.params; if (m.method === "Target.attachedToTarget" && m.params) { const ti = m.params.targetInfo || {}; if (ti.type === "iframe") KIDS.set(ti.targetId, { session: m.params.sessionId, url: ti.url }); } else if (m.method === "Target.detachedFromTarget" && m.params) { for (const [k, v] of KIDS) if (v.session === m.params.sessionId) KIDS.delete(k); } else if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } else if (m.method === "Runtime.bindingCalled" && m.params && m.params.name === "__celSay") { try { const pl = JSON.parse(m.params.payload), st = pl.state; if (pl.rec && CEL.state === "teach") teachRec(pl.rec); if (["work", "paused", "hand", "stop", "teach", "taught"].includes(st)) CEL.state = st; } catch {} } else if (m.method === "Page.frameNavigated" && !m.sessionId && m.params && m.params.frame && !m.params.frame.parentId && CEL.state === "teach") { teachRec({ t: "page", url: m.params.frame.url }); } else if (m.method === "Runtime.executionContextCreated" && m.params && m.params.context && m.params.context.name === "celestin" && m.params.context.auxData && m.params.context.auxData.frameId === CEL_FRAME) { CEL_CTX = m.params.context.id; if (CEL.state === "teach") setTimeout(() => { celSync(); celIn("window.__cel ? window.__cel.teach(" + JSON.stringify(CEL.hand) + ") : 0").catch(() => 0); }, 60); } };
 	const send = (method, params = {}, sessionId) => new Promise((ok) => { const i = ++n; wait.set(i, ok); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); setTimeout(() => { if (wait.delete(i)) ok({ error: { message: method + " took too long" } }); }, 30000); });
 	await send("Page.enable");
 	KIDS.clear();
@@ -417,6 +420,43 @@ async function browse(name, a) {
 		return snapshot("");
 	}
 	if (name === "browse_read") return snapshot("");
+	if (name === "browse_upload") {
+		const files = [].concat(a.paths || a.path || []).map((p) => at(p));
+		if (!files.length) throw new Error("Say which file to upload.");
+		for (const f of files) { if (inVault(f)) throw new Error(VAULT_NO); let ok = false; try { ok = statSync(f).isFile(); } catch {} if (!ok) throw new Error("There's no file at " + f + "."); }
+		const b = await br();
+		await gate("uploading " + files.map((f) => f.split(/[\\/]/).pop()).join(", ").slice(0, 70));
+		const put = async (target, many) => { const r = await b.send("DOM.setFileInputFiles", { files: many ? files : files.slice(0, 1), ...target }); if (r.error) throw new Error("The page didn't take the file: " + r.error.message); };
+		const field = async (expr) => { const r = await b.send("Runtime.evaluate", { expression: expr, returnByValue: false }); return r.result && r.result.result && r.result.result.objectId; };
+		let how = "";
+		if (a.n != null) {
+			const sel = "document.querySelector('[data-celestin-n=\"" + Number(a.n) + "\"]')";
+			const kind = await inPage("(() => { const e = " + sel + "; return e ? (e.tagName === 'INPUT' && e.type === 'file' ? (e.multiple ? 'many' : 'one') : 'button') : ''; })()");
+			if (!kind) throw new Error("There's no number " + a.n + " on the page now: read it again with browse_read.");
+			if (kind !== "button") { await put({ objectId: await field(sel) }, kind === "many"); how = "its file field"; }
+			else {
+				// (a button that opens the file picker: the picker is answered here, never shown)
+				CHOOSER = null;
+				await b.send("Page.setInterceptFileChooserDialog", { enabled: true });
+				try {
+					const c = await controlAt(a.n);
+					await glide(c.x, c.y);
+					await clickAt(c.x, c.y);
+					for (let i = 0; i < 50 && !CHOOSER; i++) await sleep(100);
+					if (CHOOSER) { await put({ backendNodeId: CHOOSER.backendNodeId }, CHOOSER.mode === "selectMultiple"); how = "the file picker it opened"; }
+				} finally { await b.send("Page.setInterceptFileChooserDialog", { enabled: false }); }
+			}
+		}
+		if (!how) {
+			// (the page's own file field: often hidden behind a styled button; the newest one, as in a window just opened)
+			const many = await inPage("(() => { const l = [...document.querySelectorAll('input[type=file]')]; const e = l[l.length - 1]; return e ? (e.multiple ? 'many' : 'one') : ''; })()");
+			if (!many) throw new Error(a.n != null ? "Clicking " + a.n + " didn't open a file picker, and the page has no file field: find its upload button (browse_read) and give its number." : "This page has no file field: click its upload or create button first, then give its number.");
+			await put({ objectId: await field("[...document.querySelectorAll('input[type=file]')].pop()") }, many === "many");
+			how = "its file field";
+		}
+		await sleep(1500);
+		return snapshot("Put " + files.length + " file" + (files.length === 1 ? "" : "s") + " into " + how + ".");
+	}
 	if (name === "browse_click") { await gate("clicking " + String(a.what || "#" + a.n)); const c = await controlAt(a.n); await glide(c.x, c.y); await clickAt(c.x, c.y); await sleep(1200); return snapshot("Clicked " + a.n + "."); }
 	if (name === "browse_ask") {
 		await br(); await gate("handing it to you");
@@ -1124,9 +1164,12 @@ async function useComputer(name, a) {
 		spawn(WIN ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open", WIN ? ["/c", "start", "", target] : [target], { detached: true, stdio: "ignore", windowsHide: true }).unref();
 		return text("Opened " + target + ".");
 	}
+	if (name === "act") { const r = await act(a); if (process.env.CELESTIN_HANDS_DRY && hand.dry) { r.push({ type: "text", text: "DRY: " + hand.dry.log.join(" | ") }); hand.dry.log = []; } return r; }
+	if (name === "windows") return text(unb64(await hand("wins")).trim() + "\n(* is the window in front.)");
 	if (name === "screenshot") {
 		if (await cardOnScreen()) throw new Error(CARD_SHOWN);
 		if (!WIN) throw new Error("Screenshots work on Windows for now.");
+		try { return await shotNow(); } catch {}
 		const file = join(tmpdir(), "andromeda-screen-" + Date.now() + ".jpg");
 		const ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Left,$b.Top,0,0,$m.Size); $w=[Math]::Min(1600,$b.Width); $s=New-Object System.Drawing.Bitmap $m,$w,([int]($b.Height*$w/$b.Width)); $s.Save('" + file.replace(/'/g, "''") + "',[System.Drawing.Imaging.ImageFormat]::Jpeg)";
 		await new Promise((done) => { const c = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { windowsHide: true }); c.on("close", done); c.on("error", done); });
@@ -1134,6 +1177,219 @@ async function useComputer(name, a) {
 		return [{ type: "image", data: readFileSync(file).toString("base64"), mimeType: "image/jpeg" }];
 	}
 	throw new Error("There's no tool called " + name + ".");
+}
+// ------------------------------------------------------------------ the mouse and keyboard
+// What a person at the computer does with their hands, in any app or game: one helper that stays running (a game gets
+// its keys at once, not after a program starts each time), aware of the screen's scaling so a screenshot's pixels are
+// the screen's. Keys go in as the keyboard's own scan codes, which games read.
+const HANDS_CS = [
+	"using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Text;",
+	"public static class Hands {",
+	"[StructLayout(LayoutKind.Sequential)] public struct MI { public int dx; public int dy; public uint data; public uint flags; public uint time; public IntPtr extra; }",
+	"[StructLayout(LayoutKind.Sequential)] public struct KI { public ushort vk; public ushort scan; public uint flags; public uint time; public IntPtr extra; }",
+	"[StructLayout(LayoutKind.Explicit)] public struct U { [FieldOffset(0)] public MI mi; [FieldOffset(0)] public KI ki; }",
+	"[StructLayout(LayoutKind.Sequential)] public struct IN { public uint type; public U u; }",
+	"[StructLayout(LayoutKind.Sequential)] public struct PT { public int x; public int y; }",
+	"[StructLayout(LayoutKind.Sequential)] public struct RC { public int l; public int t; public int r; public int b; }",
+	"public delegate bool EnumProc(IntPtr h, IntPtr p);",
+	"[DllImport(\"user32.dll\")] static extern uint SendInput(uint n, IN[] i, int size);",
+	"[DllImport(\"user32.dll\")] static extern bool SetCursorPos(int x, int y);",
+	"[DllImport(\"user32.dll\")] static extern bool GetCursorPos(out PT p);",
+	"[DllImport(\"user32.dll\")] static extern uint MapVirtualKey(uint c, uint t);",
+	"[DllImport(\"user32.dll\")] static extern bool SetProcessDPIAware();",
+	"[DllImport(\"user32.dll\")] static extern bool EnumWindows(EnumProc f, IntPtr p);",
+	"[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);",
+	"[DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h);",
+	"[DllImport(\"user32.dll\")] static extern bool IsIconic(IntPtr h);",
+	"[DllImport(\"user32.dll\")] static extern bool GetWindowRect(IntPtr h, out RC r);",
+	"[DllImport(\"user32.dll\")] static extern bool SetForegroundWindow(IntPtr h);",
+	"[DllImport(\"user32.dll\")] static extern bool ShowWindow(IntPtr h, int c);",
+	"[DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();",
+	"[DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);",
+	"[DllImport(\"user32.dll\")] static extern int GetSystemMetrics(int i);",
+	"static void Send(IN x) { if (SendInput(1, new IN[] { x }, Marshal.SizeOf(typeof(IN))) != 1) throw new Exception(\"Windows didn't take the input (a window run as administrator only takes input from programs run as administrator).\"); }",
+	"static IN Mouse(int dx, int dy, int data, uint flags) { IN x = new IN(); x.type = 0; x.u.mi.dx = dx; x.u.mi.dy = dy; x.u.mi.data = unchecked((uint)data); x.u.mi.flags = flags; return x; }",
+	"static IN Key(ushort vk, ushort scan, uint flags) { IN x = new IN(); x.type = 1; x.u.ki.vk = vk; x.u.ki.scan = scan; x.u.ki.flags = flags; return x; }",
+	"public static void Init() { try { SetProcessDPIAware(); } catch { } }",
+	"static string B64(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s)); }",
+	"static string Un(string s) { return Encoding.UTF8.GetString(Convert.FromBase64String(s)); }",
+	"static string Title(IntPtr h) { StringBuilder b = new StringBuilder(512); GetWindowText(h, b, 512); return b.ToString(); }",
+	"static string App(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return Process.GetProcessById((int)pid).ProcessName; } catch { return \"\"; } }",
+	"static List<IntPtr> Wins() { List<IntPtr> l = new List<IntPtr>(); EnumWindows(delegate (IntPtr h, IntPtr p) { if (IsWindowVisible(h) && Title(h).Trim().Length > 0) { RC r; GetWindowRect(h, out r); if (IsIconic(h) || (r.r - r.l > 40 && r.b - r.t > 40)) l.Add(h); } return true; }, IntPtr.Zero); return l; }",
+	"public static string Run(string line) {",
+	" string[] a = line.Split(' ');",
+	" switch (a[0]) {",
+	"  case \"move\": Send(Mouse(int.Parse(a[1]), int.Parse(a[2]), 0, 0x0001)); return \"OK\";",
+	"  case \"to\": SetCursorPos(int.Parse(a[1]), int.Parse(a[2])); return \"OK\";",
+	"  case \"btn\": { uint f = a[1] == \"right\" ? 0x0008u : a[1] == \"middle\" ? 0x0020u : 0x0002u; if (a[2] == \"up\") f = f << 1; Send(Mouse(0, 0, 0, f)); return \"OK\"; }",
+	"  case \"wheel\": Send(Mouse(0, 0, int.Parse(a[1]) * 120, a.Length > 2 && a[2] == \"h\" ? 0x1000u : 0x0800u)); return \"OK\";",
+	"  case \"key\": { ushort vk = ushort.Parse(a[1]); ushort sc = (ushort)MapVirtualKey(vk, 0); uint f = (sc != 0 ? 0x0008u : 0u) | (a[2] == \"up\" ? 0x0002u : 0u) | (a[3] == \"1\" ? 0x0001u : 0u); Send(Key(vk, sc, f)); return \"OK\"; }",
+	"  case \"text\": { foreach (char c in Un(a[1])) { if (c == '\\r') continue; if (c == '\\n') { ushort e = (ushort)MapVirtualKey(13, 0); Send(Key(13, e, 0)); Send(Key(13, e, 2)); continue; } Send(Key(0, c, 0x0004)); Send(Key(0, c, 0x0006)); System.Threading.Thread.Sleep(4); } return \"OK\"; }",
+	"  case \"pos\": { PT p; GetCursorPos(out p); return \"OK \" + p.x + \" \" + p.y; }",
+	"  case \"wins\": { IntPtr fg = GetForegroundWindow(); StringBuilder o = new StringBuilder(); foreach (IntPtr h in Wins()) { RC r; GetWindowRect(h, out r); o.Append((h == fg ? \"* \" : \"\") + Title(h).Replace(\"\\n\", \" \") + \"  [\" + App(h) + (IsIconic(h) ? \", minimized\" : \", \" + (r.r - r.l) + \"x\" + (r.b - r.t)) + \"]\\n\"); } return \"OK \" + B64(o.ToString()); }",
+	"  case \"focus\": { string q = Un(a[1]).ToLowerInvariant(); IntPtr best = IntPtr.Zero; foreach (IntPtr h in Wins()) { string t = Title(h).ToLowerInvariant(); if (t.Contains(q) || App(h).ToLowerInvariant() == q) { best = h; break; } } if (best == IntPtr.Zero) return \"ERR No open window has \" + Un(a[1]) + \" in its title: see windows.\"; if (IsIconic(best)) ShowWindow(best, 9); Send(Key(0x12, (ushort)MapVirtualKey(0x12, 0), 0)); Send(Key(0x12, (ushort)MapVirtualKey(0x12, 0), 2)); SetForegroundWindow(best); System.Threading.Thread.Sleep(250); if (GetForegroundWindow() != best) { ShowWindow(best, 5); SetForegroundWindow(best); System.Threading.Thread.Sleep(300); } if (GetForegroundWindow() != best) return \"ERR Windows didn't let \" + Title(best) + \" come to the front, so nothing was typed or clicked: ask the user to click on it once.\"; return \"OK \" + B64(Title(best)); }",
+	"  case \"shot\": { int l = GetSystemMetrics(76), t = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79); int mw = int.Parse(a[2]); int ow = Math.Min(mw, w), oh = (int)Math.Round(h * (double)ow / w); using (Bitmap m = new Bitmap(w, h)) { using (Graphics g = Graphics.FromImage(m)) g.CopyFromScreen(l, t, 0, 0, m.Size); using (Bitmap s = new Bitmap(ow, oh)) { using (Graphics g = Graphics.FromImage(s)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(m, 0, 0, ow, oh); } ImageCodecInfo jpg = null; foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == \"image/jpeg\") jpg = c; EncoderParameters ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 82L); s.Save(Un(a[1]), jpg, ep); } } return \"OK \" + l + \" \" + t + \" \" + w + \" \" + h + \" \" + ow + \" \" + oh; }",
+	" }",
+	" return \"ERR There's no step called \" + a[0];",
+	"}",
+	"}",
+].join("\n");
+const HANDS_PS = "$ErrorActionPreference = 'Stop'\nAdd-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'\n" + HANDS_CS + "\n'@\n[Hands]::Init()\n[Console]::Out.WriteLine('READY')\nwhile ($true) { $l = [Console]::In.ReadLine(); if ($l -eq $null) { break }; try { $r = [Hands]::Run($l) } catch { $r = 'ERR ' + $_.Exception.Message }; [Console]::Out.WriteLine($r) }\n";
+let HANDS = null, SHOT = null;
+function hands() {
+	if (HANDS && !HANDS.dead) return HANDS;
+	if (!WIN) throw new Error("Using the mouse and keyboard works on Windows for now.");
+	const file = join(tmpdir(), "celestin-hands-" + process.pid + ".ps1");
+	writeFileSync(file, HANDS_PS);
+	const c = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+	const h = { c, file, q: [], buf: "", err: "", dead: false };
+	h.ready = new Promise((ok) => { h.isReady = ok; });
+	c.stdout.on("data", (d) => {
+		h.buf += d;
+		for (let i; (i = h.buf.indexOf("\n")) >= 0; ) {
+			const line = h.buf.slice(0, i).trim();
+			h.buf = h.buf.slice(i + 1);
+			if (line === "READY") { h.isReady(true); try { unlinkSync(file); } catch {} }
+			else if (/^(OK|ERR)\b/.test(line)) { const w = h.q.shift(); if (w) w(line); }
+		}
+	});
+	c.stderr.on("data", (d) => { h.err = (h.err + d).slice(-2000); });
+	const gone = () => { h.dead = true; h.isReady(false); for (const w of h.q.splice(0)) w("ERR The mouse and keyboard helper stopped" + (h.err ? ": " + h.err.trim().split("\n").pop() : ".")); try { unlinkSync(file); } catch {} };
+	c.on("exit", gone);
+	c.on("error", gone);
+	HANDS = h;
+	return h;
+}
+async function hand(cmd) {
+	// (CELESTIN_HANDS_DRY: a test of the steps that sends nothing, the pointer kept in memory)
+	if (process.env.CELESTIN_HANDS_DRY && /^(move|to|btn|wheel|key|text|focus|pos)\b/.test(cmd)) {
+		const D = hand.dry || (hand.dry = { x: 500, y: 500, log: [] }), p = cmd.split(" ");
+		D.log.push(cmd.slice(0, 80));
+		if (p[0] === "to") { D.x = +p[1]; D.y = +p[2]; }
+		if (p[0] === "move") { D.x += +p[1]; D.y += +p[2]; }
+		return p[0] === "pos" ? D.x + " " + D.y : p[0] === "focus" ? p[1] : "";
+	}
+	const h = hands();
+	if (!(await Promise.race([h.ready, sleep(60000).then(() => false)]))) throw new Error("The mouse and keyboard helper didn't start" + (h.err ? ": " + h.err.trim().split("\n").pop() : "."));
+	return new Promise((ok, no) => {
+		const t = setTimeout(() => no(new Error("The mouse and keyboard helper didn't answer.")), 30000);
+		h.q.push((line) => { clearTimeout(t); if (line.startsWith("ERR")) no(new Error(line.slice(4).trim() || "That didn't work.")); else ok(line.replace(/^OK ?/, "")); });
+		h.c.stdin.write(cmd + "\n");
+	});
+}
+process.on("exit", () => { if (HANDS && !HANDS.dead) { try { HANDS.c.kill(); } catch {} try { unlinkSync(HANDS.file); } catch {} } });
+const b64 = (s) => Buffer.from(String(s), "utf8").toString("base64"), unb64 = (s) => Buffer.from(String(s || ""), "base64").toString("utf8");
+// the screen as a picture no wider than a model reads it whole (the picture's pixels are what act's x and y mean)
+async function shotNow() {
+	const file = join(tmpdir(), "andromeda-screen-" + Date.now() + ".jpg");
+	const [l, t, w, h, ow, oh] = (await hand("shot " + b64(file) + " 1280")).split(" ").map(Number);
+	SHOT = { l, t, w, h, ow, oh, s: ow / w };
+	const data = readFileSync(file).toString("base64");
+	try { unlinkSync(file); } catch {}
+	return [{ type: "image", data, mimeType: "image/jpeg" }, { type: "text", text: "The screen, as a " + ow + " x " + oh + " picture: act's x and y are pixels in it." }];
+}
+const VK = { backspace: 8, tab: 9, enter: 13, return: 13, shift: 16, ctrl: 17, control: 17, alt: 18, pause: 19, capslock: 20, esc: 27, escape: 27, space: 32, spacebar: 32, pageup: 33, pagedown: 34, end: 35, home: 36, left: 37, up: 38, right: 39, down: 40, printscreen: 44, insert: 45, delete: 46, del: 46, win: 91, windows: 91, meta: 91, cmd: 91, menu: 93, numlock: 144, scrolllock: 145, lshift: 160, rshift: 161, lctrl: 162, rctrl: 163, lalt: 164, ralt: 165, ";": 186, "=": 187, plus: 187, ",": 188, "-": 189, minus: 189, ".": 190, "/": 191, "`": 192, "[": 219, "\\": 220, "]": 221, "'": 222 };
+const EXTENDED = new Set([33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 91, 93, 163, 165]);
+const MOUSE_KEY = { mouse_left: "left", mouse1: "left", lmb: "left", left_click: "left", mouse_right: "right", mouse2: "right", rmb: "right", right_click: "right", mouse_middle: "middle", mouse3: "middle" };
+function keyOf(k) {
+	const s = String(k).trim().toLowerCase().replace(/\s+/g, "");
+	if (MOUSE_KEY[s]) return { mouse: MOUSE_KEY[s] };
+	if (/^[a-z0-9]$/.test(s)) return { vk: s.toUpperCase().charCodeAt(0) };
+	if (/^f([1-9]|1\d|2[0-4])$/.test(s)) return { vk: 111 + Number(s.slice(1)) };
+	if (/^num(pad)?\d$/.test(s)) return { vk: 96 + Number(s.slice(-1)) };
+	if (s in VK) return { vk: VK[s] };
+	if (s === "arrowup" || s === "arrowdown" || s === "arrowleft" || s === "arrowright") return { vk: VK[s.slice(5)] };
+	throw new Error("There's no key called \"" + k + "\" (keys are named like w, space, shift, ctrl, enter, esc, tab, up, f5, mouse_left).");
+}
+const keysOf = (k) => String(k || "").split("+").filter((x) => x.trim()).map(keyOf);
+const keyId = (k) => (k.mouse ? "m:" + k.mouse : "k:" + k.vk);
+async function keyDown(k) { if (k.mouse) await hand("btn " + k.mouse + " down"); else await hand("key " + k.vk + " down " + (EXTENDED.has(k.vk) ? 1 : 0)); }
+async function keyUp(k) { if (k.mouse) await hand("btn " + k.mouse + " up"); else await hand("key " + k.vk + " up " + (EXTENDED.has(k.vk) ? 1 : 0)); }
+async function act(a) {
+	const steps = Array.isArray(a.steps) ? a.steps.slice(0, 80) : [];
+	if (!steps.length && !a.window) throw new Error("Give the steps to do.");
+	const said = [];
+	if (a.window) said.push("Brought \"" + unb64(await hand("focus " + b64(a.window))) + "\" to the front.");
+	if (steps.length && !SHOT) await shotNow();
+	const held = new Map(), t0 = Date.now();
+	let at = null, done = 0;
+	const px = (x, y) => [Math.round(SHOT.l + Number(x) / SHOT.s), Math.round(SHOT.t + Number(y) / SHOT.s)];
+	const has = (st) => Number.isFinite(Number(st.x)) && Number.isFinite(Number(st.y)) && st.x !== null && st.y !== null && st.x !== "" && st.y !== "";
+	const goTo = async (x, y) => { await hand("to " + x + " " + y); at = [x, y]; };
+	const ms = (v, d, top) => Math.max(0, Math.min(top, Number.isFinite(Number(v)) ? Number(v) : d));
+	try {
+		for (const st of steps) {
+			// (the user moved the mouse: it's their computer, so everything stops; and no step runs on forever)
+			if (at) {
+				const [x, y] = (await hand("pos")).split(" ").map(Number);
+				if (Math.abs(x - at[0]) > 40 || Math.abs(y - at[1]) > 40) throw Object.assign(new Error("STOPPED: the user moved the mouse, so Celestin stopped (it's their computer). Do nothing more with the mouse or keyboard until they ask again; tell them in one line what was done."), { stopped: true });
+			}
+			if (Date.now() - t0 > 120000) throw new Error("That's two minutes of steps: take a screenshot and carry on in a new act.");
+			const d = String(st.do || "").toLowerCase();
+			if (d === "click" || d === "double" || d === "right") {
+				if (has(st)) await goTo(...px(st.x, st.y));
+				const b = d === "right" ? "right" : /^(right|middle)$/.test(String(st.button || "")) ? String(st.button) : "left", n = d === "double" ? 2 : Math.max(1, Math.min(3, Number(st.count) || 1));
+				for (let i = 0; i < n; i++) { await hand("btn " + b + " down"); await sleep(35); await hand("btn " + b + " up"); if (i < n - 1) await sleep(70); }
+			} else if (d === "move") {
+				if (!has(st)) throw new Error("move needs x and y.");
+				await goTo(...px(st.x, st.y));
+			} else if (d === "drag") {
+				if (!has(st) || !Number.isFinite(Number(st.to_x)) || !Number.isFinite(Number(st.to_y))) throw new Error("drag needs x, y, to_x and to_y.");
+				const [x0, y0] = px(st.x, st.y), [x1, y1] = px(st.to_x, st.to_y), b = /^(right|middle)$/.test(String(st.button || "")) ? String(st.button) : "left";
+				await goTo(x0, y0);
+				await hand("btn " + b + " down");
+				for (let i = 1; i <= 16; i++) { await goTo(Math.round(x0 + ((x1 - x0) * i) / 16), Math.round(y0 + ((y1 - y0) * i) / 16)); await sleep(18); }
+				await hand("btn " + b + " up");
+			} else if (d === "look") {
+				// (a game's camera: the mouse moved by that much, a little at a time, so it turns smoothly; the game keeps the
+				// pointer where it wants it, so where it ends up isn't checked)
+				const dx = Math.round(Number(st.dx) || 0), dy = Math.round(Number(st.dy) || 0), n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 25)), each = ms(st.ms, 250, 5000) / n;
+				let sx = 0, sy = 0;
+				for (let i = 1; i <= n; i++) { const tx = Math.round((dx * i) / n), ty = Math.round((dy * i) / n); await hand("move " + (tx - sx) + " " + (ty - sy)); sx = tx; sy = ty; if (each >= 1) await sleep(each); }
+				at = null;
+			} else if (d === "scroll") {
+				if (has(st)) await goTo(...px(st.x, st.y));
+				const n = Math.max(-50, Math.min(50, Math.round(Number(st.amount) || 3)));
+				for (let i = 0; i < Math.abs(n); i++) { await hand("wheel " + (n > 0 ? -1 : 1)); await sleep(25); }
+			} else if (d === "type") {
+				const t = String(st.text || "").slice(0, 4000);
+				for (let i = 0; i < t.length; i += 200) await hand("text " + b64(t.slice(i, i + 200)));
+			} else if (d === "press") {
+				const ks = keysOf(st.key);
+				if (!ks.length) throw new Error("press needs a key.");
+				for (let r = 0; r < Math.max(1, Math.min(20, Number(st.count) || 1)); r++) {
+					for (const k of ks) { await keyDown(k); await sleep(20); }
+					await sleep(40);
+					for (const k of [...ks].reverse()) { await keyUp(k); await sleep(15); }
+					await sleep(60);
+				}
+			} else if (d === "hold") {
+				const ks = keysOf(st.key);
+				if (!ks.length) throw new Error("hold needs a key.");
+				for (const k of ks) { await keyDown(k); held.set(keyId(k), k); }
+				await sleep(ms(st.ms, 1000, 15000));
+				for (const k of [...ks].reverse()) { await keyUp(k); held.delete(keyId(k)); }
+			} else if (d === "down") {
+				for (const k of keysOf(st.key)) { await keyDown(k); held.set(keyId(k), k); }
+			} else if (d === "up") {
+				for (const k of keysOf(st.key)) { await keyUp(k); held.delete(keyId(k)); }
+			} else if (d === "wait") await sleep(ms(st.ms, 500, 15000));
+			else throw new Error("There's no step called \"" + st.do + "\".");
+			done++;
+			await sleep(40);
+		}
+	} catch (e) {
+		said.push("Did " + done + " of " + steps.length + " steps, then: " + String(e.message || e));
+		if (e.stopped) { for (const k of held.values()) await keyUp(k).catch(() => {}); return text(said.join("\n")); }
+	} finally {
+		// (nothing stays held: a key left down would keep a game's character running)
+		for (const k of [...held.values()].reverse()) await keyUp(k).catch(() => {});
+	}
+	if (done === steps.length && steps.length) said.push("Did all " + steps.length + " steps.");
+	await sleep(350);
+	if (await cardOnScreen()) return text(said.join("\n") + "\n(No screenshot: a card is typed on the open page.)");
+	const pic = await shotNow();
+	return [pic[0], { type: "text", text: said.join("\n") + "\n" + pic[1].text }];
 }
 async function computer(msg) {
 	if (msg.id == null) return null;
