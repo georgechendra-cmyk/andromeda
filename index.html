@@ -17810,7 +17810,7 @@ async function produce(msg, only, signal) {
 				d.music.state = "composing";
 				paint();
 				try {
-					d.music = { key: await vault.put(await ownScore(plan, fits)), composed: true, state: "done", own: true, style: fits };
+					d.music = { key: await vault.put(await longScore(plan, fits)), composed: true, state: "done", own: true, style: fits };
 					note("Celestin", "Sound: its own " + fits + " score, timed to the cut");
 					return;
 				} catch (e) { if (e.name === "AbortError") throw e; d.music = {}; }
@@ -17826,7 +17826,7 @@ async function produce(msg, only, signal) {
 					if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 					// (no composed score passed its checks: Celestin's own, timed to the cut, so a film is never silent)
 						try {
-							d.music = { key: await vault.put(await ownScore(plan)), composed: true, state: "done", own: true };
+							d.music = { key: await vault.put(await longScore(plan)), composed: true, state: "done", own: true };
 							note("Celestin", "Sound: its own score, timed to the cut");
 						} catch (e2) { d.music.state = "failed"; d.music.error = String(e.message || e); }
 					}
@@ -20992,21 +20992,23 @@ function beatFit(beats, base) {
 	best.snap = (t) => { const g = best.phase + Math.round((t - best.phase) / q) * q; return Math.abs(g - t) <= 0.07 ? g : t; };
 	return best;
 }
-async function ownScore(plan, style) {
+async function ownScore(plan, style, o) {
 	const said = String((plan.music && plan.music.prompt) || "") + " " + String(plan.look || "");
 	const key = SCORE_STYLES[style] ? style : scoreStyle(plan) || (/\b(tense|dark|dramatic|suspense|sad|epic|serious|mysterious|cinematic)\b/i.test(said) ? "epic" : /\b(calm|gentle|soft|slow|ambient|lo-?fi|warm|chill)\b/i.test(said) ? "calm" : "tech");
-	const S = SCORE_STYLES[key];
-	const times = cutTimes(plan), secs = Math.max(4, Math.min(180, times.total)), sr = 48000, oc = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
+	const times = cutTimes(plan), sec = o || null, secs = sec ? Math.max(4, sec.secs) : Math.max(4, Math.min(180, times.total)), sr = sec && sec.sr || 48000, oc = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
+	// (a section of a long film's score: the same style, a new key and chord order, its own groove, crossfading into the next)
+	const part = sec ? sec.part : 0, at = sec ? sec.at : 0, ends = !sec || sec.last, xin = sec && part ? 2 : 0.5, xout = sec && !sec.last ? 2 : 1.2;
+	const S0 = SCORE_STYLES[key], rot = part % S0.prog.length, S = part ? Object.assign({}, S0, { prog: S0.prog.slice(rot).concat(S0.prog.slice(0, rot)), late: part % 3 === 2 ? true : S0.late }) : S0;
 	// (on the picture, once the film is made: the tempo and the bars where its moments fall)
-	const fit = Array.isArray(plan.beats) && plan.beats.length >= 2 ? beatFit(plan.beats, S.bpm) : null;
-	const beat = 60 / (fit ? fit.bpm : S.bpm), bar = beat * 4, root = S.minor ? 45 : 48, hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+	const fit = !sec && Array.isArray(plan.beats) && plan.beats.length >= 2 ? beatFit(plan.beats, S.bpm) : null;
+	const beat = 60 / (fit ? fit.bpm : S.bpm), bar = beat * 4, root = (S.minor ? 45 : 48) + [0, 5, -2, 3, -4, 2][part % 6], hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 	const lead = fit ? Math.ceil(fit.phase / bar - 1e-9) : 0, from = fit ? fit.phase - lead * bar : 0;
 	const comp = oc.createDynamicsCompressor(), out = oc.createGain(), rev = oc.createConvolver(), revIn = oc.createGain();
 	comp.threshold.value = -16; comp.ratio.value = 3;
 	comp.connect(oc.destination); out.connect(comp);
-	out.gain.setValueAtTime(0, 0); out.gain.linearRampToValueAtTime(0.9, 0.5); out.gain.setValueAtTime(0.9, Math.max(0.6, secs - 1.2)); out.gain.linearRampToValueAtTime(0, secs);
+	out.gain.setValueAtTime(0, 0); out.gain.linearRampToValueAtTime(0.9, xin); out.gain.setValueAtTime(0.9, Math.max(xin + 0.1, secs - xout)); out.gain.linearRampToValueAtTime(0, secs);
 	// (a small room: a reverb from a decaying noise, under everything)
-	let x = 7;
+	let x = 7 + part * 7919;
 	const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296) * 2 - 1;
 	const ir = oc.createBuffer(2, Math.round(sr * 1.6), sr);
 	for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = rnd() * Math.pow(1 - i / d.length, 3); }
@@ -21031,9 +21033,9 @@ async function ownScore(plan, style) {
 	};
 	const kick = (t, lv = 0.5) => { if (t >= secs || t < 0) return; const o = oc.createOscillator(), g = oc.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.11); g.gain.setValueAtTime(lv, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3); o.connect(g).connect(out); o.start(t); o.stop(t + 0.32); };
 	const bars = Math.ceil((secs - from) / bar), drumsFrom = S.late ? Math.max(1, Math.floor(bars / 2)) : 1;
-	for (let b = 0; b < bars; b++) {
+	const barAt = (b) => {
 		const t0 = from + b * bar, ch = S.prog[b % S.prog.length], grow = Math.min(1, (b + 1) / Math.max(1, bars - 1));
-		if (t0 + bar <= 0) continue;
+		if (t0 + bar <= 0) return;
 		// the pad: the chord, two voices a little apart, its brightness growing for a swell
 		for (const iv of ch) for (const det of [-6, 6]) {
 			const o = oc.createOscillator(), fl = oc.createBiquadFilter(), g = oc.createGain();
@@ -21056,12 +21058,17 @@ async function ownScore(plan, style) {
 		}
 		// the bass
 		for (const q of S.bass) tone(S.minor ? "triangle" : "sine", hz(root - 12 + ch[0]), t0 + q * beat, beat * (S.bass.length > 4 ? 0.45 : 1.6), 0.2, 600, 0.01, 0);
-		if (b < drumsFrom || t0 > secs - 1.6) continue;
+		if (b < drumsFrom || t0 > secs - 1.6) return;
 		for (const q of S.kick || []) kick(t0 + q * beat, S.soft ? 0.32 : 0.5);
 		for (const q of S.toms || []) tone("sine", 95, t0 + q * beat, 0.45, 0.3, 400, 0.005, 0.4);
 		for (const q of S.clap || []) hit(t0 + q * beat, S.soft ? 1200 : 900, S.soft ? 4000 : 6000, S.soft ? 0.12 : 0.18, S.soft ? 0.12 : 0.22);
 		for (const q of S.snap || []) hit(t0 + q * beat, 2500, 9000, 0.05, 0.14, 0.2);
 		for (const q of S.hat || []) hit(t0 + q * beat + (S.swing && q % 1 ? S.swing * beat : 0), 7000, 16000, 0.04, S.soft ? 0.035 : 0.06, 0.3);
+	};
+	for (let b = 0; b < bars; b++) {
+		const at = Math.floor(((from + b * bar - 0.3) * sr) / 128) * 128 / sr;
+		if (at <= 0) barAt(b);
+		else oc.suspend(at).then(() => { barAt(b); oc.resume(); });
 	}
 	// on the picture: a hit on each of the film's moments, a whoosh into the strongest
 	if (fit) for (const x of plan.beats) {
@@ -21078,20 +21085,47 @@ async function ownScore(plan, style) {
 	}
 	// a whoosh into each scene, and a hit as the last one (or the end card) lands
 	for (const sh of fit ? [] : times.shots.slice(1)) {
-		const t = Math.max(0, sh.start - 0.45);
+		const t = sh.start - at - 0.45;
+		if (t < 0) continue;
 		if (t > secs - 1) continue;
 		const b = oc.createBufferSource(), f = oc.createBiquadFilter(), g = oc.createGain();
 		b.buffer = noise; f.type = "bandpass"; f.Q.value = 2; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(3500, t + 0.45);
 		g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.38); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
 		b.connect(f).connect(g).connect(out); b.start(t); b.stop(t + 0.52);
-		if (S.toms || key === "epic") kick(sh.start, 0.4);
+		if (S.toms || key === "epic") kick(sh.start - at, 0.4);
 	}
-	const end = times.end != null ? times.end : Math.max(0.5, secs - 1.8), im = oc.createOscillator(), ig = oc.createGain();
+	const end = times.end != null ? times.end - at : Math.max(0.5, secs - 1.8), im = oc.createOscillator(), ig = oc.createGain();
+	if (ends) {
 	im.frequency.setValueAtTime(90, end); im.frequency.exponentialRampToValueAtTime(38, end + 0.6);
 	ig.gain.setValueAtTime(0.5, end); ig.gain.exponentialRampToValueAtTime(0.0001, end + 1.2);
 	im.connect(ig).connect(out); im.start(end); im.stop(Math.min(secs, end + 1.3));
 	tone(S.pad[0], hz(root + 12 + S.prog[0][0]), end, Math.max(0.3, secs - end), 0.05, 1800, 0.02, 0.6);
+	}
 	const buf = await oc.startRendering(), L = buf.getChannelData(0), R = buf.getChannelData(1);
+	if (sec) return { L, R, sr };
+	soundCheck(L, R);
+	return wavOf(L, R, sr);
+}
+// A film longer than three minutes gets a score as long as it is, not one piece looping: a section per chapter (or every
+// two minutes or so), each in a new key and chord order with its own groove, crossfading two seconds into the next
+function scoreSections(plan) {
+	const times = cutTimes(plan), total = times.total, cuts = [0], chs = plan.scenes.map((s) => s.ch);
+	const marks = chs.some((c) => c != null) ? times.shots.filter((s, i) => i && chs[i] !== chs[i - 1]).map((s) => s.start) : [];
+	for (const m of marks) if (m - cuts[cuts.length - 1] >= 40 && total - m >= 40) cuts.push(m);
+	const out = [];
+	for (let i = 0; i < cuts.length; i++) {
+		const a = cuts[i], b = i + 1 < cuts.length ? cuts[i + 1] : total, n = Math.ceil((b - a) / 150);
+		for (let k = 0; k < n; k++) out.push(a + ((b - a) * k) / n);
+	}
+	return out.map((a, i) => ({ at: a, secs: (i + 1 < out.length ? out[i + 1] + 2 : total) - a, part: i, last: i === out.length - 1 }));
+}
+async function longScore(plan, style) {
+	if (cutTimes(plan).total <= 180) return ownScore(plan, style);
+	const parts = scoreSections(plan), sr = 32000, total = cutTimes(plan).total, n = Math.ceil(total * sr), L = new Float32Array(n), R = new Float32Array(n);
+	for (const p of parts) {
+		const s = await ownScore(plan, style, Object.assign({ sr }, p)), o = Math.round(p.at * sr);
+		for (let i = 0, m = Math.min(s.L.length, n - o); i < m; i++) { L[o + i] += s.L[i]; R[o + i] += s.R[i]; }
+	}
 	soundCheck(L, R);
 	return wavOf(L, R, sr);
 }
