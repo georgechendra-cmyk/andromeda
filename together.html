@@ -8469,14 +8469,15 @@ const BUILT_IN = [
 	["caption_video", "Burn captions onto a video of someone talking, every word on the moment it's said, the way the best short-form creators caption theirs: pop (a few big words at a time, the word being said lit up, the default for Shorts, Reels and TikTok), karaoke (a line that fills as it's said) or plain (subtitles). What's said comes from the transcript you were given with the video (pass it as said, its [m:ss] lines as they are, with any fixes to the words), or is listened to here. With from, to and size it also cuts that stretch out and reshapes it: a long talk or podcast into Shorts, one call each.", {
 		file: { type: "string", description: "The video, by its exact name" },
 		said: { type: "string", description: "What's said, as [m:ss] lines (the transcript you were given), words corrected where it misheard" },
-		style: { type: "string", enum: ["pop", "karaoke", "plain"] },
+		style: { type: "string", enum: ["pop", "karaoke", "plain", "none"], description: "none: no captions, only the pauses cut out (with tight) or the new shape" },
 		color: { type: "string", description: "The lit word's colour, as #rrggbb (default a warm yellow)" },
 		at: { type: "string", enum: ["bottom", "center", "top"], description: "Where on screen (default low, clear of the face)" },
 		size: { type: "number", description: "1 is the usual size; 0.6 to 1.6" },
 		upper: { type: "boolean", description: "Pop captions in capitals (the default)" },
 		from: { type: "number", description: "Only a stretch of it: where it starts, in seconds (a Short cut from a long talk)" },
 		to: { type: "number", description: "Where the stretch ends, in seconds" },
-		size: { type: "string", enum: ["9:16", "1:1", "4:5", "16:9"], description: "A new shape, filled and cropped to it (9:16 for Shorts, Reels and TikTok)" },
+		shape: { type: "string", enum: ["9:16", "1:1", "4:5", "16:9"], description: "A new shape, filled and cropped to it (9:16 for Shorts, Reels and TikTok)" },
+		tight: { type: "boolean", description: "Cut out the pauses and dead air (jump cuts, the way talking videos are edited): every word stays on its moment" },
 		hd: { type: "boolean", description: "1080p for the new shape (slower)" },
 		out: { type: "string" },
 	}, ["file"]],
@@ -8877,6 +8878,22 @@ async function makeEdit(args, msg, log, pics) {
 // creators caption theirs. The transcript's lines (timed to the second) are laid onto where the voice really is in the sound,
 // measured here, no AI
 const HEARD_TXT = new Map();
+// The stretches where someone is talking, for cutting out the pauses (jump cuts, the way talking videos are edited): the
+// voice found the way alignSaid finds it, pauses longer than gap seconds cut down to a breath, blips (a click, a cough
+// under 80 ms) not counted, each stretch snapped to the frames of a 30 fps picture
+function talkSpans(x, sr, gap = 0.45) {
+	const hop = Math.round(sr / 100), n = Math.floor(x.length / hop), rms = new Float32Array(n);
+	for (let f = 0; f < n; f++) { let e = 0; for (let i = f * hop; i < (f + 1) * hop; i++) e += x[i] * x[i]; rms[f] = Math.sqrt(e / hop); }
+	const sorted = Float32Array.from(rms).sort(), q = (p) => sorted[Math.min(n - 1, Math.floor(p * n))] || 0;
+	const thr = q(0.15) + 0.22 * (q(0.9) - q(0.15)), end = n / 100, fr = (t) => Math.round(t * 30) / 30;
+	for (let g = gap; ; g *= 1.4) {
+		const raw = [];
+		for (let f = 0; f < n; f++) if (rms[f] > thr) { const l = raw[raw.length - 1]; if (l && f / 100 - l.b <= g) { l.b = (f + 1) / 100; l.v++; } else raw.push({ a: f / 100, b: (f + 1) / 100, v: 1 }); }
+		const out = [];
+		for (const s of raw.filter((s) => s.v >= 8)) { const a = Math.max(0, s.a - 0.12), b = Math.min(end, s.b + 0.18), l = out[out.length - 1]; if (l && a <= l.b + 0.05) l.b = Math.max(l.b, b); else out.push({ a, b }); }
+		if (out.length <= 300 || g > 4) return out.map((s) => ({ a: fr(s.a), b: fr(s.b) })).filter((s) => s.b > s.a);
+	}
+}
 function alignSaid(text, x, sr, off = 0) {
 	const lines = [];
 	for (const l of String(text || "").split("\n")) {
@@ -8897,10 +8914,13 @@ function alignSaid(text, x, sr, off = 0) {
 	for (let f = 0; f < n; f++) on[f] = rms[f] > thr ? 1 : 0;
 	for (let f = 0, last = -99; f < n; f++) if (on[f]) { if (f - last > 1 && f - last <= 12) for (let k = last + 1; k < f; k++) on[k] = 1; last = f; }
 	const out = [], end = n / 100;
+	// (where one line hands over to the next: the voice starting again after the longest pause near the next line's time,
+	// so a line's last word never runs on into the next line's first)
+	const handover = (nx) => { let best = -1, bl = 13; for (let f = Math.max(1, Math.floor((nx - 1) * 100)); f < Math.min(n, Math.ceil((nx + 0.5) * 100)); f++) if (on[f] && !on[f - 1]) { let g = 0; while (f - 1 - g >= 0 && !on[f - 1 - g]) g++; if (g > bl) { bl = g; best = f; } } return best >= 0 ? best / 100 : nx + 0.3; };
 	let floor = 0;
 	lines.forEach((ln, i) => {
 		const nxt = lines[i + 1] ? lines[i + 1].t : Math.min(end, ln.t + ln.words.length * 0.5 + 1.5);
-		const a = Math.max(0, ln.t - 0.6), b = Math.max(a + 0.3, Math.min(end, nxt + (lines[i + 1] ? 0.3 : 0)));
+		const a = Math.max(0, ln.t - 0.6), b = Math.max(a + 0.3, Math.min(end, lines[i + 1] ? handover(nxt) : nxt));
 		let vf = [];
 		for (let f = Math.max(floor, Math.floor(a * 100)); f < Math.min(n, Math.ceil(b * 100)); f++) if (on[f]) vf.push(f);
 		// (too little voice found in its stretch: its words spread over the stretch itself)
@@ -8947,28 +8967,43 @@ function assCaptions(words, W, H, o = {}) {
 async function captionVideo(args, msg, log, pics) {
 	const name = String(args.file || "").trim(), known = chatMedia(), f = known.get(name);
 	if (!f) return "There's no file called " + name + " here. The files: " + ([...known.keys()].join(", ") || "none") + ".";
-	let said = String(args.said || "").trim() || HEARD_TXT.get(name) || "";
-	if (!said) { msg.status = "Listening to what's said"; updateLast(); said = (await hearMedia(name, f, "Captions for this video: every word said, exactly").catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; })) || ""; if (said && said !== NO_SOUND) HEARD_TXT.set(name, said); }
-	if (!said || said === NO_SOUND) return "Nothing is said in " + name + " (no voice in its sound), so there's nothing to caption.";
-	msg.status = "Timing every word";
+	const bare = args.style === "none";
+	let said = bare ? "" : String(args.said || "").trim() || HEARD_TXT.get(name) || "";
+	if (bare && !args.tight && !args.shape) return "Nothing to do: style none with no tight and no shape changes nothing.";
+	if (!said && !bare) { msg.status = "Listening to what's said"; updateLast(); said = (await hearMedia(name, f, "Captions for this video: every word said, exactly").catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return null; })) || ""; if (said && said !== NO_SOUND) HEARD_TXT.set(name, said); }
+	if (!bare && (!said || said === NO_SOUND)) return "Nothing is said in " + name + " (no voice in its sound), so there's nothing to caption.";
+	msg.status = bare ? "Finding the pauses" : "Timing every word";
 	updateLast();
 	const blob = f.blob || (await vault.get(f.key));
 	if (!blob) return name + " isn't on this device anymore: ask the user to attach it again.";
 	const ff = await ffmpegReady(), info = (await mediaProbe([name], known)).get(name) || {};
 	const dur = f.duration || info.duration || 0, from = Math.max(0, +args.from || 0), len = Math.max(1, Math.min(3600, (args.to != null ? +args.to : dur || 3600) - from));
 	const raw = await ffLock(async () => { const box = await ffMount(ff, [{ name, blob }]); try { await ff.exec(["-hide_banner", "-y", "-ss", String(from), "-t", String(len), "-i", box.dir + "/" + name, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "said.raw"]); const d = await ff.readFile("said.raw"); await ff.deleteFile("said.raw").catch(() => {}); return d; } finally { await box.done(); } });
-	const words = alignSaid(said, new Float32Array(raw.slice().buffer), 16000, from);
-	if (!words.length) return "The transcript had no timed lines to caption ([m:ss] at the start of each).";
+	const x = new Float32Array(raw.slice().buffer);
+	let words = bare ? [] : alignSaid(said, x, 16000, from);
+	if (!bare && !words.length) return "The transcript had no timed lines to caption ([m:ss] at the start of each).";
+	// (tight: the pauses cut out, and every word moved to where it now falls)
+	const spans = args.tight && info.audio !== false ? talkSpans(x, 16000) : null, kept = spans ? spans.reduce((s, p) => s + p.b - p.a, 0) : 0;
+	const tight = !!spans && spans.length >= 2 && kept > len * 0.25 && kept < len - 0.5;
+	if (tight) {
+		const at = (t) => { let acc = 0; for (const s of spans) { if (t < s.a) return acc; if (t <= s.b) return acc + t - s.a; acc += s.b - s.a; } return acc; };
+		words = words.map((w) => { const a = at(w.a); return Object.assign({}, w, { a, b: Math.max(a + 0.08, at(w.b)) }); });
+	}
 	let W = f.width || info.w || 1080, H = f.height || info.h || 1920;
 	// (a new shape: filled and cropped to it, at 720p, or 1080p when asked)
-	const shape = ({ "9:16": [720, 1280], "16:9": [1280, 720], "1:1": [1080, 1080], "4:5": [1080, 1350] })[args.size];
+	const shape = ({ "9:16": [720, 1280], "16:9": [1280, 720], "1:1": [1080, 1080], "4:5": [1080, 1350] })[args.shape || args.size];
 	const big = !shape && Math.max(W, H) > 1920, k = big ? 1920 / Math.max(W, H) : 1;
 	if (shape) [W, H] = args.hd ? shape.map((v) => Math.round((v * 1.5) / 2) * 2) : shape;
 	else { W = Math.round((W * k) / 2) * 2; H = Math.round((H * k) / 2) * 2; }
 	const fit = shape ? "scale=" + W + ":" + H + ":force_original_aspect_ratio=increase,crop=" + W + ":" + H + ",setsar=1," : big ? "scale=" + W + ":" + H + "," : "";
 	const out = /^[\w-]+\.(mp4|mov|webm)$/i.test(String(args.out || "")) ? String(args.out) : "captioned.mp4";
-	const res = await editMedia({ command: [...(from > 0 || args.to != null ? ["-ss", String(from), "-t", String(len)] : []), "-i", name, "-vf", fit + "subtitles=caps.ass:fontsdir=/fonts", "-c:v", "libx264", "-preset", len > 60 ? "superfast" : "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", info.audio === false ? "copy" : "aac", "-b:a", "160k", "-movflags", "+faststart", out], files: { "caps.ass": assCaptions(words, W, H, args) } }, msg, log, pics);
-	return words.length + " words captioned, each on its moment (" + (args.style || "pop") + " style).\n" + res;
+	const subs = bare ? "" : "subtitles=caps.ass:fontsdir=/fonts", seek = from > 0 || args.to != null ? ["-ss", String(from), "-t", String(len)] : [];
+	const N = tight ? spans.length : 0, lab = (p) => Array.from({ length: N }, (_, k) => "[" + p + k + "]").join("");
+	const graph = tight ? "[0:v]fps=30,split=" + N + lab("v") + ";[0:a]asplit=" + N + lab("a") + ";" + spans.map((s, k) => "[v" + k + "]trim=start=" + s.a.toFixed(4) + ":end=" + s.b.toFixed(4) + ",setpts=PTS-STARTPTS[x" + k + "];[a" + k + "]atrim=start=" + s.a.toFixed(4) + ":end=" + s.b.toFixed(4) + ",asetpts=PTS-STARTPTS[y" + k + "]").join(";") + ";" + spans.map((s, k) => "[x" + k + "][y" + k + "]").join("") + "concat=n=" + N + ":v=1:a=1[cv][ca];[cv]" + (fit + subs).replace(/,$/, "") + (fit + subs ? "" : "null") + "[vo]" : null;
+	const picture = tight ? ["-filter_complex", graph, "-map", "[vo]", "-map", "[ca]"] : (fit + subs) ? ["-vf", (fit + subs).replace(/,$/, "")] : [];
+	const res = await editMedia({ command: [...seek, "-i", name, ...picture, "-c:v", "libx264", "-preset", (tight ? kept : len) > 60 ? "superfast" : "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", info.audio === false ? "copy" : "aac", "-b:a", "160k", "-movflags", "+faststart", out], files: bare ? {} : { "caps.ass": assCaptions(words, W, H, args) } }, msg, log, pics);
+	const mmss = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+	return (bare ? "" : words.length + " words captioned, each on its moment (" + (args.style || "pop") + " style). ") + (tight ? "The pauses cut out (" + (N - 1) + " jump cuts): " + mmss(len) + " down to " + mmss(kept) + "." : args.tight ? "No pauses long enough to cut." : "") + "\n" + res;
 }
 // One ffmpeg command, run here on the files it names: what it reads is read straight from where it's kept (any size),
 // what it writes is kept, shown to the user, and checked; a command that writes nothing (-f null -) is an analysis, and
