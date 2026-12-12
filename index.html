@@ -11644,7 +11644,7 @@ const GAME_BRIEF = () => "You are the creative director of a game studio whose g
 // input, slow, kept between visits), the details that make it feel made well, and the checks a tester must pass. Never colours
 // or fonts (those come from what they gave: no guessing), never features they didn't ask for
 const SITE_BRIEF = () => "You are the creative director of the studio behind the best sites of their kind (award winners people remember and actually use; the bar is apple.com's own pages).\n\n" +
-		"First note what they fixed (the business, its name, what's on it, any look they described): all of that stays exactly as they said. Then pitch THREE ideas for the whole site, each taken from the subject itself (its name, its moment, its craft, its place) and different from each other (one line each: the idea, the first screen's big visual, what a visitor does there). Score each from 1 to 10 on: a first screen people remember, how directly a visitor gets what they came for, and buildable beautifully in a browser (pictures drawn in SVG, CSS or canvas when none are given). Pick the highest. Then one line: the 2 or 3 best real sites of exactly this kind and what makes them feel premium (type and spacing, the quality of the pictures, restraint, how fast a visitor gets what they came for); the design matches them. Original: never another company's look, name or words.\n\n" +
+		"First note what they fixed (the business, its name, what's on it, any look they described): all of that stays exactly as they said. Then pitch THREE ideas for the whole site, each taken from the subject itself (its name, its moment, its craft, its place) and different from each other (one line each: the idea, the first screen's big visual, what a visitor does there). Score each from 1 to 10 on: a first screen people remember, how directly a visitor gets what they came for, and buildable beautifully in a browser (real photos wherever the subject is real: food, places, products, people; found for it. Pictures drawn in SVG, CSS or canvas for the rest). Pick the highest. Then one line: the 2 or 3 best real sites of exactly this kind and what makes them feel premium (type and spacing, the quality of the pictures, restraint, how fast a visitor gets what they came for); the design matches them. Original: never another company's look, name or words.\n\n" +
 		"Then write the design of the one chosen, plainly, under these headings, short and concrete:\nTITLE and the one idea\nTHE FIRST SCREEN: the subject shown big (exactly what is drawn: its shape, parts, material and light), the headline in their voice, set the way a top designer sets it (large and calm, never crowding or touching the picture), the one main action\nTHE SCREENS: each screen down the page in order: what's shown (a visual and words together), what a visitor can do there, and how its layout differs from the one before\nWHAT WORKS: every working part a visitor uses (order, book, choose, filter, get in touch), each step from start to done, and what they see after each step\nTHE MOTION: what moves and what it answers (a choice, a hover, the scroll), 200 to 400 ms\nTHE WORDS: the real headline and each screen's heading in their voice (no lorem ipsum, no invented facts: anything unknown is a clear sample, named as one)\nNOT IN IT: what to leave out so it stays clear\n\nNever pick colours or fonts here: the build takes them from what they gave. Under 700 words. Only the pitches, the scores, the pick and the design.";
 const APP_BRIEF = () => "You are the lead product designer of the studio behind the best-rated paid apps of their kind (people pick them over everything else and keep them for years).\n\n" +
 		"A request names a product: design it as the best real products of its kind are. First, one line each: the 2 or 3 best real products of exactly this kind, and the 5 to 8 things all of them have that their users count on; the design has every one of those, each doing real work. Everything they named stays as they said it, and you decide what they left open. ONE design. Nothing for show: no control without an effect, no accounts, settings or screens that do no job.\n\n" +
@@ -13446,7 +13446,81 @@ const ART_NOTE = "\n- Celestin's art kit, free (CC0) and loaded straight from " 
 	"  • Real surface textures at tex/<id>_diff.jpg (colour), tex/<id>_nor.jpg (normal map) and tex/<id>_rough.jpg (roughness), 1024 px, tileable: " + Object.entries(ART_TEX).map(([k, v]) => k + " (" + v + ")").join(", ") + ".\n" +
 	"  • 360-degree photos for light, reflections and sky at env/<id>.jpg (equirectangular, 4096 x 2048): " + Object.entries(ART_ENV).map(([k, v]) => k + " (" + v + ")").join(", ") + ".\n" +
 	"  • Use them properly in three.js r128: const L = new THREE.TextureLoader(); L.setCrossOrigin('anonymous'); colour maps get .encoding = THREE.sRGBEncoding; every map wrapS = wrapT = THREE.RepeatWrapping with .repeat set so one tile is a few real metres, and .anisotropy = renderer.capabilities.getMaxAnisotropy(); MeshStandardMaterial({ map, normalMap, roughnessMap }); for light and reflections: L.load(env photo, (t) => { t.mapping = THREE.EquirectangularReflectionMapping; t.encoding = THREE.sRGBEncoding; scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(t).texture; scene.background = t; }); renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; a sun (DirectionalLight with shadows, shadow camera fitted to the play area) plus soft fill; fog matching the sky. Draw while textures load (start with plain colours, swap in each map as it arrives), and keep the game running if one fails.\n";
-const SANDBOX_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net data:; script-src \'unsafe-inline\' data: https://esm.sh https://cdn.jsdelivr.net/npm/@tailwindcss/ https://cdn.tailwindcss.com/ https://cdnjs.cloudflare.com/ajax/libs/three.js/ ' + ART_ORIGIN + '/assets/lib/; img-src data: blob: ' + ART_ORIGIN + '; media-src data:; connect-src ' + SERVER + ' ' + ART_ORIGIN + '">' + "<script>(" + sandboxStorage.toString() + ")()<\/script>";
+// ---- real photos in what Celestin builds (Dec 13: the owner's bakery site had none, every picture drawn in SVG): where
+// the subject is real (food, a place, a product, people at work), the builder writes <img data-photo="2 to 4 plain words">
+// (or data-photo-bg on an element), and a real, free-to-use photo of exactly that is found here (Openverse: StockSnap's and
+// rawpixel's CC0 stock first, Wikimedia and Flickr after) and put in, credited where its licence asks
+const PHOTO_SRC = "https://cdn.stocksnap.io https://images.rawpixel.com https://upload.wikimedia.org https://*.staticflickr.com";
+const PHOTO_OK = /^https:\/\/(cdn\.stocksnap\.io|images\.rawpixel\.com|upload\.wikimedia\.org|[\w-]+\.staticflickr\.com)\//;
+const PHOTO_CACHE = new Map(), PHOTO_RANK = { stocksnap: 4, rawpixel: 3, wikimedia: 1, flickr: 1 };
+function photoSearch(q, src) {
+	const k = q + "|" + src;
+	if (!PHOTO_CACHE.has(k)) PHOTO_CACHE.set(k, (async () => {
+		try {
+			const r = await fetch("https://api.openverse.org/v1/images/?" + new URLSearchParams({ q, license_type: "commercial", page_size: "20", category: "photograph", mature: "false", source: src }), { signal: AbortSignal.timeout(15000) });
+			return r.ok ? (await r.json()).results || [] : [];
+		} catch { return []; }
+	})());
+	return PHOTO_CACHE.get(k);
+}
+// (a Wikimedia original is fetched 1600 wide, not its full 6000)
+const photoUrl = (r) => { const u = String(r.url || ""), m = /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/(\w\/\w\w)\/([^/?#]+)$/.exec(u); return m && r.width > 1600 && /\.(jpe?g|png)$/i.test(m[3]) ? m[1] + "/thumb/" + m[2] + "/" + m[3] + "/1600px-" + m[3] : u; };
+async function findPhoto(q, used) {
+	const words = String(q).toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter(Boolean).slice(0, 5), key = words.filter((w) => w.length > 2);
+	// (how many of the words asked for its title and tags carry)
+	const rel = (r) => { const t = (String(r.title || "") + " " + (r.tags || []).map((x) => x && x.name).join(" ")).toLowerCase(); return key.length ? key.filter((w) => t.includes(w.slice(0, Math.max(4, w.length - 2)))).length / key.length : 1; };
+	const fine = (r) => r && PHOTO_OK.test(photoUrl(r)) && (r.width || 0) >= 800 && (r.height || 0) >= 500 && !used.has(photoUrl(r));
+	const look = async (ws) => { const qq = ws.join(" "), [a, b] = await Promise.all([photoSearch(qq, "stocksnap,rawpixel"), photoSearch(qq, "wikimedia,flickr")]); return [...a, ...b]; };
+	// all the words first; then each way of leaving one out ("baker kneading dough": "kneading dough" finds it, "baker" alone
+	// finds Baker Street)
+	const rounds = [[words]];
+	if (words.length > 1) rounds.push(words.map((_, i) => words.filter((x, j) => j !== i)));
+	for (const round of rounds) {
+		const seen = new Set(), all = (await Promise.all(round.map(look))).flat().filter((r) => r && !seen.has(r.url) && seen.add(r.url));
+		const best = all.map((r, i) => ({ r, k: rel(r), i })).filter((x) => fine(x.r) && x.k >= 0.5).map((x) => ({ ...x, s: x.k * 8 + (PHOTO_RANK[x.r.source || x.r.provider] || 0) * 1.5 + (x.r.width >= x.r.height * 1.2 ? 1.5 : 0) - (x.i % 20) * 0.1 })).sort((p, q2) => q2.s - p.s)[0];
+		if (best) { const r = best.r; return { url: photoUrl(r), title: String(r.title || "Photo").slice(0, 80), by: String(r.creator || "").slice(0, 60), license: String(r.license || ""), page: String(r.foreign_landing_url || "") }; }
+	}
+	return null;
+}
+const attrEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+async function fillPhotos(files, msg) {
+	const RE = /data-photo(-bg)?\s*=\s*(["'`])([^"'`$<>{}\\]{3,90})\2/g, asks = new Map();
+	for (const [p, t] of Object.entries(files)) if (/\.(html?|js|css)$/i.test(p)) {
+		for (const m of String(t).matchAll(RE)) asks.set(m[3].trim(), 1);
+		for (const m of String(t).matchAll(/(?:["']data-photo(?:-bg)?["']\s*,|\bphoto(?:Bg)?\s*[:=])\s*(["'`])([^"'`$<>{}\\]{3,90})\1/g)) asks.set(m[2].trim(), 1);
+	}
+	if (!asks.size) return files;
+	if (msg) { msg.status = "Finding real photos for it"; updateLast(); }
+	const got = {}, used = new Set();
+	for (const q of [...asks.keys()].slice(0, 24)) { const ph = await findPhoto(q, used); if (ph) { got[q] = ph; used.add(ph.url); } }
+	if (!Object.keys(got).length) return files;
+	const out = { ...files };
+	for (const [p, t0] of Object.entries(files)) {
+		if (!/\.html?$/i.test(p)) continue;
+		let t = String(t0);
+		// an <img> asking for a photo: its photo (again when what it asks for changed)
+		t = t.replace(/<img\b[^>]*\bdata-photo\s*=\s*(["'])([^"'<>]{3,90})\1[^>]*>/gi, (tag, qt, q) => {
+			const ph = got[q.trim()];
+			if (!ph) return tag;
+			return tag.replace(/\s(src|data-photo-of)\s*=\s*(["'])[^"']*\2/gi, "").replace(/^<img\b/i, '<img src="' + attrEsc(ph.url) + '" data-photo-of="' + attrEsc(q.trim()) + '"');
+		});
+		// the rest, laid in by a small script and a style: backgrounds, and pictures the page's own code makes
+		const css = "img[data-photo]:not([src]){color:transparent;background:rgba(127,127,127,.14)}" + Object.entries(got).map(([q, ph]) => '[data-photo-bg="' + attrEsc(q).replace(/\\/g, "") + '"]{background-image:url("' + ph.url + '")}:where([data-photo-bg="' + attrEsc(q).replace(/\\/g, "") + '"]){background-size:cover;background-position:center}').join("");
+		const map = Object.fromEntries(Object.entries(got).map(([q, ph]) => [q, ph.url]));
+		const js = "(function(){var P=" + JSON.stringify(map).replace(/</g, "\\u003c") + ";function f(r){(r.querySelectorAll?r.querySelectorAll(\"img[data-photo]\"):[]).forEach(function(i){var u=P[(i.getAttribute(\"data-photo\")||\"\").trim()];if(u&&i.getAttribute(\"data-photo-of\")!==i.getAttribute(\"data-photo\")){i.src=u;i.setAttribute(\"data-photo-of\",i.getAttribute(\"data-photo\"))}})}document.addEventListener(\"DOMContentLoaded\",function(){f(document);new MutationObserver(function(m){m.forEach(function(x){x.addedNodes.forEach(function(n){if(n.nodeType===1){f(n.parentNode||n)}})})}).observe(document.body,{childList:true,subtree:true})})})()";
+		const block = '<style id="celestin-photos">' + css + '</style><script id="celestin-photos-js">' + js + "<\/script>";
+		t = t.replace(/<style id="celestin-photos">[\s\S]*?<\/style><script id="celestin-photos-js">[\s\S]*?<\/script>/, "");
+		t = /<\/head>/i.test(t) ? t.replace(/<\/head>/i, block + "</head>") : block + t;
+		// (credited where its licence asks: CC0 asks nothing)
+		const credit = Object.values(got).filter((ph) => ph.license && ph.license !== "cc0" && ph.license !== "pdm");
+		t = t.replace(/<p id="celestin-photo-credits"[\s\S]*?<\/p>/, "");
+		if (credit.length && /<\/body>/i.test(t)) t = t.replace(/<\/body>(?![\s\S]*<\/body>)/i, '<p id="celestin-photo-credits" style="font:11px/1.5 system-ui,sans-serif;opacity:.55;text-align:center;margin:0;padding:14px 16px">Photos: ' + credit.map((ph) => attrEsc(ph.title) + (ph.by ? " by " + attrEsc(ph.by) : "") + " (CC " + attrEsc(ph.license.toUpperCase()) + ")").join(" · ") + "</p></body>");
+		out[p] = t;
+	}
+	if (msg && msg.used && !msg.used.some((u) => /^Photos:/.test(u.desc || ""))) msg.used.push({ name: "Openverse", desc: "Photos: " + Object.keys(got).length + " real, free-to-use photos found for what the page shows" });
+	return out;
+}
+const SANDBOX_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net data:; script-src \'unsafe-inline\' data: https://esm.sh https://cdn.jsdelivr.net/npm/@tailwindcss/ https://cdn.tailwindcss.com/ https://cdnjs.cloudflare.com/ajax/libs/three.js/ ' + ART_ORIGIN + '/assets/lib/; img-src data: blob: ' + ART_ORIGIN + ' ' + PHOTO_SRC + '; media-src data:; connect-src ' + SERVER + ' ' + ART_ORIGIN + '">' + "<script>(" + sandboxStorage.toString() + ")()<\/script>";
 function probeScript(id, play) {
 	return "<script>(function(){var id=" + JSON.stringify(id) + ";function send(t,d){try{parent.postMessage({andromedaProbe:id,type:t,data:d},'*')}catch(e){}}" +
 		"window.addEventListener('error',function(e){var a=window.__appFrame&&e.error?window.__appFrame(e.error.stack):'';send('error',(e.message||'Error')+(a?' ('+a+')':e.lineno?' (line '+e.lineno+')':''))});" +
@@ -15295,7 +15369,8 @@ function applyEdits(files, edits) {
 }
 // A change put into the project: whole files as they came, deletions, edits. A file whose edits didn't match (the model
 // remembered its lines wrong) is asked for whole from the same model, once, so a change never half-lands
-async function applyChange(files, p, model, messages, said, msg) {
+async function applyChange(...a) { return fillPhotos(await applyChange0(...a), a[5]); }
+async function applyChange0(files, p, model, messages, said, msg) {
 	const next = Object.assign({}, files, p.files);
 	p.del.forEach((x) => delete next[x]);
 	const { files: done, failed } = applyEdits(next, p.edits);
@@ -15709,7 +15784,7 @@ async function buildApp(text, atts, pick) {
 	if (current && msg.what) current.what = msg.what; else if (current && current.what) KIND_OF.set(String(text).slice(0, 3000), current.what);
 	const isGame = isGameAsk(text, current);
 	const rules = "You are an expert engineer working in a browser sandbox with a live preview.\n" +
-		"Rules:\n- Plain HTML, CSS and JavaScript. No build step, no frameworks, no images or network requests from outside. Two things may load from outside: fonts from Google Fonts (a <link> to fonts.googleapis.com, two families at most, with a fallback stack), and, for real 3D, three.js r128 with <script src=\"" + THREE_SRC + "\"><\/script> before your own script (only that file, plus Celestin Kit 3D (ck.js) for a game with a world, or the art kit's own GLTFLoader and SkeletonUtils when it uses the kit's models: no other add-ons such as OrbitControls, so write camera controls yourself where the kit's player doesn't do them; r128's API: BufferGeometry, no Geometry). Pictures and icons are drawn: inline SVG (icons in one consistent stroke style), CSS and canvas; emoji only where emoji is the content, never as icons.\n" +
+		"Rules:\n- Plain HTML, CSS and JavaScript. No build step, no frameworks, no images or network requests from outside. Two things may load from outside: fonts from Google Fonts (a <link> to fonts.googleapis.com, two families at most, with a fallback stack), and, for real 3D, three.js r128 with <script src=\"" + THREE_SRC + "\"><\/script> before your own script (only that file, plus Celestin Kit 3D (ck.js) for a game with a world, or the art kit's own GLTFLoader and SkeletonUtils when it uses the kit's models: no other add-ons such as OrbitControls, so write camera controls yourself where the kit's player doesn't do them; r128's API: BufferGeometry, no Geometry). Real photos: wherever the subject is real and a photo shows it best (food, a place, a product, people at work or play), write <img data-photo=\"2 to 4 plain words of exactly what it shows\" alt=\"...\"> with no src, or data-photo-bg=\"...\" on an element whose background is a photo (dark-tint it in CSS when words sit on it), and size and crop it in CSS (object-fit: cover): Celestin fills each with a real, free-to-use photo of exactly that. Each photo asks for something different; in data your code renders, keep each photo's words in a field named photo and put them in data-photo. Never a photo URL of your own. Other pictures and icons are drawn: inline SVG (icons in one consistent stroke style), CSS and canvas; emoji only where emoji is the content, never as icons.\n" +
 		"- Complete and working on the first run: no placeholders, no TODOs, no lorem ipsum: real, specific words for this subject.\n" +
 		"- Never guess facts: a real business's or person's prices, hours, address, phone numbers, staff, reviews and numbers come only from what they gave or what was found for this; anything you had to make up to finish it is named in NOTES as a sample to replace.\n" +
 		designRules(text) +
@@ -15834,6 +15909,7 @@ async function buildApp(text, atts, pick) {
 		}
 	}
 	let files = prev ? await applyChange(prev.data.files, parsed, by, asked, said, msg) : Object.assign({}, parsed.files);
+	files = await fillPhotos(files, msg);
 	if (appKey) files = { ...files, "celestin.js": celestinJs(appKey) };
 	if (unfinished) msg.tested = { ok: false, fixed: 0, rounds: 0, problems: [unfinished + " was cut off before it was finished"], short: true };
 	// (a set time or Max: the full deep work; a build the conductor read as hard: its critic plays it alongside the tester
@@ -15847,6 +15923,7 @@ async function buildApp(text, atts, pick) {
 	delete msg.deepNow; delete msg.deepMerged;
 	if (!unfinished && (longRunOf(text) || (hard && !merged && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
 	// (what this build's own checks taught Celestin, for the next one like it: after it's handed over)
+	files = await fillPhotos(files, msg);
 	const askedNote = unfinished ? "" : await askedCheck(files, msg, by).catch((e) => { if (e.name === "AbortError" || e.status === 401) throw e; return ""; });
 	if (!unfinished) learnLesson("app", goal, msg, !!(msg.tested && msg.tested.ok), null).catch(() => {});
 	// (its backend's file and tag, whatever the fixes did: it goes with it when it's downloaded or published)
