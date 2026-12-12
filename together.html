@@ -3017,6 +3017,10 @@ function bestFirst(list) {
 // What a call to a model adds so it thinks exactly as hard as it did when it scored best ("max" is asked for as max). A
 // level the model doesn't offer (the catalog lists the ones it does) becomes the nearest it has, the higher of two as near
 const LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const DESIGNED = new Map();
+// (an effort no higher than one level below the level a gateway cut this ask at)
+const belowCut = (cut, ex) => { const e = ex && ex.reasoning && ex.reasoning.effort, at = LEVELS.indexOf(cut); return cut && e && at > 0 && LEVELS.indexOf(e) >= at ? { ...ex, reasoning: { ...ex.reasoning, effort: LEVELS[at - 1] } } : ex; };
+const cutOff = (e, t0) => !e.said && (e.status === 524 || Date.now() - t0 >= 80e3);
 function effortExtra(id) {
 	const s = speed(), f0 = EFFORT.get(id) || "";
 	// (Auto never asks for max: xhigh at most, the owner, Nov 7)
@@ -11366,7 +11370,7 @@ async function designCall(job, prompt, msg, status, thing) {
 async function gameDesign(text, msg) {
 	return designCall("gameDesign", "You are the creative director of a small game studio whose games go viral (streamers clip them, people share them). The request:\n\n" + String(text).slice(0, 3000) + "\n\n" + DESIGN_KIT +
 		"\n\nFirst decide: did they name a specific game or idea (\"make snake\", \"a racing game in Tokyo\")? Then keep exactly that and design only what they left open, ONE design. Otherwise pitch THREE concepts that differ in genre or core twist (one line each: the name, the hook, the moment people would clip), score each from 1 to 10 on: fun in the first ten seconds, a moment worth clipping, one clear twist nobody has done this way, and playable well in a browser with what the build can do. Pick the highest. Every concept original: no existing game's name, characters, world or look, and not a copy of a famous game with the names changed.\n\n" +
-		"Then write the design of the one chosen, plainly, under these headings, short and concrete (numbers, not adjectives):\nTITLE and the one-line hook\nTHE CLIP: the 5-second moment people share\nCORE LOOP: what the player does every 30 seconds, and the controls\nTHE TWIST: the one or two mechanics that make it this game\nTHE RAMP: minute 0 to 10; the first 20 seconds gentle (nothing hits the player at once, enemies appear at least 25 m away and in sight), then harder in steps, with something new every minute or two (a new enemy kind, an upgrade to choose, a boss)\nTHE FEEL: hits, kills, pickups and failure, each with its sound, shake, flash, particles and a short pause where it lands\nTHE LOOK: the land theme or city and the time of day, 3 to 5 colours (hex), the player's look and each enemy's look in the kit's terms (kind, clothes, colours, glowing eyes), every enemy easy to see against the ground (never painted black)\nWIN, LOSE, AGAIN: the end screen with score and best, and one key to play again\nNOT IN IT: what to leave out so it stays tight\n\nUnder 700 words. Only the pitches, the scores, the pick and the design.", msg, "The designer is pitching the game", "game");
+		"Then write the design of the one chosen, plainly, under these headings, short and concrete (numbers, not adjectives):\nTITLE and the one-line hook\nTHE VIEW: 3D or 2D, and the camera. A game with a world to move through (driving, racing, a city, open world, a shooter, an adventure, sports, survival) is 3D on Celestin Kit 3D with its real cars, people, guns, buildings and lands, and the camera named (chase, third person, first person, top-down 3D); 2D only when they asked for 2D, pixel art or retro, or it's a board, card, puzzle or single-screen arcade game\nTHE CLIP: the 5-second moment people share\nCORE LOOP: what the player does every 30 seconds, and the controls\nTHE TWIST: the one or two mechanics that make it this game\nTHE RAMP: minute 0 to 10; the first 20 seconds gentle (nothing hits the player at once, enemies appear at least 25 m away and in sight), then harder in steps, with something new every minute or two (a new enemy kind, an upgrade to choose, a boss)\nTHE FEEL: hits, kills, pickups and failure, each with its sound, shake, flash, particles and a short pause where it lands\nTHE LOOK: the land theme or city and the time of day, 3 to 5 colours (hex), the player's look and each enemy's look in the kit's terms (kind, clothes, colours, glowing eyes), every enemy easy to see against the ground (never painted black)\nWIN, LOSE, AGAIN: the end screen with score and best, and one key to play again\nNOT IN IT: what to leave out so it stays tight\n\nUnder 700 words. Only the pitches, the scores, the pick and the design.", msg, "The designer is pitching the game", "game");
 }
 // a website, or an app or tool (Dec 12, the owner: "like everything code could make, let celestin be the best at it and by
 // far"): the studio decides what it is before anyone writes code. A website: three ideas from the subject itself, scored, the
@@ -13151,7 +13155,7 @@ const ART_ANIMS = "static, idle, walk, sprint, sit, drive, die, pick-up, emote-y
 // the game itself, so it's far shorter (cheaper) and starts from a world that already looks and plays right
 // (the kit's version in its address: the site caches assets for 30 days, so a new kit reaches every new build at once;
 // raised with each change to ckdev/ck-src.js)
-const KIT_V = "20261212x";
+const KIT_V = "20261212y";
 const KIT_NOTE = "  • Celestin Kit 3D, for any 3D game with a world (exploring, adventure, survival, open world, driving, racing, a city, shooter, third person, heists, cops): <script src=\"" + THREE_SRC + "\"><\/script><script src=\"" + ART_BASE + "lib/ck.js?v=" + KIT_V + "\"><\/script> (it already includes GLTFLoader, SkeletonUtils, bloom and FXAA: don't load those again). It does the hard parts, tested: the sky, sun, shadows and post-processing; two kinds of world: a whole natural land (hills and mountains to the horizon, lakes or a sea, forests and clearings, rocks, grass and flowers in the wind, clouds, weather in the air) in one of ten looks: meadow, alpine, snow, desert (dunes and red mesas), autumn, tropical (an island in a turquoise sea), volcanic (lava), alien (glowing crystals and mushrooms), dusk, night; or a city with traffic and pedestrians, only for a game about a city or its streets; smooth people in outfits (not blocks); car physics that feel right on hills too; walking, aiming and shooting; explosions; sound; touch controls; a minimap. A game that has to look amazing (in an ad, a trailer, on a store page) and leaves its kind open is built as a 3D world on this kit: next to it, a flat game drawn in code reads as a prototype. Choose the world and its look from the game's own concept, so every game looks like itself: a game about a city is in the city, everything else is on the land in the look that fits it (never the city just because it's there). Your code is the game itself (its goal, missions, rules, enemies, progress, score, HUD): never rewrite what the kit already does. Make a whole game someone would buy on a store, not a demo of one mechanic, and START FROM CK.whole: const g = await CK.whole({ name, kicker, tagline, accent, fonts: { head, body } (its typefaces, used on the kit's title, banners and menus too; or --font-head and --font-body in its CSS), land: { theme, seed, flats: [{ x, z, r }] (level ground for a camp, base, arena or landing pad), paths: [{ points: [{ x, z }, ...], width: 6, loop }] (dirt trails or a track drawn on the land) } (or, for a city game, city: { blocks, traffic, people, style } and sky), foot: true (the player walks, runs and jumps: exploring, adventure, survival, shooting; without it they drive), player: { outfit: { coat, pants, skin, hair, scarf, pack, boots, hat: \"hood\" | \"cap\" | \"\" } } (colours as 0xrrggbb, their character's own look), money: 2500, missions: [...] (as CK.missions below), events: [...] (as CK.events below, city only), controls: \"its keys in one line\", damage: false only if crashes can't hurt, rewind: true, onUpdate: (dt, t, g) => its hook every frame, ready: async (g) => its own setup once the player is in (it runs before CK.whole returns, so use this g in it, never the variable the result goes into), onReward, onWrecked }) builds all of it, tested: the world, its title screen over it, the player (on foot, or in their car from the garage: G opens it, with cars, paint and upgrades bought with the game's money), the minimap and (driving) the speedometer, drift and near-miss points paid as money, the story of missions with beacons, objectives and banners, the events, a pause menu, saves, being wrecked (the step fails, a fresh car) and, on foot, going down (the step fails, back on their feet near the start; onDowned: (g) => false when the game handles it itself) -> g.player (CK.game.player, the same as me below: x, z, hp, alive, car, await g.player.arm({ ... }) for a gun, hurt, respawn), g.car, g.land (on land: the ground is at y = 0 where the game starts (around x = 0, z = 0) and rises and falls away from it, so build the game's heart there: g.land.ground(x, z) its height anywhere, so anything placed sits at y = g.land.ground(x, z); g.land.depth(x, z) the water's depth, g.land.slope(x, z), g.land.water its level, g.land.place(n, { min, max }) dry walkable spots for pickups, enemies, ruins and goals, g.land.radius the play area, g.land.spawn), g.city, g.garage, g.story (.pass(), .fail(why), .current), g.money, g.add(n), g.state and g.save() (its own saved values), g.banner(title, sub), g.notify(text), g.pause. Never write your own title screen, menus, saving or mission system around it; a small HUD of your own only for what the kit doesn't show (health, ammo, the game's own meter), in the corners (the top centre is the mission line). What you write is what makes this game itself: a story of 4 to 6 missions that build on each other with different kinds of steps, its own hook mechanic that makes it worth sharing (in onUpdate and the steps' onStart: enemies, cops, rivals, pickups, rules), rising difficulty, and moments that hit (g.banner, CK.shake, CK.fx). API (await the async ones):\n" +
 	"    const game = await CK.start({ sky: \"sunset\" | \"day\" | \"night\" }) -> game.scene, game.camera, game.renderer, game.onUpdate((dt, t) => ...), game.paused, game.time, game.onDeath = (person, why, by) => ... (anyone's death, enemies' too: person === game.player is yours), game.onExplode = (car) => ..., game.onCrash = (a, b, speed) => ...;\n" +
 	"    const city = await CK.city({ blocks: 6 (4-9), traffic: 14, people: 28, parked: 12, style: \"mixed\" | \"downtown\" | \"suburb\", seed }) -> roads, real-scale buildings the kit makes itself (glass, stone, finned and concrete towers with crowns and masts, brick and stucco shops with shop windows, awnings and signs, houses with pitched roofs, porches and chimneys; floors and windows at true size, and at night their windows and shop fronts light up, so never add your own building boxes to a city), street lamps, parked cars, traffic that follows the lanes, pedestrians who walk and flee; city.addCar(null, { mode: \"ai\" | \"parked\" | \"chase\", min, max }) (chase: a police car with its siren on that hunts the player), city.lanePoint(x, z, min, max) -> { x, z, heading }, city.walkPoint(x, z, min, max), city.X(i) a tile's centre, city.tile, city.size;\n" +
@@ -13444,6 +13448,21 @@ function layoutProbe(id, phone) {
 				} finally { pe.remove(); }
 				faint.sort(function (p, q) { return p.ratio - q.ratio; });
 				if (faint.length) out.push("These words are hard to read against what's behind them: " + uniq(faint.map(function (f) { return f.t; })).slice(0, 4).join(", ") + ". Make words at least 4.5:1 against their background (3:1 for big headings).");
+			}
+			if (!phone) {
+				const shut = /(^|[\s_-])(close|dismiss|hide)([\s_-]|$)|^[×✕✖x]$/i;
+				const open = [].slice.call(document.body.querySelectorAll("*")).filter(function (el) {
+					const st = getComputedStyle(el);
+					if (st.position !== "fixed" || !vis(el)) return false;
+					const r = el.getBoundingClientRect(), a = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0));
+					if (a < W * H * 0.2 || a > W * H * 0.85) return false;
+					const name = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + (el.getAttribute("role") || "") + " " + (el.getAttribute("aria-label") || "")).toLowerCase();
+					const kind = el.getAttribute("aria-modal") === "true" || /dialog|modal|drawer|cart|basket|bag|checkout|popup|pop-up|overlay|panel|sheet|reserv|order|menu/.test(name);
+					const closer = [].slice.call(el.querySelectorAll("button,[role=button],a")).some(function (b) { return shut.test(((b.getAttribute("aria-label") || "") + " " + (b.innerText || "")).trim()) || shut.test(typeof b.className === "string" ? b.className : ""); });
+					return kind && closer;
+				});
+				const top = open.filter(function (el) { return !open.some(function (o) { return o !== el && o.contains(el); }); }).slice(0, 2);
+				if (top.length) out.push("When the page first opens, " + top.map(function (el) { const r = el.getBoundingClientRect(); return "\"" + label(el) + "\" (a panel with its own close button, covering " + Math.round(100 * Math.min(r.width, W) * Math.min(r.height, H) / (W * H)) + "% of the first screen)"; }).join(" and ") + (top.length === 1 ? " is" : " are") + " already open over it. A cart, menu, dialog or drawer starts closed and opens when its button is pressed.");
 			}
 			const broken = [].slice.call(document.images).filter(function (i) { return vis(i) && i.complete && i.naturalWidth === 0; });
 			if (broken.length) out.push(broken.length + (broken.length === 1 ? " picture doesn't load" : " pictures don't load") + " (" + broken.slice(0, 3).map(function (i) { return "\"" + (i.alt || (i.getAttribute("src") || "").slice(0, 40)) + "\""; }).join(", ") + "): draw it (SVG, CSS, canvas) or use one that's part of the project.");
@@ -15110,12 +15129,14 @@ async function askFirst(cands, messages, msg, onText, cap, more, track) {
 	// (one cut by the gateway on long work takes its lab out of the rest of this ask: Dec 8 a fix waited 125 s on Sonnet 5.5,
 	// then 125 s more on Sonnet 5, the same cut)
 	const cutLabs = new Set();
+	let cutAt = "";
 	for (const m of cands) {
 		if (cutLabs.has(provider(m.id))) continue;
 		const t0 = Date.now();
 		if (track) track.id = m.id;
+		const ex = belowCut(cutAt, cap && speed() !== "max" ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", cap, m.id)) : effortExtra(m.id));
 		try {
-			const out = await stream(m.id, messages, onText || (() => {}), busy.signal, { ...(cap && speed() !== "max" ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", cap, m.id)) : effortExtra(m.id)), ...(more || {}) }, msg);
+			const out = await stream(m.id, messages, onText || (() => {}), busy.signal, { ...ex, ...(more || {}) }, msg);
 			// (an empty answer is no answer: the next one is asked. Dec 12 a tester sent back nothing in 0 s and the build went
 			// out as "tested, no bugs")
 			if (typeof out === "string" && !out.trim()) { lastErr = Object.assign(new Error(shortName(m) + " sent back nothing"), { empty: true }); continue; }
@@ -15124,7 +15145,7 @@ async function askFirst(cands, messages, msg, onText, cap, more, track) {
 			if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 			lastErr = e;
 			if (e.status === 429) await sleep(1200);
-			if (!e.said && (e.status === 524 || Date.now() - t0 >= 80e3)) cutLabs.add(provider(m.id));
+			if (cutOff(e, t0)) { cutLabs.add(provider(m.id)); const lv = ex && ex.reasoning && ex.reasoning.effort; if (lv && LEVELS.indexOf(lv) > LEVELS.indexOf("low")) cutAt = lv; }
 		}
 	}
 	throw lastErr || new Error("No model answered");
@@ -15326,7 +15347,12 @@ async function buildApp(text, atts, pick) {
 		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
 	// a new game: the team's designer pitches and picks it before anyone writes code (Dec 12, the owner: Claude alone made
 	// better games, and Celestin is a whole team: a studio decides the game first)
-	const design = !prev || prev.starter ? await (GAME_ASK.test(text) ? gameDesign : appDesign)(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
+	// (a second way after a failed build uses the design already made for this same request: Dec 12 it was paid for twice)
+	const dkey = (current && current.id) + "\n" + text;
+	const had = !prev || prev.starter ? DESIGNED.get(dkey) : null;
+	if (had && had.who && !msg.designer) msg.designer = had.who;
+	const design = !prev || prev.starter ? (had && had.d) || await (GAME_ASK.test(text) ? gameDesign : appDesign)(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
+	if (design && !had) { DESIGNED.set(dkey, { d: design, who: msg.designer || null }); if (DESIGNED.size > 20) DESIGNED.delete(DESIGNED.keys().next().value); }
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
@@ -15380,6 +15406,7 @@ async function buildApp(text, atts, pick) {
 	// here leaves its whole lab out of this build, since the gateway cuts that lab's long replies alike)
 	cands.sort((a, b) => longRisk(a.id) - longRisk(b.id));
 	const cutLabs = new Set();
+	let cutAt = "", t0 = 0;
 	for (let k = 0; !parsed && k < cands.length; k++) {
 		const m = cands[k];
 		parted.add(m.id);
@@ -15387,9 +15414,10 @@ async function buildApp(text, atts, pick) {
 		msg.used = [...(msg.designer ? [msg.designer] : []), { name: shortName(m), desc: "Code: " + (prev ? "edited the project" : "wrote the project") }];
 		try {
 			msg.cut = false;
+			t0 = Date.now();
 			// (thinking less than this mode's most only because of the balance: said so)
 			const lighter = !!buildCap && buildCap !== autoCap && capEffort(EFFORT.get(m.id) || "", buildCap, m.id) !== (autoCap ? capEffort(EFFORT.get(m.id) || "", autoCap, m.id) : EFFORT.get(m.id) || "");
-			const out = await watchedStream(m.id, asked, (t) => { msg.status = (prev ? "Editing the project" : "Writing the code") + " (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; live(t); updateLast(); }, busy.signal, buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id), msg);
+			const out = await watchedStream(m.id, asked, (t) => { msg.status = (prev ? "Editing the project" : "Writing the code") + " (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; live(t); updateLast(); }, busy.signal, belowCut(cutAt, buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id)), msg);
 			msg.lighter = lighter;
 			parsed = parseFiles(out);
 			// stopped early: the file it was writing is left out (not run half-written), and the person is told
@@ -15407,6 +15435,8 @@ async function buildApp(text, atts, pick) {
 			if (e.status === 429) await sleep(1200);
 			// (nothing written at all after thinking: it can't do long work through the gateway, like a cut-off)
 			if (e.empty && LONG_RUN) CANT_FINISH.add(m.id);
+			// (cut off thinking: the next ones think one level less, so they finish)
+			if (cutOff(e, t0)) { const ex = belowCut(cutAt, buildCap ? effortFor(m.id, capEffort(EFFORT.get(m.id) || "", buildCap, m.id)) : effortExtra(m.id)), lv = ex && ex.reasoning && ex.reasoning.effort; if (lv && LEVELS.indexOf(lv) > LEVELS.indexOf("low")) cutAt = lv; }
 			// cut off writing it whole (the gateway's limit): the same model again, in parts
 			if (CANT_FINISH.has(m.id)) cutLabs.add(provider(m.id));
 			// (said so, as the next one starts)
