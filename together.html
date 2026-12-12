@@ -22554,9 +22554,27 @@ async function ghPutFiles(repo, branch, files, message) {
 	const c = await ghApi(R + "/git/commits", { method: "POST", body: JSON.stringify({ message, tree: t.sha, parents: [head.object.sha] }) });
 	await ghApi(R + "/git/refs/heads/" + encodeURIComponent(branch), { method: "PATCH", body: JSON.stringify({ sha: c.sha }) });
 }
+// (one press and it's a link anyone can open, on any phone or computer, with no account anywhere else: Claude's and Grok's
+// share links (Dec 12), better: the same link keeps showing the newest version, and games get real mouse-look there.
+// Their own GitHub stays one press further, for people who want the site and its code there)
+async function shareApp() {
+	const a = ART, pg = appPage(a, "Not put online");
+	if (pg.why) { toast(pg.why); return; }
+	const btn = $("#artPub"); btn.disabled = true;
+	toast("Putting it online…");
+	try { openHosted((await hostApp(a, pg.html)).url); }
+	catch (e) { toast(e.message || String(e)); }
+	finally { btn.disabled = false; }
+}
+function openHosted(url) {
+	openModal('<h2>It\'s online</h2><p class="sub">Anyone with this link can open it, on a phone or a computer. After a change, press the same button: the same link shows the new version.</p><div class="row" style="gap:8px"><input class="inp" readonly value="' + esc(url) + '" aria-label="Its link" style="flex:1;min-width:0"><button class="btn" id="hostCopy">Copy</button><a class="btn dark" href="' + esc(url) + '" target="_blank" rel="noopener">Open</a></div>' +
+		'<p class="help">Want it on your own GitHub instead, with its code? <a href="#" id="hostGh">Put it there</a>.</p>');
+	$("#hostCopy").onclick = () => navigator.clipboard.writeText(url).then(() => toast("Link copied"), () => {});
+	$("#hostGh").onclick = (e) => { e.preventDefault(); closeModal(); openPublish(); };
+}
 async function publishSite() {
 	if (!ART || ART.kind !== "app") return;
-	if (!ghToken()) { openPublish(); return; }
+	if (!ghToken()) { if (creditsMode() && account) shareApp(); else openPublish(); return; }
 	const a = ART, files = siteFilesOf(a), sites = store.get("sites", null) || {}, key = (a.cid || "") + ":" + (a.title || "");
 	if (!files[0].text) { toast("There's nothing to put online yet"); return; }
 	// (no secret key and no private file ever goes to GitHub: its history keeps them even after they're deleted)
@@ -22624,23 +22642,32 @@ function appIcon(title, color) {
 	g.fillText((String(title || "A").trim()[0] || "A").toUpperCase(), 256, 276);
 	return cv.toDataURL("image/png");
 }
+// (the app as one page, checked for secret keys, hosted by Celestin in a sandbox of its own: the same address every time)
+function appPage(a, not) {
+	const map = Object.fromEntries((a.files || []).filter((f) => f && f.name).map((f) => [normPath(f.name), String(f.text || "")]));
+	const html = map["index.html"] != null ? appDoc(map) : String(a.page || a.doc || "");
+	if (!html.trim()) return { why: "There's nothing to " + (not === "Not installed" ? "install" : "put online") + " yet" };
+	const leak = securityTells(Object.keys(map).length ? map : { "index.html": html }).find((x) => /secret key/.test(x));
+	return leak ? { why: not + ": " + leak.replace(/^SECURITY: /, "") } : { html };
+}
+async function hostApp(a, html) {
+	const all = store.get("installs", null) || {}, k = (a.cid || "") + ":" + (a.title || ""), had = all[k], color = appColor(html);
+	const j = await api("/api/installs", { method: "POST", body: JSON.stringify({ id: had && had.id, title: a.title || "My app", html, icon: appIcon(a.title, color), color }) });
+	const key = j.key || (had && had.id === j.id ? had.key : "");
+	all[k] = { id: j.id, key, at: Date.now() }; store.set("installs", all);
+	return { url: SERVER + "/i/" + j.id + "/", key };
+}
 async function installApp() {
 	if (!ART || ART.kind !== "app") return;
 	if (!creditsMode() || !account) { openAccount(); return; }
-	const a = ART, map = Object.fromEntries((a.files || []).filter((f) => f && f.name).map((f) => [normPath(f.name), String(f.text || "")]));
-	const html = map["index.html"] != null ? appDoc(map) : String(a.page || a.doc || "");
-	if (!html.trim()) { toast("There's nothing to install yet"); return; }
-	const leak = securityTells(Object.keys(map).length ? map : { "index.html": html }).find((x) => /secret key/.test(x));
-	if (leak) { toast("Not installed: " + leak.replace(/^SECURITY: /, "")); return; }
+	const a = ART, pg = appPage(a, "Not installed");
+	if (pg.why) { toast(pg.why); return; }
 	// (a window opened by the click itself, so it isn't blocked, then sent to the app once it's ready)
 	const w = window.open("about:blank", "_blank");
 	const btn = $("#artInst"); btn.disabled = true;
 	try {
-		const all = store.get("installs", null) || {}, k = (a.cid || "") + ":" + (a.title || ""), had = all[k], color = appColor(html);
-		const j = await api("/api/installs", { method: "POST", body: JSON.stringify({ id: had && had.id, title: a.title || "My app", html, icon: appIcon(a.title, color), color }) });
-		const key = j.key || (had && had.id === j.id ? had.key : "");
-		all[k] = { id: j.id, key, at: Date.now() }; store.set("installs", all);
-		const url = SERVER + "/i/" + j.id + "/" + (key ? "#k=" + key : "");
+		const h = await hostApp(a, pg.html), key = h.key;
+		const url = h.url + (key ? "#k=" + key : "");
 		if (w) { w.opener = null; w.location.href = url; } else window.open(url, "_blank", "noopener");
 		toast(/iPhone|iPad/.test(navigator.userAgent) ? "Opened: tap Share, then Add to Home Screen, to keep it as an app" : "Opened on its own page: press Install there (or the install icon in the address bar) to keep it as an app");
 	} catch (e) { if (w) w.close(); toast(e.message || String(e)); }

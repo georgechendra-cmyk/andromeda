@@ -5547,7 +5547,8 @@ async function installSave(req, env, user) {
 	return json({ id: iid, key });
 }
 const installEsc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const INSTALL_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
+// (pointer lock: games made here get real mouse-look in their hosted copy, Dec 12)
+const INSTALL_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock";
 async function installServe(req, env, iid, part, m) {
 	const row = await env.DB.prepare("SELECT * FROM installs WHERE id = ?").bind(iid).first();
 	if (!row) return new Response("This app isn't here any more.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -5578,7 +5579,7 @@ async function installServe(req, env, iid, part, m) {
 	// the shell: the app in its sandbox, the install prompt, the offline copy and the bridge
 	const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>' + installEsc(row.title) + '</title><link rel="manifest" href="' + base + 'manifest.webmanifest"><link rel="icon" href="' + base + 'icon.png"><link rel="apple-touch-icon" href="' + base + 'icon.png"><meta name="theme-color" content="' + installEsc(row.color || "#111111") + '"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="' + installEsc(short) + '">' +
 		'<style>html,body{margin:0;height:100%;background:#fff}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}#bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:7px 7px 7px 16px;border-radius:999px;background:rgba(22,22,24,.94);color:#fff;font:500 13.5px/1.3 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 10px 34px rgba(0,0,0,.28);z-index:2;max-width:calc(100% - 32px)}#bar.on{display:flex}#bar span{min-width:0}#bar button{font:inherit;border:0;border-radius:999px;padding:7px 14px;cursor:pointer;white-space:nowrap}#by{background:#fff;color:#111}#bn{background:transparent;color:#aaa}</style></head><body>' +
-		'<iframe id="f" src="' + base + 'app" sandbox="' + INSTALL_SANDBOX + '" allow="clipboard-write; fullscreen" title="' + installEsc(row.title) + '"></iframe><div id="bar" role="status"><span id="bt"></span><button id="by"></button><button id="bn"></button></div>' +
+		'<iframe id="f" src="' + base + 'app" sandbox="' + INSTALL_SANDBOX + '" allow="clipboard-write; fullscreen; gamepad; autoplay" title="' + installEsc(row.title) + '"></iframe><div id="bar" role="status"><span id="bt"></span><button id="by"></button><button id="bn"></button></div>' +
 		"<script>(function(){var ID=" + JSON.stringify(iid) + ",B=" + JSON.stringify(base) + ",K='ik:'+ID,f=document.getElementById('f'),bar=document.getElementById('bar'),q=[];" +
 		"var h=location.hash.match(/k=([a-f0-9]{48})/);if(h){try{localStorage.setItem(K,h[1])}catch(e){}history.replaceState(null,'',location.pathname+location.search)}var key='';try{key=localStorage.getItem(K)||''}catch(e){}" +
 		"if('serviceWorker' in navigator)navigator.serviceWorker.register(B+'sw.js',{scope:B}).catch(function(){});" +
