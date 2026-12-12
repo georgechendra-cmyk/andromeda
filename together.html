@@ -13100,9 +13100,9 @@ const ART_ANIMS = "static, idle, walk, sprint, sit, drive, die, pick-up, emote-y
 // the game itself, so it's far shorter (cheaper) and starts from a world that already looks and plays right
 // (the kit's version in its address: the site caches assets for 30 days, so a new kit reaches every new build at once;
 // raised with each change to ckdev/ck-src.js)
-const KIT_V = "20261212p";
+const KIT_V = "20261212q";
 const KIT_NOTE = "  • Celestin Kit 3D, for any 3D game with a world (exploring, adventure, survival, open world, driving, racing, a city, shooter, third person, heists, cops): <script src=\"" + THREE_SRC + "\"><\/script><script src=\"" + ART_BASE + "lib/ck.js?v=" + KIT_V + "\"><\/script> (it already includes GLTFLoader, SkeletonUtils, bloom and FXAA: don't load those again). It does the hard parts, tested: the sky, sun, shadows and post-processing; two kinds of world: a whole natural land (hills and mountains to the horizon, lakes or a sea, forests and clearings, rocks, grass and flowers in the wind, clouds, weather in the air) in one of ten looks: meadow, alpine, snow, desert (dunes and red mesas), autumn, tropical (an island in a turquoise sea), volcanic (lava), alien (glowing crystals and mushrooms), dusk, night; or a city with traffic and pedestrians, only for a game about a city or its streets; smooth people in outfits (not blocks); car physics that feel right on hills too; walking, aiming and shooting; explosions; sound; touch controls; a minimap. A game that has to look amazing (in an ad, a trailer, on a store page) and leaves its kind open is built as a 3D world on this kit: next to it, a flat game drawn in code reads as a prototype. Choose the world and its look from the game's own concept, so every game looks like itself: a game about a city is in the city, everything else is on the land in the look that fits it (never the city just because it's there). Your code is the game itself (its goal, missions, rules, enemies, progress, score, HUD): never rewrite what the kit already does. Make a whole game someone would buy on a store, not a demo of one mechanic, and START FROM CK.whole: const g = await CK.whole({ name, kicker, tagline, accent, fonts: { head, body } (its typefaces, used on the kit's title, banners and menus too; or --font-head and --font-body in its CSS), land: { theme, seed, flats: [{ x, z, r }] (level ground for a camp, base, arena or landing pad), paths: [{ points: [{ x, z }, ...], width: 6, loop }] (dirt trails or a track drawn on the land) } (or, for a city game, city: { blocks, traffic, people, style } and sky), foot: true (the player walks, runs and jumps: exploring, adventure, survival, shooting; without it they drive), player: { outfit: { coat, pants, skin, hair, scarf, pack, boots, hat: \"hood\" | \"cap\" | \"\" } } (colours as 0xrrggbb, their character's own look), money: 2500, missions: [...] (as CK.missions below), events: [...] (as CK.events below, city only), controls: \"its keys in one line\", damage: false only if crashes can't hurt, rewind: true, onUpdate: (dt, t, g) => its hook every frame, ready: async (g) => its own setup once the player is in (it runs before CK.whole returns, so use this g in it, never the variable the result goes into), onReward, onWrecked }) builds all of it, tested: the world, its title screen over it, the player (on foot, or in their car from the garage: G opens it, with cars, paint and upgrades bought with the game's money), the minimap and (driving) the speedometer, drift and near-miss points paid as money, the story of missions with beacons, objectives and banners, the events, a pause menu, saves, being wrecked (the step fails, a fresh car) and, on foot, going down (the step fails, back on their feet near the start; onDowned: (g) => false when the game handles it itself) -> g.player (CK.game.player, the same as me below: x, z, hp, alive, car, await g.player.arm({ ... }) for a gun, hurt, respawn), g.car, g.land (on land: the ground is at y = 0 where the game starts (around x = 0, z = 0) and rises and falls away from it, so build the game's heart there: g.land.ground(x, z) its height anywhere, so anything placed sits at y = g.land.ground(x, z); g.land.depth(x, z) the water's depth, g.land.slope(x, z), g.land.water its level, g.land.place(n, { min, max }) dry walkable spots for pickups, enemies, ruins and goals, g.land.radius the play area, g.land.spawn), g.city, g.garage, g.story (.pass(), .fail(why), .current), g.money, g.add(n), g.state and g.save() (its own saved values), g.banner(title, sub), g.notify(text), g.pause. Never write your own title screen, menus, saving or mission system around it; a small HUD of your own only for what the kit doesn't show (health, ammo, the game's own meter), in the corners (the top centre is the mission line). What you write is what makes this game itself: a story of 4 to 6 missions that build on each other with different kinds of steps, its own hook mechanic that makes it worth sharing (in onUpdate and the steps' onStart: enemies, cops, rivals, pickups, rules), rising difficulty, and moments that hit (g.banner, CK.shake, CK.fx). API (await the async ones):\n" +
-	"    const game = await CK.start({ sky: \"sunset\" | \"day\" | \"night\" }) -> game.scene, game.camera, game.renderer, game.onUpdate((dt, t) => ...), game.paused, game.time, game.onDeath = (person, why, by) => ..., game.onExplode = (car) => ..., game.onCrash = (a, b, speed) => ...;\n" +
+	"    const game = await CK.start({ sky: \"sunset\" | \"day\" | \"night\" }) -> game.scene, game.camera, game.renderer, game.onUpdate((dt, t) => ...), game.paused, game.time, game.onDeath = (person, why, by) => ... (anyone's death, enemies' too: person === game.player is yours), game.onExplode = (car) => ..., game.onCrash = (a, b, speed) => ...;\n" +
 	"    const city = await CK.city({ blocks: 6 (4-9), traffic: 14, people: 28, parked: 12, style: \"mixed\" | \"downtown\" | \"suburb\", seed }) -> roads, towers, shops and houses, street lamps, parked cars, traffic that follows the lanes, pedestrians who walk and flee; city.addCar(null, { mode: \"ai\" | \"parked\" | \"chase\", min, max }) (chase: a police car with its siren on that hunts the player), city.lanePoint(x, z, min, max) -> { x, z, heading }, city.walkPoint(x, z, min, max), city.X(i) a tile's centre, city.tile, city.size;\n" +
 	"    const me = await CK.player({ model: \"character-a\" ... \"character-r\" }) -> walks with WASD/arrows relative to the camera, Shift runs, Space jumps, the mouse looks (drag where the pointer can't lock), E gets in or out of the nearest car, even taking one from its driver; await me.arm({ model: \"blaster-kit/blaster-a\" ... \"blaster-r\", rate, damage, auto, spread, ammo, kick, blast }) gives a gun (hold the left mouse to fire, the right to aim); me.hp, me.alive, me.car (the car it's driving, or null), me.x, me.z, me.ammo, me.respawn(x, z), me.enter(car), me.exit(), me.onDie, me.onHurt, me.onShoot;\n" +
 	"    cars: const v = await CK.car(\"police\", { x, z, heading, mode: \"parked\" }) (any car-kit name); v.hp, v.speed, v.alive, v.explode(), v.siren = true, v.mode = \"ai\" with v.ai = CK.chaseAI(() => me.car || me) to chase; people: await CK.person(\"wanderer-2\", { x, z, hp, outfit }) (smooth, any name starting wanderer, or a blocky \"character-c\" in a city) with p.brain = (p, dt) => ... every frame (or city.walker): inside it p.go(x, z, speed) walks or runs it toward x, z this frame (turned to face it, animated, stopped by solid things, on the ground) and returns the distance left, which is all most enemies need; for your own steering p.move(dx, dz, dt) shifts it by dx, dz metres (so already times speed and dt), p.locomote(speed) plays idle, walk or run to match, p.face its heading in radians (Math.atan2(dx, dz) faces along dx, dz), p.obj its 3D model, p.pos its position as a Vector3, p.play(\"attack-melee-right\" | \"attack-kick-right\" | \"holding-right-shoot\" | \"pick-up\" | \"interact-right\" | \"emote-yes\" | \"sit\", 0.2, true) one of its moves (true: once); an enemy shoots with CK.shoot(from, dir, { damage, by: p }); cars and people have hurt(damage), alive, onDie; landmarks, made from real stone, wood and metal, sitting on the ground and solid: CK.landmark(\"campfire\" | \"tent\" | \"ruin\" | \"tower\" | \"cabin\" | \"shrine\" | \"stones\" (a standing-stone circle) | \"wreck\" (a crashed ship) | \"chest\" | \"crate\" | \"barrel\" | \"torch\" | \"sign\", { x, z, rot, scale, color }) -> a group (shrine: .glow, .light; chest: .lid), for camps, goals, secrets and places worth walking to;\n" +
@@ -13116,7 +13116,7 @@ const ART_NOTE = "\n- Celestin's art kit, free (CC0) and loaded straight from " 
 	"  • 360-degree photos for light, reflections and sky at env/<id>.jpg (equirectangular, 4096 x 2048): " + Object.entries(ART_ENV).map(([k, v]) => k + " (" + v + ")").join(", ") + ".\n" +
 	"  • Use them properly in three.js r128: const L = new THREE.TextureLoader(); L.setCrossOrigin('anonymous'); colour maps get .encoding = THREE.sRGBEncoding; every map wrapS = wrapT = THREE.RepeatWrapping with .repeat set so one tile is a few real metres, and .anisotropy = renderer.capabilities.getMaxAnisotropy(); MeshStandardMaterial({ map, normalMap, roughnessMap }); for light and reflections: L.load(env photo, (t) => { t.mapping = THREE.EquirectangularReflectionMapping; t.encoding = THREE.sRGBEncoding; scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(t).texture; scene.background = t; }); renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; a sun (DirectionalLight with shadows, shadow camera fitted to the play area) plus soft fill; fog matching the sky. Draw while textures load (start with plain colours, swap in each map as it arrives), and keep the game running if one fails.\n";
 const SANDBOX_CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\' https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net data:; script-src \'unsafe-inline\' data: https://esm.sh https://cdn.jsdelivr.net/npm/@tailwindcss/ https://cdn.tailwindcss.com/ https://cdnjs.cloudflare.com/ajax/libs/three.js/ ' + ART_ORIGIN + '/assets/lib/; img-src data: blob: ' + ART_ORIGIN + '; media-src data:; connect-src ' + SERVER + ' ' + ART_ORIGIN + '">' + "<script>(" + sandboxStorage.toString() + ")()<\/script>";
-function probeScript(id) {
+function probeScript(id, play) {
 	return "<script>(function(){var id=" + JSON.stringify(id) + ";function send(t,d){try{parent.postMessage({andromedaProbe:id,type:t,data:d},'*')}catch(e){}}" +
 		"window.addEventListener('error',function(e){var a=window.__appFrame&&e.error?window.__appFrame(e.error.stack):'';send('error',(e.message||'Error')+(a?' ('+a+')':e.lineno?' (line '+e.lineno+')':''))});" +
 		"window.addEventListener('unhandledrejection',function(e){var r=e.reason,a=window.__appFrame&&r?window.__appFrame(r.stack):'';send('error','Unhandled promise rejection: '+(r&&r.message||r)+(a?' ('+a+')':''))});" +
@@ -13133,10 +13133,118 @@ function probeScript(id) {
 		// a Celestin Kit game: its world loads for a few seconds and its title waits for Play, so the check waits for the
 		// title, presses Play, drives a moment, and reports after (Dec 11: a game froze the moment Play was pressed, and the
 		// check, which had stopped at the title, said it ran clean)
-		"window.addEventListener('load',function(){if(!window.CK)return;var t0=Date.now();var key=function(c,d){try{var ev={key:c==='KeyW'?'w':c,code:c,bubbles:true};document.dispatchEvent(new KeyboardEvent(d?'keydown':'keyup',ev))}catch(e){}};" +
-		"(function wait(){var tt=document.querySelector('.ckr[data-title]'),g=window.CK&&CK.game,car=g&&g.player&&g.player.car;if(tt||car||Date.now()-t0>11000){setTimeout(function(){try{var p=document.querySelector('[data-play]');if(p)p.click();key('Enter',1);key('Enter',0)}catch(e){send('error',e.message)}" +
-		"setTimeout(function(){key('KeyW',1);setTimeout(function(){key('KeyW',0);var b=document.body;send('done',{text:b?(b.innerText||'').trim().length:0,els:b?b.getElementsByTagName('*').length:0,canvas:document.getElementsByTagName('canvas').length})},2500)},2500)},600)}else setTimeout(wait,250)})()});" +
+		"(" + kitPlay.toString() + ")(send," + JSON.stringify(play || null) + ");" +
 		"})()<\/script>";
+}
+// ---- playing a Celestin Kit game for real, measured (Dec 12, the owner: the paid second review can be skipped "as long
+// as u can make sure the first check is genuinely reliable"). In the sealed page: Play pressed, the game seen running,
+// walked, each control the game's own code listens for pressed and watched for an effect it didn't have a moment before
+// (a sound, something new in the world, a change to the player, the text on screen), the nearest enemy aimed at and fired
+// on, and something to do looked for. Plain code sent into the page (it runs there, not here). Without play: the quick
+// check as before (Play, then W held).
+function kitPlay(send, play) {
+	var S = { sound: 0, add: 0 }, frames = 0, W = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+	try { ["AudioBufferSourceNode", "OscillatorNode"].forEach(function (k) { var P = window[k] && window[k].prototype; if (P && P.start) { var st = P.start; P.start = function () { S.sound++; return st.apply(this, arguments); }; } }); var mp = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { S.sound++; return mp.apply(this, arguments); }; } catch (e) {}
+	var key = function (code, k, down) { try { document.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { key: k, code: code, bubbles: true })); } catch (e) {} };
+	var txt = function () { return document.body ? (document.body.innerText || "") : ""; };
+	var done = function (R) { var b = document.body; send("done", { text: b ? txt().trim().length : 0, els: b ? b.getElementsByTagName("*").length : 0, canvas: document.getElementsByTagName("canvas").length, play: R || null }); };
+	window.addEventListener("load", async function () {
+		if (!window.CK) return;
+		var R = { acts: [] }, t0 = Date.now(), i, acts = (play && play.acts) || [];
+		try {
+			try { var O = THREE.Object3D.prototype, oa = O.add; O.add = function () { S.add++; return oa.apply(this, arguments); }; } catch (e) {}
+			(function tick() { frames++; requestAnimationFrame(tick); })();
+			for (i = 0; i < 55; i++) { var g0 = CK.game; if (document.querySelector(".ckr[data-title]") || (g0 && g0.player && g0.player.car)) break; await W(200); }
+			await W(600);
+			var pb = document.querySelector("[data-play]"); if (pb) pb.click(); key("Enter", "Enter", 1); key("Enter", "Enter", 0);
+			if (!play) { await W(2500); key("KeyW", "w", 1); await W(2500); key("KeyW", "w", 0); return done(); }
+			var G = null, p = null;
+			for (i = 0; i < 40; i++) { G = CK.game; p = G && G.player; if (p && !G.view) break; if (i === 15) { var b2 = [].slice.call(document.querySelectorAll("button,[role=button]")).find(function (b) { return /^\s*(play|start|begin|new game|continue)/i.test(b.textContent || ""); }); if (b2) b2.click(); } await W(200); }
+			var text0 = txt(), gt = G ? G.time : 0, f0 = frames, s0 = Date.now();
+			// (the first moments after Play can stall while the world is first drawn: up to 6 s for its clock to move)
+			for (i = 0; i < 30; i++) { await W(200); G = CK.game; p = G && G.player; if (p && G && !G.view && G.time > gt + 0.05) break; }
+			R.started = !!(p && G && !G.view && G.time > gt + 0.05);
+			R.wait = { time: G ? +(G.time - gt).toFixed(2) : null, frames: frames - f0, view: !!(G && G.view), player: !!p, paused: !!(G && G.paused) };
+			// (waits in the game's own time, so a slow computer gets the same play as a fast one)
+			var GW = async function (sec, maxMs) { var t = G.time, s = Date.now(); while (G.time - t < sec && Date.now() - s < maxMs) await W(40); };
+			// (every frame watched, so what only lasts a moment is caught: a shot fired, a shake, anyone hurt)
+			var ev = { fire: 0, shake: 0, hurt: 0 }, lastCool = null, lastHp = null;
+			(function watch() { try { var cl = +p.cool || 0; if (lastCool != null && cl > lastCool + 0.0001) ev.fire++; lastCool = cl; if ((G.shakeV || 0) > 0.002) ev.shake++; var hs = 0; (G.people || []).forEach(function (q) { if (q !== p) hs += Math.max(0, +q.hp || 0); }); if (lastHp != null && hs < lastHp - 0.01) ev.hurt++; lastHp = hs; } catch (e) {} requestAnimationFrame(watch); })();
+			if (!R.started) { R.secs = Math.round((Date.now() - t0) / 1000); return done(R); }
+			// (a mission the game's own code fails while the player is fine: Dec 12 a game failed its wave whenever ANYONE died)
+			R.fails = [];
+			try { if (G.story && G.story.fail) { var sf = G.story.fail; G.story.fail = function (w) { if (G.story.current) R.fails.push({ why: String(w || "").slice(0, 80), alive: !!p.alive, car: !!p.car }); return sf.apply(this, arguments); }; } } catch (e) {}
+			// (what the game's code makes, seen at any moment of the play: people, cars, a gun in hand)
+			var mx = { people: 0, cars: 0, armed: false }, others = function () { return (G.people || []).filter(function (q) { return q !== p && !q.isPlayer && q.alive; }); };
+			var sample = setInterval(function () { try { mx.people = Math.max(mx.people, others().length); mx.cars = Math.max(mx.cars, (G.vehicles || []).filter(function (v) { return v !== p.car; }).length); mx.armed = mx.armed || !!p.armed; } catch (e) {} }, 250);
+			var at = function () { var q = p.car || p; return [q.x, q.z]; }, moved = 0, tries = [["KeyW", "w"], ["KeyS", "s"], ["KeyA", "a"]];
+			for (i = 0; i < tries.length && moved < 0.6; i++) { var a0 = at(); key(tries[i][0], tries[i][1], 1); await GW(1.3, 9000); key(tries[i][0], tries[i][1], 0); await GW(0.2, 2000); var a1 = at(); moved = Math.max(moved, Math.hypot(a1[0] - a0[0], a1[1] - a0[1])); }
+			R.moved = +moved.toFixed(2); R.fps0 = Math.round((frames - f0) / Math.max(0.001, (Date.now() - s0) / 1000)); send("part", R);
+			var foes = others;
+			await GW(1.5, 9000);
+			var blips = 0; try { (G.mapBlips || []).forEach(function (f) { var b = f(); if (b) blips += b.length || 0; }); } catch (e) {}
+			R.people = foes().length; R.blips = blips; R.mission = !!(G.story && G.story.current); R.targets = (G.targets || []).length;
+			R.life = R.people > 0 || R.blips > 0 || R.mission || R.targets > 0;
+			var cv = G.renderer && G.renderer.domElement;
+			var click = async function () { if (!cv) return; var r = cv.getBoundingClientRect(), o = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; try { cv.dispatchEvent(new PointerEvent("pointerdown", o)); } catch (e) {} cv.dispatchEvent(new MouseEvent("mousedown", o)); await GW(0.14, 2500); o.buttons = 0; try { cv.dispatchEvent(new PointerEvent("pointerup", o)); } catch (e) {} cv.dispatchEvent(new MouseEvent("mouseup", o)); cv.dispatchEvent(new MouseEvent("click", o)); };
+			var snap = function () { var q = p.car || p; return { sound: S.sound, add: S.add, fire: ev.fire, shake: ev.shake, hurt: ev.hurt, text: txt(), body: [Math.round((q.y || 0) * 20), p.hp, !!p.car, G.camera && Math.round(G.camera.fov), p.ammo, p.armed, (G.shakeV || 0) > 0.001].join("|") }; };
+			var diff = function (a, b) { return { sound: b.sound - a.sound, add: b.add - a.add, fire: b.fire - a.fire, shake: b.shake - a.shake, hurt: b.hurt - a.hurt, text: a.text !== b.text ? 1 : 0, body: a.body !== b.body ? 1 : 0 }; };
+			// (each control twice: an effect has to show both times, so something that just happened to change then never counts)
+			for (var a of acts) {
+				var hows = [];
+				for (var trial = 0; trial < 2; trial++) {
+					if (G.paused) { key("Escape", "Escape", 1); key("Escape", "Escape", 0); await W(300); }
+					var q0 = snap(); await GW(0.6, 5000); var q1 = snap();
+					if (a.mouse) await click(); else { key(a.code, a.key, 1); await GW(0.35, 3000); key(a.code, a.key, 0); }
+					await GW(a.mouse ? 0.45 : 0.25, 3000);
+					var q2 = snap(), dq = diff(q0, q1), da = diff(q1, q2), how = [];
+					for (var c in da) if ((da[c] > 0 && dq[c] === 0) || da[c] >= dq[c] + 3) how.push(c);
+					hows.push(how);
+					if (!how.length) break;
+				}
+				R.acts.push({ label: a.label, ok: hows.length === 2 && hows.every(function (h) { return h.length > 0; }), how: hows.map(function (h) { return h.join(","); }).join(" / ") }); send("part", R);
+			}
+			if (G.paused) { key("Escape", "Escape", 1); key("Escape", "Escape", 0); await W(300); }
+			// (the main thing a person does to others, where there's someone to do it to: the nearest aimed at, fired on six times)
+			var near = foes().filter(function (f) { return Math.hypot(f.x - p.x, f.z - p.z) < 80; }).sort(function (u, v) { return Math.hypot(u.x - p.x, u.z - p.z) - Math.hypot(v.x - p.x, v.z - p.z); })[0];
+			if (near && !p.car && (p.armed || acts.some(function (x) { return x.mouse; }))) {
+				var hp = function () { return foes().reduce(function (s, f) { return s + (+f.hp || 0); }, 0); }, n0 = foes().length, h0 = hp(), cam = p.cam, e0 = { fire: ev.fire, hurt: ev.hurt };
+				for (i = 0; i < 6; i++) {
+					if (cam && near.obj && p.obj) for (var k = 0; k < 2; k++) { var sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw), px = p.x - cy * 0.6, pz = p.z + sy * 0.6, py = p.obj.position.y + 1.7, ex = near.obj.position.x, ez = near.obj.position.z, ey = near.obj.position.y + 1.1; cam.yaw = Math.atan2(ex - px, ez - pz); cam.pitch = Math.max(-0.55, Math.min(1.05, -Math.atan2(ey - py, Math.hypot(ex - px, ez - pz)))); }
+					await GW(0.28, 3000); await click(); await GW(0.12, 1500);
+				}
+				await GW(0.5, 4000);
+				R.shot = { dist: Math.round(Math.hypot(near.x - p.x, near.z - p.z)), fired: ev.fire - e0.fire, hit: ev.hurt > e0.hurt || foes().length < n0 || hp() < h0 - 0.01 || !near.alive };
+			}
+			R.progress = txt() !== text0;
+			clearInterval(sample); R.seen = mx; R.expect = play.expect || null;
+			R.fps = Math.round((frames - f0) / Math.max(0.001, (Date.now() - s0) / 1000));
+		} catch (e) { R.err = String((e && e.message) || e).slice(0, 200); send("error", "While it was being played: " + R.err); }
+		R.secs = Math.round((Date.now() - t0) / 1000);
+		done(R);
+	});
+}
+// what the play check found, in words; ok only when every part of it passed
+function playVerdict(p) {
+	if (!p) return null;
+	const why = [];
+	if (!p.started) why.push("After Play was pressed the game never started running (no player, the title stayed, or time stood still)");
+	else {
+		if (!(p.moved >= 0.6)) why.push("Holding W, then S, then A didn't move the player (" + (p.moved || 0) + " m)");
+		if (!p.life) why.push("A few seconds into play there's nothing to do: no one else in the world, no marker on the map, no mission running");
+		for (const a of p.acts || []) if (!a.ok) why.push(String(a.label).replace(/^\w/, (c) => c.toUpperCase()) + " did nothing: no sound, nothing new in the world, no change to the player or to the text on screen");
+		if (p.shot && !p.shot.hit) why.push("Aimed at the nearest enemy (" + p.shot.dist + " m away) and clicked to fire six times: " + (p.shot.fired ? "it fired " + p.shot.fired + " shots and none did any damage" : "nothing fired"));
+		if (!p.progress) why.push("In " + p.secs + " s of play nothing in the text on screen changed (no score, counter or timer moved)");
+		// (what its own code makes has to show up: Dec 11 a game's enemies were never made, and its wave "ended" at once)
+		const e = p.expect || {}, s = p.seen || {};
+		if (e.people && !s.people) why.push("Its code makes people (CK.person), but in " + p.secs + " s of play not one ever appeared");
+		if (e.cars && !s.cars) why.push("Its code makes vehicles (CK.car), but in " + p.secs + " s of play not one ever appeared");
+		if (e.armed && !s.armed) why.push("Its code gives the player a weapon (arm), but the player never had one");
+		for (const f of p.fails || []) if (f.alive && !f.car) { why.push("The game's own code failed the mission (\"" + f.why + "\") while the player was alive and well"); break; }
+	}
+	if (p.err) why.push("Playing it hit an error: " + p.err);
+	if (p.cut) why.push("Playing it didn't finish in time (it ran at about " + (p.fps0 || "?") + " frames a second), so not everything could be checked");
+	return { ok: !why.length, why };
 }
 // Every control a person would press, pressed one at a time in the sealed page, each watched for ANY effect: the page
 // changing, a link, map or phone number opening, a window, a scroll, a form going out, a sound starting. One with none is
@@ -13546,15 +13654,16 @@ function deadControls(files, ms = 16000) {
 	});
 }
 // the page as the preview runs it, with the error reporter first so it hears the app's own scripts fail
-function probeDoc(page, id) {
-	const head = SANDBOX_CSP + probeScript(id);
+function probeDoc(page, id, play) {
+	const head = SANDBOX_CSP + probeScript(id, play);
 	return /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (x) => x + head) : "<!doctype html>" + head + page;
 }
-function probeApp(files, ms = 4000, page = null) {
+// (play: a Celestin Kit game is played through for real and measured: see kitPlay)
+function probeApp(files, ms = 4000, page = null, play = false) {
 	return new Promise((res) => {
 		const id = Math.random().toString(36).slice(2);
 		const errors = [];
-		let finished = null;
+		let finished = null, partial = null;
 		const f = document.createElement("iframe");
 		f.setAttribute("sandbox", "allow-scripts");
 		f.setAttribute("aria-hidden", "true");
@@ -13565,12 +13674,13 @@ function probeApp(files, ms = 4000, page = null) {
 			clearTimeout(timer);
 			const uniq = [...new Set(errors)].slice(0, 10);
 			const blank = !!finished && finished.els < 3 && !finished.canvas && finished.text < 1;
-			res({ errors: uniq, blank, finished: !!finished });
+			res({ errors: uniq, blank, finished: !!finished, play: (finished && finished.play) || (partial ? Object.assign(partial, { cut: true }) : null) });
 		};
 		const on = (e) => {
 			const d = e.data;
 			if (!d || d.andromedaProbe !== id) return;
 			if (d.type === "error") errors.push(String(d.data).replace(/~p\//g, "").slice(0, 300));
+			if (d.type === "part") partial = d.data;
 			if (d.type === "done") { finished = d.data; done(); }
 		};
 		addEventListener("message", on);
@@ -13578,8 +13688,10 @@ function probeApp(files, ms = 4000, page = null) {
 		// (a kit game is given the time to load its world, start and drive: see the probe; and it's on the screen but unseen,
 		// since a frame off the screen gets no animation frames, so a game there never really runs)
 		if (kit) f.style.cssText = "position:fixed;left:0;top:0;width:1024px;height:768px;border:0;opacity:0;pointer-events:none;z-index:-1";
-		const timer = setTimeout(done, kit ? Math.max(ms, 20000) : ms);
-		f.srcdoc = probeDoc(doc, id);
+		const acts = kit && play ? actionKeys(doc).filter((a) => a.mouse || !MOVE_KEYS.test(a.code)) : null;
+		const timer = setTimeout(done, kit ? Math.max(ms, acts ? 75000 + acts.length * 3000 : 20000) : ms);
+		const code = String(doc).replace(/<script[^>]+src=[^>]*>\s*<\/script>/gi, "");
+		f.srcdoc = probeDoc(doc, id, acts ? { acts, expect: { people: /CK\.person\s*\(/.test(code), cars: /CK\.car\s*\(/.test(code), armed: /\.arm\s*\(/.test(code) } } : null);
 		document.body.appendChild(f);
 	});
 }
@@ -14262,8 +14374,8 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		if ((sized || []).length && !msg.used.some((u) => /^Size check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Size check: measured it on a phone and a laptop; " + sized.length + (sized.length === 1 ? " thing" : " things") + " to fix" });
 		const tells = look ? aiTells(files, request) : [];
 		if (tells.length && !msg.used.some((u) => /^AI-look check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "AI-look check: found " + tells.length + " generic AI " + (tells.length === 1 ? "tell" : "tells") + " in the code, fixed with the rest" });
-		const bugs = bugs0 || [], problems = [...(sized || []).map((t) => "Measured in a real browser: " + t), ...(problems0 || []), ...tells.map((t) => "In the code: " + t)].slice(0, 20);
-		found = bugs;
+		const bugs = [...(msg.playWhy || []).map((w) => "Measured by playing it in a real browser: " + w), ...(bugs0 || [])], problems = [...(sized || []).map((t) => "Measured in a real browser: " + t), ...(problems0 || []), ...tells.map((t) => "In the code: " + t)].slice(0, 20);
+		found = bugs; delete msg.playWhy;
 		if (bugs.length) learnEv(msg, "A tester playing it found: " + bugs.slice(0, 5).map(String).join("; "));
 		if (problems.length) learnEv(msg, "Looking at it, a designer found: " + problems.slice(0, 4).map(String).join("; "));
 		if (look && (bugs0 || problems0 || tells.length || (sized || []).length)) learnFrom(by, !bugs.length && !problems.length);
@@ -14459,12 +14571,24 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 	for (let round = 1; round <= rounds(); round++) {
 		msg.status = round === 1 ? "Testing it" : "Testing the fix";
 		updateLast();
-		const t = await probeApp(files);
+		const t = await probeApp(files, 4000, null, true);
 		{ const gone = missingFiles(files); if (gone.length) t.errors = [...gone, ...(t.errors || [])]; }
 		if (!t.errors.length && !t.blank) {
 			// it runs clean: once, the tester plays it through and (look) the designer looks at it, at the same time, and one fix
 			// does what both found; that's run again
 			if (!reviewed) {
+				// (Dec 12, the owner's choice: a kit game that passed EVERY part of the play check, measured, goes out without the
+				// paid review and fix: half the cost and minutes faster. Anything it couldn't confirm goes to the review as before,
+				// with what it found as facts for the tester)
+				const pv = playVerdict(t.play);
+				if (pv && pv.ok) {
+					const P = t.play;
+					msg.tested = { ok: true, fixed, rounds: round - 1, played: P };
+					if (!msg.used.some((u) => /^Play check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check: played it in the browser for " + P.secs + " s (started it, walked, pressed all " + (P.acts || []).length + " of its controls" + (P.shot ? ", fired at an enemy" : "") + "): every part works, so no paid second review was needed" });
+					learnEv(msg, "Played it through: every part of the play check passed");
+					return files;
+				}
+				if (pv) { msg.playWhy = pv.why; learnEv(msg, "Playing it found: " + pv.why.slice(0, 4).join("; ")); }
 				reviewed = true;
 				const rb = await reviewBoth(files, request, msg, rules, by, look);
 				if (rb && rb.changed) { files = rb.files; logic = rb.logic; polished = rb.polished; continue; }
@@ -14517,6 +14641,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 function testedLine(t) {
 	if (!t) return "";
 	const looked = (t.deep && !t.deep.rounds && t.deep.busy ? " Deep work couldn't start: the models it runs on were busy. Say \"keep improving it\" in a few minutes." : "") + (t.deep && t.deep.rounds ? " Then deep work: " + t.deep.rounds + " round" + (t.deep.rounds === 1 ? "" : "s") + " of a critic from another lab playing it and naming what would make it much better, and " + t.deep.upgrades + " improvement" + (t.deep.upgrades === 1 ? "" : "s") + " built and tested" + (t.deep.short ? " (it stopped there: the credits ran low)" : t.deep.busy ? " (it stopped there: the models it runs on got busy)" : "") + "." : "") + (t.logic ? " A second AI played it through and fixed " + t.logic + (t.logic === 1 ? " bug" : " bugs") + " in how it works." : "") + (t.polished ? " Then looked at like a designer would, and " + t.polished + " thing" + (t.polished === 1 ? "" : "s") + " about how it looks fixed." : "");
+	if (t.ok && t.played) { const P = t.played, n = (P.acts || []).length; return "\n\n*Played in the browser for " + P.secs + " s" + (t.fixed ? ", after fixing " + t.fixed + " problem" + (t.fixed === 1 ? "" : "s") : "") + ": it starts, you can move, " + (n ? (n === 1 ? "its control works" : "all " + n + " of its controls work") + ", " : "") + (P.shot ? "shots hit, " : "") + "there's something to do, and there were no errors." + looked + "*"; }
 	if (t.ok) return t.fixed ? "\n\n*Tested in the browser: found and fixed " + t.fixed + " problem" + (t.fixed === 1 ? "" : "s") + ", and it now runs clean." + looked + "*" : "\n\n*Tested in the browser: it runs clean." + looked + "*";
 	if (t.unfixed) return "\n\n*Tested and played through in the browser: a tester found problems, and the fix didn't finish in time: " + t.problems.slice(0, 3).join("; ") + ". Say \"fix it\" and they'll be fixed.*";
 	if (t.short) return "\n\n*Tested in the browser: it still has problems (" + t.problems.slice(0, 3).join("; ") + "), and there weren't enough credits left to fix them. Get more credits, then say \"fix it\".*";
