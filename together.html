@@ -13210,7 +13210,7 @@ function kitPlay(send, play) {
 			var ex = (play && play.expect) || {};
 			if ((ex.people && !mx.people) || (ex.cars && !mx.cars)) {
 				var tp = G.time, sp = Date.now(); R.pursued = 0;
-				key("KeyW", "w", 1);
+				key("KeyW", "w", 1); key("ShiftLeft", "Shift", 1);
 				while (G.time - tp < 25 && Date.now() - sp < 40000 && !((!ex.people || mx.people) && (!ex.cars || mx.cars))) {
 					if (G.paused) { key("Escape", "Escape", 1); key("Escape", "Escape", 0); }
 					var bl = []; try { (G.mapBlips || []).forEach(function (f) { var b = f(); if (b) bl = bl.concat(b); }); } catch (e) {}
@@ -13220,8 +13220,20 @@ function kitPlay(send, play) {
 					if (!p.alive) key("KeyW", "w", 0); else if (!G.input || !G.input.key("KeyW")) key("KeyW", "w", 1);
 					await W(150);
 				}
-				key("KeyW", "w", 0);
+				key("KeyW", "w", 0); key("ShiftLeft", "Shift", 0);
 				R.pursued = Math.round(G.time - tp);
+				// (still not: each mission and each of its steps started in turn, the way the kit's own story does, so whatever a
+				// later step makes (a raid, a chase) is seen being made)
+				var met = function () { return (!ex.people || mx.people) && (!ex.cars || mx.cars); };
+				try {
+					if (!met() && G.story && G.story.list && G.story.start) {
+						R.stepped = 0;
+						for (var mi = 0; mi < Math.min(G.story.list.length, 5) && !met(); mi++) {
+							G.story.start(mi);
+							for (var si = 0; si < 5 && !met(); si++) { await GW(2.5, 9000); if (met()) break; if (!G.story.current) break; G.story.next(); R.stepped++; }
+						}
+					}
+				} catch (e) { R.stepErr = String(e && e.message || e).slice(0, 120); }
 			}
 			// (the main thing a person does to others, where there's someone to do it to: the nearest aimed at, fired on six times)
 			var near = foes().filter(function (f) { return Math.hypot(f.x - p.x, f.z - p.z) < 80; }).sort(function (u, v) { return Math.hypot(u.x - p.x, u.z - p.z) - Math.hypot(v.x - p.x, v.z - p.z); })[0];
@@ -14602,7 +14614,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 				if (pv && pv.ok) {
 					const P = t.play;
 					msg.tested = { ok: true, fixed, rounds: round - 1, played: P };
-					if (!msg.used.some((u) => /^Play check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check: played it in the browser for " + P.secs + " s (started it, walked, pressed all " + (P.acts || []).length + " of its controls" + (P.shot ? ", fired at an enemy" : "") + "): every part works, so no paid second review was needed" });
+					if (!msg.used.some((u) => /^Play check/.test(u.desc))) msg.used.push({ name: "Celestin", desc: "Play check: played it in the browser for " + P.secs + " s (started it, walked" + ((P.acts || []).length ? ", pressed each of its " + P.acts.length + " controls twice" : "") + (P.stepped ? ", went through its missions" : "") + (P.shot ? ", fired at an enemy" : "") + "): every part works, so no paid second review was needed" });
 					learnEv(msg, "Played it through: every part of the play check passed");
 					return files;
 				}
