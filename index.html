@@ -13709,6 +13709,8 @@ function kitPlay(send, play) {
 			var blips = 0; try { (G.mapBlips || []).forEach(function (f) { var b = f(); if (b) blips += b.length || 0; }); } catch (e) {}
 			R.people = foes().length; R.blips = blips; R.mission = !!(G.story && G.story.current); R.targets = (G.targets || []).length;
 			R.life = R.people > 0 || R.blips > 0 || R.mission || R.targets > 0;
+			// (and something in the world shows the player where to go: a goal, route arrows, a race or a mission's marker)
+			try { R.guide = !!((CK.guided && CK.guided()) || R.mission); } catch (e) { R.guide = null; }
 			var cv = G.renderer && G.renderer.domElement;
 			var click = async function () { if (!cv) return; var r = cv.getBoundingClientRect(), o = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; try { cv.dispatchEvent(new PointerEvent("pointerdown", o)); } catch (e) {} cv.dispatchEvent(new MouseEvent("mousedown", o)); await GW(0.14, 2500); o.buttons = 0; try { cv.dispatchEvent(new PointerEvent("pointerup", o)); } catch (e) {} cv.dispatchEvent(new MouseEvent("mouseup", o)); cv.dispatchEvent(new MouseEvent("click", o)); };
 			var snap = function () { var q = p.car || p; return { sound: S.sound, add: S.add, fire: ev.fire, shake: ev.shake, hurt: ev.hurt, text: txt(), body: [Math.round((q.y || 0) * 20), p.hp, !!p.car, G.camera && Math.round(G.camera.fov), p.ammo, p.armed, (G.shakeV || 0) > 0.001].join("|") }; };
@@ -13792,6 +13794,8 @@ function playVerdict(p) {
 	else {
 		if (!(p.moved >= 0.6)) why.push("Holding W, then S, then A didn't move the player (" + (p.moved || 0) + " m)");
 		if (!p.life) why.push("A few seconds into play there's nothing to do: no one else in the world, no marker on the map, no mission running");
+		// (the owner, Dec 13, of a racing game: no clue where to go. Map dots alone don't count: a player looks at the world)
+		else if (p.guide === false) why.push("A few seconds into play nothing in the world shows where to go or what to go for: no CK.goal marker, no CK.route arrows on the ground, no race or mission running. Show the next place, the way to follow or the nearest target the whole time, so a new player never wonders");
 		for (const a of p.acts || []) if (!a.ok) why.push(String(a.label).replace(/^\w/, (c) => c.toUpperCase()) + " did nothing: no sound, nothing new in the world, no change to the player or to the text on screen");
 		if (p.shot && !p.shot.hit) why.push("Aimed at the nearest enemy (" + p.shot.dist + " m away) and clicked to fire six times: " + (p.shot.fired ? "it fired " + p.shot.fired + " shots and none did any damage" : "nothing fired"));
 		if (!p.progress) why.push("In " + p.secs + " s of play nothing in the text on screen changed (no score, counter or timer moved)");
