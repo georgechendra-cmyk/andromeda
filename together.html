@@ -3072,6 +3072,8 @@ const FEATURE_W = {
 	xlsx: { task: "reasoning", out: 4000, w: { "text:math": 0.3, "text:instruction_following": 0.3, "text:industry_business_and_management_and_financial_operations": 0.2, "text:coding": 0.2 } },
 	pptx: { task: "write", out: 4000, w: { "text:instruction_following": 0.35, "text:expert": 0.25, "factuality:overall": 0.2, "text:creative_writing": 0.2 } },
 	docx: { task: "write", out: 4000, w: { "text:industry_writing_and_literature_and_language": 0.35, "text:instruction_following": 0.3, "factuality:overall": 0.2, "text:expert": 0.15 } },
+	// a game designer: pitches and picks the game (the hook, the loop, the feel), a studio's creative director
+	gameDesign: { task: "write", out: 1800, in: 2500, w: { "text:creative_writing": 0.35, "text:industry_entertainment_and_sports_and_media": 0.25, "text:expert": 0.2, "text:instruction_following": 0.2 } },
 	director: { task: "write", out: 2500, w: { "text:creative_writing": 0.45, "text:instruction_following": 0.35, "text:industry_entertainment_and_sports_and_media": 0.2 } },
 	directorFromImage: { task: "vision", out: 2500, w: { "vision:overall": 0.4, "vision:creative_writing_vision": 0.3, "text:creative_writing": 0.15, "text:instruction_following": 0.15 } },
 	// an agent's work: following a brief exactly, judging what matters, getting the facts right
@@ -11334,6 +11336,28 @@ async function craftBrief(raw, mood) {
 	} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return mine || null; }
 	finally { current.msgs.splice(current.msgs.indexOf(hold), 1); }
 }
+// ---- the game designer (Dec 12): three concepts that differ in what the person left open, each judged on what makes a
+// game spread (a moment worth clipping, fun in the first ten seconds, one clear twist), the strongest picked and designed:
+// hook, loop, twists, a fair ramp, the feel, the look (from what the kit makes well), win and lose. Whatever they named
+// stays exactly as they said. One call, its thinking held to medium: a few cents (7,000 tokens at most)
+const DESIGN_KIT = "What the build can do well (Celestin Kit 3D, tested): 3D lands (themes: meadow, alpine, snow, desert, autumn, tropical, volcanic, alien, dusk, night) or cities by day or night, with real lighting, sun shafts and fog; people the kit makes itself with any look (kind: human, zombie, ghoul with glowing eyes, robot, knight; clothes: jacket, hoodie, tee, vest, armor, robe; hats, hair, colours), who walk, run, aim, fall; a third-person player who runs, jumps, shoots, drives any car; cars with chases; guns; explosions, sparks, camera shake; landmarks (campfire, tent, ruin, tower, cabin, shrine, standing stones, wreck, chest, crate, barrel, torch, sign); missions with steps, money, a minimap, a title screen, pause, notices. Or a 2D canvas game when that's the better game.";
+async function gameDesign(text, msg) {
+	const m = bestFor("gameDesign")[0];
+	if (!m) return "";
+	const id = (m.m || m).id;
+	const prevStatus = msg.status;
+	msg.status = "The designer is pitching the game"; updateLast();
+	const out = String(await stream(id, [{ role: "user", content: "You are the creative director of a small game studio whose games go viral (streamers clip them, people share them). The request:\n\n" + String(text).slice(0, 3000) + "\n\n" + DESIGN_KIT +
+		"\n\nFirst decide: did they name a specific game or idea (\"make snake\", \"a racing game in Tokyo\")? Then keep exactly that and design only what they left open, ONE design. Otherwise pitch THREE concepts that differ in genre or core twist (one line each: the name, the hook, the moment people would clip), score each from 1 to 10 on: fun in the first ten seconds, a moment worth clipping, one clear twist nobody has done this way, and playable well in a browser with what the build can do. Pick the highest. Every concept original: no existing game's name, characters, world or look, and not a copy of a famous game with the names changed.\n\n" +
+		"Then write the design of the one chosen, plainly, under these headings, short and concrete (numbers, not adjectives):\nTITLE and the one-line hook\nTHE CLIP: the 5-second moment people share\nCORE LOOP: what the player does every 30 seconds, and the controls\nTHE TWIST: the one or two mechanics that make it this game\nTHE RAMP: minute 0 to 10; the first 20 seconds gentle (nothing hits the player at once, enemies appear at least 25 m away and in sight), then harder in steps, with something new every minute or two (a new enemy kind, an upgrade to choose, a boss)\nTHE FEEL: hits, kills, pickups and failure, each with its sound, shake, flash, particles and a short pause where it lands\nTHE LOOK: the land theme or city and the time of day, 3 to 5 colours (hex), the player's look and each enemy's look in the kit's terms (kind, clothes, colours, glowing eyes), every enemy easy to see against the ground (never painted black)\nWIN, LOSE, AGAIN: the end screen with score and best, and one key to play again\nNOT IN IT: what to leave out so it stays tight\n\nUnder 700 words. Only the pitches, the scores, the pick and the design." }], () => {}, busy.signal, { max_tokens: 7000, ...effortFor(id, "medium") }, msg));
+	msg.status = prevStatus; updateLast();
+	const at = out.search(/^\W*TITLE\b/im), design = (at >= 0 ? out.slice(at) : out).trim().slice(0, 6000);
+	if (design.length < 300) return "";
+	const name = ((design.match(/^\W*TITLE\W*[:\-–]?\s*(.+)$/im) || [])[1] || "").replace(/[*_#]/g, "").trim().slice(0, 60);
+	msg.designer = { name: shortName(m.m || m), desc: "Designer: " + (/\b(pitch|concept)/i.test(out.slice(0, Math.max(0, at))) ? "pitched three games and picked " : "designed ") + (name || "the game") + " before it was built" };
+	msg.used = [...(msg.used || []), msg.designer];
+	return design;
+}
 // a complaint or correction about what was made: kept as a lesson for that kind of thing (or that occasion's look), from now on
 async function craftLesson(raw, lesson, mood) {
 	const key = craftKey(raw), sk = topicKey((mood ? "mood:" : "") + key), l = String(lesson || "").trim().slice(0, 300);
@@ -15085,7 +15109,7 @@ async function teamBuild(text, ask, rules, msg, cands, effOf) {
 		if (c.files && c.files["index.html"] && (at >= 0 || /^===\s*NOTES\s*===/m.test(out))) { lead = m; core = c; break; }
 	}
 	if (!lead) return null;
-	msg.used = [{ name: shortName(lead), desc: "Lead: listed every feature, wrote the core and split the build" }];
+	msg.used = [...(msg.designer ? [msg.designer] : []), { name: shortName(lead), desc: "Lead: listed every feature, wrote the core and split the build" }];
 	const j = at >= 0 ? parseJSON(out.slice(at).replace(/^===\s*PARTS\s*===/m, "")) : null;
 	const parts = (Array.isArray(j) ? j : (j && j.parts) || []).filter((p) => p && p.file && p.task).map((p) => ({ file: normPath(String(p.file)), task: String(p.task).slice(0, 4000) })).filter((p, i, a) => p.file && !core.files[p.file] && a.findIndex((q) => q.file === p.file) === i).slice(0, 6);
 	if (parts.length < 2) return { parsed: core, by: lead };
@@ -15224,11 +15248,14 @@ async function buildApp(text, atts, pick) {
 		"OUTPUT FORMAT, exactly, nothing before or after:\n=== FILE: index.html ===\n(full file)\n=== FILE: style.css ===\n(full file)\n=== NOTES ===\n(2-4 short sentences for the person, in everyday words: what it is or what changed, and how to use or play it, controls included. No technical words (no loops, frame rates, state, buffering, DPI, engines or library names) and no praise of it)\n" +
 		"Write each file COMPLETE. No markdown fences around files.\n" +
 		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
+	// a new game: the team's designer pitches and picks it before anyone writes code (Dec 12, the owner: Claude alone made
+	// better games, and Celestin is a whole team: a studio decides the game first)
+	const design = !prev && GAME_ASK.test(text) ? await gameDesign(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
 		? (prev.starter ? STARTER_INTRO(CRAFT_TAG) : "The project right now:\n\n") + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
-		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote() + madeNote())
+		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote() + madeNote() + (design ? "\n\nThe team's game design (build exactly this game; what they asked for always comes first):\n" + design : ""))
 		+ (pics.length ? "\n\nThe attached picture" + (pics.length > 1 ? "s show" : " shows") + " what it should look like: match the layout, colours, text and details exactly." : "");
 	const cands = noDearer(bestFor(pics.length ? "appFromImage" : "app", autoCap)).slice(0, 5);
 	let parsed = null, lastErr, unfinished = "", said = "", by = null;
@@ -15281,7 +15308,7 @@ async function buildApp(text, atts, pick) {
 		const m = cands[k];
 		parted.add(m.id);
 		if (cutLabs.has(provider(m.id)) && cands.slice(k + 1).some((x) => !cutLabs.has(provider(x.id)))) continue;
-		msg.used = [{ name: shortName(m), desc: "Code: " + (prev ? "edited the project" : "wrote the project") }];
+		msg.used = [...(msg.designer ? [msg.designer] : []), { name: shortName(m), desc: "Code: " + (prev ? "edited the project" : "wrote the project") }];
 		try {
 			msg.cut = false;
 			// (thinking less than this mode's most only because of the balance: said so)
