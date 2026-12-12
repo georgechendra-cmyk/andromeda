@@ -3073,6 +3073,8 @@ const FEATURE_W = {
 	pptx: { task: "write", out: 4000, w: { "text:instruction_following": 0.35, "text:expert": 0.25, "factuality:overall": 0.2, "text:creative_writing": 0.2 } },
 	docx: { task: "write", out: 4000, w: { "text:industry_writing_and_literature_and_language": 0.35, "text:instruction_following": 0.3, "factuality:overall": 0.2, "text:expert": 0.15 } },
 	// a game designer: pitches and picks the game (the hook, the loop, the feel), a studio's creative director
+	// a product designer: a website's idea and screens, an app's flow, states and details, before it's built
+	productDesign: { task: "write", out: 1600, in: 2500, w: { "webdev:overall": 0.4, "text:instruction_following": 0.25, "text:expert": 0.2, "text:creative_writing": 0.15 } },
 	gameDesign: { task: "write", out: 1800, in: 2500, w: { "text:creative_writing": 0.35, "text:industry_entertainment_and_sports_and_media": 0.25, "text:expert": 0.2, "text:instruction_following": 0.2 } },
 	director: { task: "write", out: 2500, w: { "text:creative_writing": 0.45, "text:instruction_following": 0.35, "text:industry_entertainment_and_sports_and_media": 0.2 } },
 	directorFromImage: { task: "vision", out: 2500, w: { "vision:overall": 0.4, "vision:creative_writing_vision": 0.3, "text:creative_writing": 0.15, "text:instruction_following": 0.15 } },
@@ -11341,22 +11343,43 @@ async function craftBrief(raw, mood) {
 // hook, loop, twists, a fair ramp, the feel, the look (from what the kit makes well), win and lose. Whatever they named
 // stays exactly as they said. One call, its thinking held to medium: a few cents (7,000 tokens at most)
 const DESIGN_KIT = "What the build can do well (Celestin Kit 3D, tested): 3D lands (themes: meadow, alpine, snow, desert, autumn, tropical, volcanic, alien, dusk, night) or cities by day or night, with real lighting, sun shafts and fog; people the kit makes itself with any look (kind: human, zombie, ghoul with glowing eyes, robot, knight; clothes: jacket, hoodie, tee, vest, armor, robe; hats, hair, colours), who walk, run, aim, fall; a third-person player who runs, jumps, shoots, drives any car; cars with chases; guns; explosions, sparks, camera shake; landmarks (campfire, tent, ruin, tower, cabin, shrine, standing stones, wreck, chest, crate, barrel, torch, sign); missions with steps, money, a minimap, a title screen, pause, notices. Or a 2D canvas game when that's the better game.";
-async function gameDesign(text, msg) {
-	const m = bestFor("gameDesign")[0];
+// one designer's call, shared by games, websites and apps: the design from its TITLE on, credited to the designer
+async function designCall(job, prompt, msg, status, thing) {
+	const m = bestFor(job)[0];
 	if (!m) return "";
 	const id = (m.m || m).id;
 	const prevStatus = msg.status;
-	msg.status = "The designer is pitching the game"; updateLast();
-	const out = String(await stream(id, [{ role: "user", content: "You are the creative director of a small game studio whose games go viral (streamers clip them, people share them). The request:\n\n" + String(text).slice(0, 3000) + "\n\n" + DESIGN_KIT +
-		"\n\nFirst decide: did they name a specific game or idea (\"make snake\", \"a racing game in Tokyo\")? Then keep exactly that and design only what they left open, ONE design. Otherwise pitch THREE concepts that differ in genre or core twist (one line each: the name, the hook, the moment people would clip), score each from 1 to 10 on: fun in the first ten seconds, a moment worth clipping, one clear twist nobody has done this way, and playable well in a browser with what the build can do. Pick the highest. Every concept original: no existing game's name, characters, world or look, and not a copy of a famous game with the names changed.\n\n" +
-		"Then write the design of the one chosen, plainly, under these headings, short and concrete (numbers, not adjectives):\nTITLE and the one-line hook\nTHE CLIP: the 5-second moment people share\nCORE LOOP: what the player does every 30 seconds, and the controls\nTHE TWIST: the one or two mechanics that make it this game\nTHE RAMP: minute 0 to 10; the first 20 seconds gentle (nothing hits the player at once, enemies appear at least 25 m away and in sight), then harder in steps, with something new every minute or two (a new enemy kind, an upgrade to choose, a boss)\nTHE FEEL: hits, kills, pickups and failure, each with its sound, shake, flash, particles and a short pause where it lands\nTHE LOOK: the land theme or city and the time of day, 3 to 5 colours (hex), the player's look and each enemy's look in the kit's terms (kind, clothes, colours, glowing eyes), every enemy easy to see against the ground (never painted black)\nWIN, LOSE, AGAIN: the end screen with score and best, and one key to play again\nNOT IN IT: what to leave out so it stays tight\n\nUnder 700 words. Only the pitches, the scores, the pick and the design." }], () => {}, busy.signal, { max_tokens: 7000, ...effortFor(id, "medium") }, msg));
-	msg.status = prevStatus; updateLast();
+	msg.status = status; updateLast();
+	let out = "";
+	try { out = String(await stream(id, [{ role: "user", content: prompt }], () => {}, busy.signal, { max_tokens: 7000, ...effortFor(id, "medium") }, msg)); }
+	finally { msg.status = prevStatus; updateLast(); }
 	const at = out.search(/^\W*TITLE\b/im), design = (at >= 0 ? out.slice(at) : out).trim().slice(0, 6000);
 	if (design.length < 300) return "";
 	const name = ((design.match(/^\W*TITLE\W*[:\-–]?\s*(.+)$/im) || [])[1] || "").replace(/[*_#]/g, "").trim().slice(0, 60);
-	msg.designer = { name: shortName(m.m || m), desc: "Designer: " + (/\b(pitch|concept)/i.test(out.slice(0, Math.max(0, at))) ? "pitched three games and picked " : "designed ") + (name || "the game") + " before it was built" };
+	msg.designer = { name: shortName(m.m || m), desc: "Designer: " + (/\b(pitch|concept|idea)/i.test(out.slice(0, Math.max(0, at))) ? "pitched three " + thing + "s and picked " : "designed ") + (name || "the " + thing) + " before it was built" };
 	msg.used = [...(msg.used || []), msg.designer];
 	return design;
+}
+async function gameDesign(text, msg) {
+	return designCall("gameDesign", "You are the creative director of a small game studio whose games go viral (streamers clip them, people share them). The request:\n\n" + String(text).slice(0, 3000) + "\n\n" + DESIGN_KIT +
+		"\n\nFirst decide: did they name a specific game or idea (\"make snake\", \"a racing game in Tokyo\")? Then keep exactly that and design only what they left open, ONE design. Otherwise pitch THREE concepts that differ in genre or core twist (one line each: the name, the hook, the moment people would clip), score each from 1 to 10 on: fun in the first ten seconds, a moment worth clipping, one clear twist nobody has done this way, and playable well in a browser with what the build can do. Pick the highest. Every concept original: no existing game's name, characters, world or look, and not a copy of a famous game with the names changed.\n\n" +
+		"Then write the design of the one chosen, plainly, under these headings, short and concrete (numbers, not adjectives):\nTITLE and the one-line hook\nTHE CLIP: the 5-second moment people share\nCORE LOOP: what the player does every 30 seconds, and the controls\nTHE TWIST: the one or two mechanics that make it this game\nTHE RAMP: minute 0 to 10; the first 20 seconds gentle (nothing hits the player at once, enemies appear at least 25 m away and in sight), then harder in steps, with something new every minute or two (a new enemy kind, an upgrade to choose, a boss)\nTHE FEEL: hits, kills, pickups and failure, each with its sound, shake, flash, particles and a short pause where it lands\nTHE LOOK: the land theme or city and the time of day, 3 to 5 colours (hex), the player's look and each enemy's look in the kit's terms (kind, clothes, colours, glowing eyes), every enemy easy to see against the ground (never painted black)\nWIN, LOSE, AGAIN: the end screen with score and best, and one key to play again\nNOT IN IT: what to leave out so it stays tight\n\nUnder 700 words. Only the pitches, the scores, the pick and the design.", msg, "The designer is pitching the game", "game");
+}
+// a website, or an app or tool (Dec 12, the owner: "like everything code could make, let celestin be the best at it and by
+// far"): the studio decides what it is before anyone writes code. A website: three ideas from the subject itself, scored, the
+// best designed screen by screen with what works on it. An app: exactly what they asked, its flow, every state (empty, wrong
+// input, slow, kept between visits), the details that make it feel made well, and the checks a tester must pass. Never colours
+// or fonts (those come from what they gave: no guessing), never features they didn't ask for
+const SITE_ASK = /\b(web ?sites?|landing ?pages?|home ?pages?|portfolio|web ?pages?|one[- ]pager|site (for|about)|(my|our|a|the) (shop|store|caf[eé]|restaurant|bakery|salon|studio|gym|clinic|hotel|band|agency|business|brand|startup|church|school|event|wedding)('s)? (site|page))\b/i;
+async function appDesign(text, msg) {
+	const site = SITE_ASK.test(text);
+	const ask = String(text).slice(0, 3000);
+	if (site) return designCall("productDesign", "You are the creative director of a small studio known for websites people remember and actually use (the bar is apple.com's own pages). The request:\n\n" + ask +
+		"\n\nFirst note what they fixed (the business, its name, what's on it, any look they described): all of that stays exactly as they said. Then pitch THREE ideas for the whole site, each taken from the subject itself (its name, its moment, its craft, its place) and different from each other (one line each: the idea, the first screen's big visual, what a visitor does there). Score each from 1 to 10 on: a first screen people remember, how directly a visitor gets what they came for, and buildable beautifully in a browser (pictures drawn in SVG, CSS or canvas when none are given). Pick the highest. Original: never another company's look, name or words.\n\n" +
+		"Then write the design of the one chosen, plainly, under these headings, short and concrete:\nTITLE and the one idea\nTHE FIRST SCREEN: the subject shown big (exactly what is drawn: its shape, parts, material and light), the headline in their voice, the one main action\nTHE SCREENS: each screen down the page in order: what's shown (a visual and words together), what a visitor can do there, and how its layout differs from the one before\nWHAT WORKS: every working part a visitor uses (order, book, choose, filter, get in touch), each step from start to done, and what they see after each step\nTHE MOTION: what moves and what it answers (a choice, a hover, the scroll), 200 to 400 ms\nTHE WORDS: the real headline and each screen's heading in their voice (no lorem ipsum, no invented facts: anything unknown is a clear sample, named as one)\nNOT IN IT: what to leave out so it stays clear\n\nNever pick colours or fonts here: the build takes them from what they gave. Under 700 words. Only the pitches, the scores, the pick and the design.", msg, "The designer is pitching the site", "idea");
+	return designCall("productDesign", "You are the lead product designer of a small studio whose apps and tools people keep using because they just work. The request:\n\n" + ask +
+		"\n\nDesign exactly what they asked for, nothing more: everything they named stays as they said it, and you decide only what they left open. ONE design, and only what doing their job needs: no features, settings, screens, accounts or charts they didn't ask for.\n\n" +
+		"Write it plainly, under these headings, short and concrete:\nTITLE and the job in one line (who uses it, for what)\nTHE MAIN FLOW: the steps from opening it to the job done, one line each, as few as possible, and what's ready the moment it opens\nTHE SCREEN: what's on it and where, the most used thing biggest and first, and how it fits a phone\nEVERY STATE: first open with nothing in it (what it shows and invites them to do), in use, with many items, wrong or missing input (the exact message, beside the field), anything slow (what shows meanwhile), and what's kept between visits when it holds their data\nTHE DETAILS: what makes it feel made well for this job: Enter and Esc, shortcuts where they help, undo after a delete, instant feedback on every action, sensible defaults, numbers, dates and money written the way people write them\nTHE CHECKS: 3 to 6 exact things to try and what must happen (what's typed or pressed, then what shows), including the edge cases that will really happen\nNOT IN IT: what to leave out\n\nNever pick colours or fonts here. Under 600 words. Only the design.", msg, "The designer is planning the app", "app");
 }
 // a complaint or correction about what was made: kept as a lesson for that kind of thing (or that occasion's look), from now on
 async function craftLesson(raw, lesson, mood) {
@@ -13372,6 +13395,53 @@ function layoutProbe(id, phone) {
 			if (clipped.length) out.push(where + " these buttons' labels are cut off: " + uniq(clipped).slice(0, 4).join(", ") + ". Let them wrap or grow.");
 			if (tiny.length >= 2) out.push(where + " these are too small to tap (under 30px; make them at least 44px): " + uniq(tiny).slice(0, 5).join(", ") + ".");
 			if (unnamed.length) out.push("These have no name a screen reader could say (add visible text, an aria-label or a <label>): " + uniq(unnamed).slice(0, 5).join(", ") + ".");
+			// words hard to read (Dec 12): each piece of text on the first screen against what's really under its middle (its own
+			// background, then everything beneath it, over the white page), the way WCAG measures it. Over a picture, video,
+			// canvas, gradient, blur or blend it can't be measured, so it isn't judged. Said once, at the laptop's size
+			if (!phone) {
+				const rgb = function (s) { const m = String(s).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat); return p.length >= 3 ? [p[0], p[1], p[2], p.length > 3 ? p[3] : 1] : null; };
+				const lum = function (c) { const f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+				const on = function (t, b) { const a = t[3]; return [t[0] * a + b[0] * (1 - a), t[1] * a + b[1] * (1 - a), t[2] * a + b[2] * (1 - a), 1]; };
+				const hex = function (c) { return "#" + c.slice(0, 3).map(function (v) { return ("0" + Math.round(v).toString(16)).slice(-2); }).join(""); };
+				const odd = function (s) { return (s.backgroundImage && s.backgroundImage !== "none") || (s.backdropFilter && s.backdropFilter !== "none") || (s.filter && s.filter !== "none") || (s.mixBlendMode && s.mixBlendMode !== "normal"); };
+				// (everything takes part in the look-up for a moment: a picture laid behind with pointer-events off still counts)
+				const pe = document.createElement("style");
+				pe.textContent = "*{pointer-events:auto!important}";
+				document.head.appendChild(pe);
+				const faint = [];
+				try {
+					[].slice.call(document.body.querySelectorAll("*")).slice(0, 2500).forEach(function (el) {
+						if (faint.length >= 12 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION|TEXTAREA|SELECT)$/.test(el.tagName) || (el.closest && el.closest("svg,[disabled],[aria-disabled=true],[aria-hidden=true]"))) return;
+						let words = "";
+						for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) words += n.textContent;
+						if (words.trim().length < 3 || !vis(el)) return;
+						const r = el.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2;
+						if (r.width < 4 || r.height < 4 || x < 0 || y < 0 || x >= W || y >= H) return;
+						let op = 1;
+						for (let n = el; n && n.nodeType === 1; n = n.parentElement) op *= +getComputedStyle(n).opacity;
+						if (op < 0.95) return; // (fading in or out right now)
+						const st = getComputedStyle(el), fg = rgb(st.color);
+						if (!fg || fg[3] === 0 || (st.textShadow && st.textShadow !== "none") || (st.webkitTextStrokeWidth && parseFloat(st.webkitTextStrokeWidth) > 0) || (st.webkitTextFillColor && rgb(st.webkitTextFillColor) && rgb(st.webkitTextFillColor)[3] === 0)) return;
+						const stack = document.elementsFromPoint(x, y), at = stack.indexOf(el);
+						if (at < 0) return;
+						const layers = [];
+						for (let i = at; i < stack.length; i++) {
+							const n = stack[i], s = getComputedStyle(n);
+							if (i > at && el.contains(n)) continue;
+							if (/^(IMG|VIDEO|CANVAS|IFRAME|PICTURE|OBJECT|EMBED)$/.test(n.tagName) || (window.SVGElement && n instanceof SVGElement) || odd(s)) return;
+							const c = rgb(s.backgroundColor);
+							if (c && c[3] > 0) { c[3] *= +s.opacity; layers.push(c); if (c[3] >= 0.99) break; }
+						}
+						let bg = [255, 255, 255, 1];
+						for (let i = layers.length - 1; i >= 0; i--) bg = on(layers[i], bg);
+						const tc = on(fg, bg), a = lum(tc), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+						const size = parseFloat(st.fontSize), big = size >= 24 || (size >= 18.6 && (parseInt(st.fontWeight, 10) || 400) >= 700);
+						if (ratio < (big ? 2.5 : 3.5)) faint.push({ ratio: ratio, t: "\"" + label(el) + "\" (" + hex(tc) + " on " + hex(bg) + ", " + ratio.toFixed(1) + ":1)" });
+					});
+				} finally { pe.remove(); }
+				faint.sort(function (p, q) { return p.ratio - q.ratio; });
+				if (faint.length) out.push("These words are hard to read against what's behind them: " + uniq(faint.map(function (f) { return f.t; })).slice(0, 4).join(", ") + ". Make words at least 4.5:1 against their background (3:1 for big headings).");
+			}
 			const broken = [].slice.call(document.images).filter(function (i) { return vis(i) && i.complete && i.naturalWidth === 0; });
 			if (broken.length) out.push(broken.length + (broken.length === 1 ? " picture doesn't load" : " pictures don't load") + " (" + broken.slice(0, 3).map(function (i) { return "\"" + (i.alt || (i.getAttribute("src") || "").slice(0, 40)) + "\""; }).join(", ") + "): draw it (SVG, CSS, canvas) or use one that's part of the project.");
 			if (phone) { const small = [].slice.call(document.querySelectorAll("p,li,td,label,span,a,small,figcaption")).filter(function (el) { return vis(el) && (el.innerText || "").trim().length > 15 && parseFloat(getComputedStyle(el).fontSize) < 12 && el.children.length < 2; }); if (small.length >= 3) out.push(where + " " + small.length + " bits of text are under 12px and hard to read (\"" + label(small[0]) + "\"…): 14px or more for reading text."); }
@@ -15250,12 +15320,12 @@ async function buildApp(text, atts, pick) {
 		"Changing a project that already exists: the change format you're given instead (only what changes)." + ((ls) => (ls ? "\n\n" + ls : ""))(lessonsFor("app", text, msg)) + askedRule(msg);
 	// a new game: the team's designer pitches and picks it before anyone writes code (Dec 12, the owner: Claude alone made
 	// better games, and Celestin is a whole team: a studio decides the game first)
-	const design = !prev && GAME_ASK.test(text) ? await gameDesign(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
+	const design = !prev || prev.starter ? await (GAME_ASK.test(text) ? gameDesign : appDesign)(text, msg).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }) : "";
 	// a screenshot or design attached: the model best at building a site from a picture builds it, looking at it
 	const pics = atts.filter((a) => a.kind === "image" && a.data).map((a) => a.data);
 	const ask = (prev
-		? (prev.starter ? STARTER_INTRO(CRAFT_TAG) : "The project right now:\n\n") + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
-		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote() + madeNote() + (design ? "\n\nThe team's game design (build exactly this game; what they asked for always comes first):\n" + design : ""))
+		? (prev.starter ? STARTER_INTRO(CRAFT_TAG) : "The project right now:\n\n") + have + (asks.length ? "\n\nWhat they asked for before (all of it must keep working exactly as it does):\n- " + asks.join("\n- ") : "") + (notDoneBefore ? "\n\nNot done yet from what they asked before (checked in the code): do these too when they ask to finish it, fix it or carry on:\n- " + notDoneBefore.join("\n- ") : "") + "\n\nThe user asks: " + text + (design ? "\n\nThe team's design for this request (build exactly this; keep the starting build's parts only where they fit it, and change everything the design changes):\n" + design : "") + (source ? "\n\nReference material:\n" + source : "") + "\n\nApply the change, and only the change: everything else stays exactly as it is and keeps working. " + CHANGE_FORMAT
+		: "Build this: " + text + (source ? "\n\nMaterial to use:\n" + source : "") + chatNote() + madeNote() + (design ? "\n\nThe team's design (build exactly this" + (GAME_ASK.test(text) ? " game" : "") + "; what they asked for always comes first):\n" + design : ""))
 		+ (pics.length ? "\n\nThe attached picture" + (pics.length > 1 ? "s show" : " shows") + " what it should look like: match the layout, colours, text and details exactly." : "");
 	const cands = noDearer(bestFor(pics.length ? "appFromImage" : "app", autoCap)).slice(0, 5);
 	let parsed = null, lastErr, unfinished = "", said = "", by = null;
@@ -15362,7 +15432,9 @@ async function buildApp(text, atts, pick) {
 	// and the designer, one fix does all of it, and the separate deep rounds run only if that couldn't happen)
 	const hard = !longRunOf(text) && speed() !== "fast" && !!(PROFILE && PROFILE.level === "hard");
 	if (!unfinished && hard && !prev && (await canDeepen(by))) msg.deepNow = true;
-	if (!unfinished) files = await heal(files, goal, msg, rules, !prev || !!prev.starter, by);
+	// (the design's own tries go to the tester with the request: each one is something that must work)
+	const tries = design ? String(design).split(/\n(?=\W*[A-Z][A-Z ,']{3,}\b)/).filter((p) => /^\W*(THE CHECKS|WHAT WORKS)\b/.test(p)).join("\n").trim().slice(0, 1500) : "";
+	if (!unfinished) files = await heal(files, tries ? goal + "\n\nThe team's design says these must work (try each one):\n" + tries : goal, msg, rules, !prev || !!prev.starter, by);
 	const merged = !!msg.deepMerged;
 	delete msg.deepNow; delete msg.deepMerged;
 	if (!unfinished && (longRunOf(text) || (hard && !merged && (await canDeepen(by)))) && !(msg.tested && msg.tested.short)) files = await deepenApp(files, text, msg, rules, by, longRunOf(text) ? 0 : hard ? DEEP_HARD : 0);
