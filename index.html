@@ -13467,6 +13467,28 @@ function layoutProbe(id, phone) {
 			const broken = [].slice.call(document.images).filter(function (i) { return vis(i) && i.complete && i.naturalWidth === 0; });
 			if (broken.length) out.push(broken.length + (broken.length === 1 ? " picture doesn't load" : " pictures don't load") + " (" + broken.slice(0, 3).map(function (i) { return "\"" + (i.alt || (i.getAttribute("src") || "").slice(0, 40)) + "\""; }).join(", ") + "): draw it (SVG, CSS, canvas) or use one that's part of the project.");
 			if (phone) { const small = [].slice.call(document.querySelectorAll("p,li,td,label,span,a,small,figcaption")).filter(function (el) { return vis(el) && (el.innerText || "").trim().length > 15 && parseFloat(getComputedStyle(el).fontSize) < 12 && el.children.length < 2; }); if (small.length >= 3) out.push(where + " " + small.length + " bits of text are under 12px and hard to read (\"" + label(small[0]) + "\"…): 14px or more for reading text."); }
+			try {
+				const items = [], sy = window.scrollY, pageBg = getComputedStyle(document.body).backgroundColor, rg = document.createRange();
+				[].slice.call(document.body.querySelectorAll("*")).slice(0, 4000).forEach(function (el) {
+					if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR)$/i.test(el.tagName) || (el.parentElement && el.parentElement.closest("svg"))) return;
+					const cs = getComputedStyle(el);
+					if (cs.display === "none" || cs.visibility === "hidden" || cs.position === "fixed") return;
+					const r = el.getBoundingClientRect();
+					if (r.width < 4 || r.height < 4) return;
+					const bg = cs.backgroundColor;
+					if (/^(IMG|SVG|CANVAS|VIDEO|PICTURE|IFRAME|INPUT|TEXTAREA|SELECT|BUTTON|HR|OBJECT|EMBED)$/i.test(el.tagName) || (cs.backgroundImage && cs.backgroundImage !== "none") || (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none") || (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== "none") || (cs.boxShadow && cs.boxShadow !== "none") || (bg && bg !== "transparent" && !/rgba\([^)]*,\s*0(\.0+)?\)$/.test(bg) && bg !== pageBg && r.width < W * 0.98)) { items.push([r.top + sy, r.bottom + sy, el]); return; }
+					for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) { rg.selectNodeContents(n); const t = rg.getBoundingClientRect(); if (t.height > 0) items.push([t.top + sy, t.bottom + sy, el]); }
+				});
+				items.sort(function (a, b) { return a[0] - b[0]; });
+				const total = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), need = Math.max(360, H * 0.9);
+				let end = 0, prev = null, gap = null;
+				items.forEach(function (it) {
+					if (prev && it[0] - end > need && (!gap || it[0] - end > gap.h)) gap = { h: it[0] - end, a: prev, b: it[2] };
+					if (it[1] > end) { end = it[1]; prev = it[2]; }
+				});
+				if (prev && total - end > need && (!gap || total - end > gap.h)) gap = { h: total - end, a: prev, b: null };
+				if (gap) out.push(where + " there's a blank stretch about " + Math.round(gap.h) + "px tall (nearly a whole screen of nothing as it's scrolled) " + (gap.b ? "between \"" + label(gap.a) + "\" and \"" + label(gap.b) + "\"" : "after \"" + label(gap.a) + "\", at the bottom of the page") + " with nothing in it: close it up or put there what belongs there (an empty or hidden block, a fixed height, or an empty picture box keeps the space).");
+			} catch (e) {}
 		} catch (e) { out.push("(the size check stopped: " + e.message + ")"); }
 		send(out.slice(0, 7));
 	}, 900); });
