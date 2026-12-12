@@ -13487,6 +13487,27 @@ function layoutProbe(id, phone) {
 					if (it[1] > end) { end = it[1]; prev = it[2]; }
 				});
 				if (prev && total - end > need && (!gap || total - end > gap.h)) gap = { h: total - end, a: prev, b: null };
+				// (words on top of words: the line boxes of two visible bits of text, neither inside the other, overlapping)
+				const lines = [], rg2 = document.createRange();
+				const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+				while (tw.nextNode() && lines.length < 600) {
+					const n = tw.currentNode, p = n.parentElement;
+					if (!p || !n.nodeValue.trim() || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION)$/i.test(p.tagName)) continue;
+					let ok = true, op = 1;
+					for (let e = p; e && ok; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === "none" || c.visibility === "hidden" || /fixed|sticky/.test(c.position)) ok = false; op *= +c.opacity; }
+					const pc = getComputedStyle(p), col = pc.color.match(/[\d.]+/g) || [], ca = col.length > 3 ? +col[3] : 1;
+					if (!ok || op * ca < 0.35 || parseFloat(pc.fontSize) > 110 || p.getAttribute("aria-hidden") === "true") continue;
+					rg2.selectNodeContents(n);
+					[].slice.call(rg2.getClientRects()).forEach(function (r) { if (r.width > 3 && r.height > 3 && r.bottom > 0 && r.top < H * 3) lines.push({ r: r, el: p }); });
+				}
+				let clash = null;
+				for (let i = 0; i < lines.length && !clash; i++) for (let j = i + 1; j < lines.length; j++) {
+					const a = lines[i], b = lines[j];
+					if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+					const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+					if (w > 2 && h > 2 && (w * h) / Math.min(a.r.width * a.r.height, b.r.width * b.r.height) > 0.3) { clash = [a.el, b.el]; break; }
+				}
+				if (clash) out.push(where + " words are printed on top of other words: \"" + label(clash[0]) + "\" and \"" + label(clash[1]) + "\" overlap. Give each its own space (no absolute positions or negative margins that land text on text).");
 				if (gap) out.push(where + " there's a blank stretch about " + Math.round(gap.h) + "px tall (nearly a whole screen of nothing as it's scrolled) " + (gap.b ? "between \"" + label(gap.a) + "\" and \"" + label(gap.b) + "\"" : "after \"" + label(gap.a) + "\", at the bottom of the page") + " with nothing in it: close it up or put there what belongs there (an empty or hidden block, a fixed height, or an empty picture box keeps the space).");
 			} catch (e) {}
 		} catch (e) { out.push("(the size check stopped: " + e.message + ")"); }
