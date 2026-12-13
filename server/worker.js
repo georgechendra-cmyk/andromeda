@@ -4084,14 +4084,49 @@ async function connPost(env, userId, kind, text, reply) {
 	if (kind === "discord") { const r = await fetch(c.hook + "?wait=true", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: t.slice(0, 1900), allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15000) }); if (!r.ok) throw fail(400, "Discord said " + r.status); const dj = await r.json().catch(() => ({})); return { url: null, undo: dj.id ? { mid: dj.id } : null }; }
 	if (kind === "bluesky") {
 		const ses = await bskySession(c), body = t.slice(0, 300), facets = [];
+		// (its first link as a card with the page's picture; a page that can't be read just stays a plain link)
+		const first = (body.match(/https:\/\/[^\s)]+/) || [])[0], card = first ? await bskyCard(ses, first.replace(/[.,!?;:]+$/, "")).catch(() => null) : null;
 		for (const m of body.matchAll(/https?:\/\/[^\s)]+/g)) { const start = enc.encode(body.slice(0, m.index)).length; facets.push({ index: { byteStart: start, byteEnd: start + enc.encode(m[0]).length }, features: [{ $type: "app.bsky.richtext.facet#link", uri: m[0] }] }); }
-		const r = await fetch("https://bsky.social/xrpc/com.atproto.repo.createRecord", { method: "POST", headers: { Authorization: "Bearer " + ses.accessJwt, "Content-Type": "application/json" }, body: JSON.stringify({ repo: ses.did, collection: "app.bsky.feed.post", record: { $type: "app.bsky.feed.post", text: body, createdAt: new Date().toISOString(), ...(facets.length ? { facets } : {}), ...(reply && reply.uri && reply.cid ? { reply: { root: reply.root && reply.root.uri ? reply.root : { uri: reply.uri, cid: reply.cid }, parent: { uri: reply.uri, cid: reply.cid } } } : {}) } }), signal: AbortSignal.timeout(15000) });
+		const r = await fetch("https://bsky.social/xrpc/com.atproto.repo.createRecord", { method: "POST", headers: { Authorization: "Bearer " + ses.accessJwt, "Content-Type": "application/json" }, body: JSON.stringify({ repo: ses.did, collection: "app.bsky.feed.post", record: { $type: "app.bsky.feed.post", text: body, createdAt: new Date().toISOString(), ...(facets.length ? { facets } : {}), ...(card ? { embed: card } : {}), ...(reply && reply.uri && reply.cid ? { reply: { root: reply.root && reply.root.uri ? reply.root : { uri: reply.uri, cid: reply.cid }, parent: { uri: reply.uri, cid: reply.cid } } } : {}) } }), signal: AbortSignal.timeout(15000) });
 		const j = await r.json().catch(() => ({}));
 		if (!j.uri) throw fail(400, "Bluesky said: " + (j.message || r.status));
 		return { url: "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop(), undo: { uri: j.uri } };
 	}
 	if (kind === "x") { const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text: t.slice(0, 280), ...(reply && reply.id ? { reply: { in_reply_to_tweet_id: String(reply.id) } } : {}) }); return { url: "https://x.com/i/web/status/" + (j.data && j.data.id), undo: j.data && j.data.id ? { mid: j.data.id } : null }; }
 	throw fail(400, "Unknown account.");
+}
+// a link's card on Bluesky: the page's own title, description and picture (og: tags, else its title), the picture
+// uploaded to Bluesky (under its 1 MB limit); only public https pages
+async function bskyCard(ses, url) {
+	let u;
+	try { u = new URL(url); } catch { return null; }
+	if (u.protocol !== "https:" || /^(localhost|\d+\.\d+\.\d+\.\d+|\[)/i.test(u.hostname)) return null;
+	const r = await fetch(u.href, { headers: { "User-Agent": "Mozilla/5.0 (compatible; CelestinBot/1.0; +https://celestin.pages.dev)", Accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(8000) });
+	if (!r.ok || !/text\/html/i.test(r.headers.get("content-type") || "") || !r.body) return null;
+	// (only as far as the end of its head: that's where a card's words and picture are)
+	const reader = r.body.getReader(), dec = new TextDecoder();
+	let html = "";
+	while (html.length < 300000) { const { done, value } = await reader.read(); if (done) break; html += dec.decode(value, { stream: true }); if (/<\/head>/i.test(html)) break; }
+	try { reader.cancel(); } catch {}
+	const ent = (s) => String(s || "").replace(/&quot;/g, '"').replace(/&#x27;|&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+	const meta = (k) => { for (const m of html.matchAll(/<meta\b[^>]*>/gi)) { if (new RegExp("(?:property|name)\\s*=\\s*[\"']" + k + "[\"']", "i").test(m[0])) { const c = m[0].match(/content\s*=\s*"([^"]*)"|content\s*=\s*'([^']*)'/i); if (c) return ent(c[1] != null ? c[1] : c[2]); } } return ""; };
+	const title = meta("og:title") || meta("twitter:title") || ent((html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1]) || u.hostname;
+	const description = meta("og:description") || meta("twitter:description") || meta("description");
+	const img = meta("og:image") || meta("twitter:image");
+	let thumb = null;
+	if (img) {
+		try {
+			const ir = await fetch(new URL(img, u.href).href, { signal: AbortSignal.timeout(8000) });
+			const type = (ir.headers.get("content-type") || "").split(";")[0].trim();
+			const buf = ir.ok && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(type) ? await ir.arrayBuffer() : null;
+			if (buf && buf.byteLength > 0 && buf.byteLength < 976000) {
+				const up = await fetch("https://bsky.social/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { Authorization: "Bearer " + ses.accessJwt, "Content-Type": type }, body: buf, signal: AbortSignal.timeout(15000) });
+				const uj = await up.json().catch(() => ({}));
+				if (uj && uj.blob) thumb = uj.blob;
+			}
+		} catch {}
+	}
+	return { $type: "app.bsky.embed.external", external: { uri: u.href, title: title.slice(0, 300), description: description.slice(0, 1000), ...(thumb ? { thumb } : {}) } };
 }
 // taking back what was sent, on the platform itself (the owner's: undo even after it's out)
 async function connUndo(env, userId, kind, u) {
