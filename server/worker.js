@@ -4780,7 +4780,7 @@ async function agentAsk(env, ctx, owner, models, messages, maxTokens, spent) {
 			spent.mc += Math.round((Number(j.usage && j.usage.credits) || 0) * 1000);
 			const out = String(j.choices?.[0]?.message?.content || "");
 			if (out) return out;
-		} catch (e) { if (e.status === 402) { spent.broke = true; return ""; } }
+		} catch (e) { if (e.status === 402) { spent.broke = true; if (!spent.why) spent.why = String(e.message || "").slice(0, 220); return ""; } }
 	}
 	return "";
 }
@@ -4977,7 +4977,8 @@ async function runAgent(env, ctx, a, manual) {
 			} else if (!spent.broke) look = "Couldn't finish it this time: tries again next look";
 		}
 	}
-	if (spent.broke) { look = "Paused: out of credits (it carries on when there are more)"; if (st.broke !== true) logs.push({ kind: "note", text: "Out of credits: I'll carry on as soon as there are more." }); st.broke = true; } else st.broke = false;
+	// (paused: in the server's own words, which allowance ran out and when it's back, e.g. the owner's daily budget)
+	if (spent.broke) { look = spent.why ? "Paused: " + spent.why : "Paused: out of credits (it carries on when there are more)"; if (st.broke !== true) logs.push({ kind: "note", text: spent.why ? spent.why + " I'll carry on then." : "Out of credits: I'll carry on as soon as there are more." }); st.broke = true; } else st.broke = false;
 	if (once && !manual) look = "Done: " + look;
 	st.look = look + " · " + new Date(t).toISOString();
 	const qs = [env.DB.prepare("UPDATE agents SET state = ?, spent_mc = spent_mc + ?, runs = runs + 1, last_at = ? WHERE id = ?").bind(JSON.stringify(st), spent.mc, t, a.id)];
