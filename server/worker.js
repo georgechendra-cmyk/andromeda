@@ -4083,7 +4083,7 @@ async function connPost(env, userId, kind, text, reply) {
 	if (kind === "telegram") { const m = await tgCall(c.token, "sendMessage", { chat_id: c.chat, text: t.slice(0, 4000) }); const meta = JSON.parse(row.meta || "{}"); return { url: /^@/.test(meta.chat || "") ? "https://t.me/" + meta.chat.slice(1) + "/" + m.message_id : null, undo: { mid: m && m.message_id } }; }
 	if (kind === "discord") { const r = await fetch(c.hook + "?wait=true", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: t.slice(0, 1900), allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15000) }); if (!r.ok) throw fail(400, "Discord said " + r.status); const dj = await r.json().catch(() => ({})); return { url: null, undo: dj.id ? { mid: dj.id } : null }; }
 	if (kind === "bluesky") {
-		const ses = await bskySession(c), body = t.slice(0, 300), facets = [];
+		const ses = await bskySession(c), body = fitPost(t, 300), facets = [];
 		// (its first link as a card with the page's picture; a page that can't be read just stays a plain link)
 		const first = (body.match(/https:\/\/[^\s)]+/) || [])[0], card = first ? await bskyCard(ses, first.replace(/[.,!?;:]+$/, "")).catch(() => null) : null;
 		for (const m of body.matchAll(/https?:\/\/[^\s)]+/g)) { const start = enc.encode(body.slice(0, m.index)).length; facets.push({ index: { byteStart: start, byteEnd: start + enc.encode(m[0]).length }, features: [{ $type: "app.bsky.richtext.facet#link", uri: m[0] }] }); }
@@ -4092,7 +4092,7 @@ async function connPost(env, userId, kind, text, reply) {
 		if (!j.uri) throw fail(400, "Bluesky said: " + (j.message || r.status));
 		return { url: "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop(), undo: { uri: j.uri } };
 	}
-	if (kind === "x") { const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text: t.slice(0, 280), ...(reply && reply.id ? { reply: { in_reply_to_tweet_id: String(reply.id) } } : {}) }); return { url: "https://x.com/i/web/status/" + (j.data && j.data.id), undo: j.data && j.data.id ? { mid: j.data.id } : null }; }
+	if (kind === "x") { const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text: fitPost(t, 280, 23), ...(reply && reply.id ? { reply: { in_reply_to_tweet_id: String(reply.id) } } : {}) }); return { url: "https://x.com/i/web/status/" + (j.data && j.data.id), undo: j.data && j.data.id ? { mid: j.data.id } : null }; }
 	throw fail(400, "Unknown account.");
 }
 // a link's card on Bluesky: the page's own title, description and picture (og: tags, else its title), the picture
@@ -5764,7 +5764,8 @@ function humanTime(at, tz) {
 	return morning + Math.floor(Math.random() * 60) * 60e3;
 }
 async function goOut(env, ctx, uid, o) {
-	const t = now(), text = String(o.body || o.text || ""), all = (o.subject ? o.subject + "\n" : "") + text, facts = String(o.facts || "");
+	const pk = o.kind === "post" ? String(o.to || "").toLowerCase() : "";
+	const t = now(), text = POST_TO[pk] ? fitPost(String(o.text || ""), POST_TO[pk], pk === "x" ? 23 : 0) : String(o.body || o.text || ""), all = (o.subject ? o.subject + "\n" : "") + text, facts = String(o.facts || "");
 	const to = String(o.to || "").trim(), toKey = o.key ? String(o.key).slice(0, 200) : o.kind === "post" ? "post:" + to : o.kind === "tool" ? "tool:" + to + ":" + o.tool : o.threadId ? "thread:" + o.threadId : to.toLowerCase();
 	let why = "";
 	// (the owner's word, Nov 24: Together asks before anything goes out, unless they turned on "Act without asking")
@@ -5864,6 +5865,22 @@ async function outboxAct(req, env, user, oid, what) {
 // wait, no second AI), but never with a password, a key, a card or an ID number in it, and never cut short: too long for
 // the place is sent back to be rewritten. Kept in the outbox like everything that goes out
 const POST_TO = { x: 280, bluesky: 300, telegram: 4000, discord: 1900 };
+// a post fitted to its place without losing its point (Dec 13: a long one was cut at 300 mid-word, its link with it):
+// whole sentences, else whole words and an ellipsis, and every link kept whole at the end; `url` counts a link as that
+// many characters (X's t.co links), else as its own length
+function fitPost(text, max, url) {
+	const s = String(text || "").trim(), L = (x) => (url ? x.replace(/https?:\/\/\S+/g, "x".repeat(url)) : x).length;
+	if (!max || L(s) <= max) return s;
+	const links = s.match(/https?:\/\/\S+/g) || [], tail = links.length ? " " + links.join(" ") : "";
+	const body = s.replace(/https?:\/\/\S+/g, "").replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").replace(/[\s:–—-]+$/, "").trim();
+	const room = max - L(tail) - 1;
+	if (room < 20) return [...s].slice(0, max).join("");
+	let cut = body.slice(0, room);
+	const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "), cut.lastIndexOf("\n"), /[.!?]$/.test(cut) && body.length === cut.length ? cut.length - 1 : -1);
+	if (end > room * 0.55) cut = cut.slice(0, end + 1).trim();
+	else { const sp = cut.lastIndexOf(" "); cut = (sp > room * 0.5 ? cut.slice(0, sp) : cut).replace(/[\s,;:–—-]+$/, "") + "…"; }
+	return (cut + tail).trim();
+}
 async function postNow(req, env, user) {
 	const b = await body(req), to = String(b.to || "").toLowerCase(), text = String(b.text || "").trim();
 	if (!POST_TO[to]) throw fail(400, "Post where? X, Bluesky, Telegram or Discord.");
@@ -6387,7 +6404,7 @@ async function runJob(env, ctx, j, manual) {
 		if (manual || spike || onTime) {
 			const talk = await talkedAbout();
 			const recent = (state.recent || []).slice(-6);
-			const ask = "You run marketing for " + j.name + ". About it, from the owner:\n" + cfg.brief + (cfg.goal ? "\n\nWhat they want from it: " + cfg.goal : "") + "\n\nWrite ONE post for " + plat + " to go out now" + (cfg.topic ? ", about or around " + cfg.topic + (heat >= 1.3 ? " (it's hot in the news right now: " + heat + "x its usual coverage, so join that conversation)" : "") : "") + ". What people are talking about online right now (use one only if it truly fits):\n- " + (talk.join("\n- ") || "(unknown)") + "\n\nRecent posts (don't repeat them):\n- " + (recent.join("\n- ") || "(none)") + (social.did ? "\n\n" + social.did.slice(0, 5000) + "\n\nLearn from how they did: more of what people engaged with, less of what they ignored." : "") + (await jobTaste(env, j, "post")) + "\n\nWrite it like the best accounts on " + plat + " and the most-shared product ads (studied frame by frame): a tiny story about one person and one moment (their need, in their own words; this brand as the turn; the payoff they feel), never a list of features; one idea per post; a hook in the first words, specific and true (nothing the owner didn't give), in the brand's own voice, " + (plat === "x" || plat === "threads" ? "under 270 characters, at most one hashtag" : "with a short caption and 3 to 5 fitting hashtags") + ", in " + (cfg.lang || "the language of the audience") + ". " + AI_WRITING + " Reply with ONLY the post.";
+			const ask = "You run marketing for " + j.name + ". About it, from the owner:\n" + cfg.brief + (cfg.goal ? "\n\nWhat they want from it: " + cfg.goal : "") + "\n\nWrite ONE post for " + plat + " to go out now" + (cfg.topic ? ", about or around " + cfg.topic + (heat >= 1.3 ? " (it's hot in the news right now: " + heat + "x its usual coverage, so join that conversation)" : "") : "") + ". What people are talking about online right now (use one only if it truly fits):\n- " + (talk.join("\n- ") || "(unknown)") + "\n\nRecent posts (don't repeat them):\n- " + (recent.join("\n- ") || "(none)") + (social.did ? "\n\n" + social.did.slice(0, 5000) + "\n\nLearn from how they did: more of what people engaged with, less of what they ignored." : "") + (await jobTaste(env, j, "post")) + "\n\nWrite it like the best accounts on " + plat + " and the most-shared product ads (studied frame by frame): a tiny story about one person and one moment (their need, in their own words; this brand as the turn; the payoff they feel), never a list of features; one idea per post; a hook in the first words, specific and true (nothing the owner didn't give), in the brand's own voice, " + ({ x: "under 270 characters (a link counts as 23), at most one hashtag", bluesky: "under 290 characters with its link, at most one hashtag", threads: "under 480 characters, at most one hashtag" }[plat] || "with a short caption and 3 to 5 fitting hashtags") + ", in " + (cfg.lang || "the language of the audience") + ". " + AI_WRITING + " Reply with ONLY the post.";
 			const draft = (await jobAsk(env, ctx, j, [{ role: "user", content: ask }], 700)).trim().replace(/^"|"$/g, "");
 			const post = draft ? await jobCritic(env, ctx, j, cfg, draft, plat) : "";
 			if (post) {
