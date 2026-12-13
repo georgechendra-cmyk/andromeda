@@ -1023,6 +1023,18 @@ textarea#input::placeholder { color: var(--faint); }
 /* ---- asking before it changes something on your computer */
 .ask { margin: 10px 0; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--warn) 7%, transparent); display: grid; gap: 10px; animation: rise .35s var(--ease) both; }
 .ask b { font-weight: 600; }
+.pc { margin: 10px 0 8px; max-width: 520px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.pc-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.pc-av { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--brand), #ff8a65); }
+.pc-id { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.pc-id b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-id span { font-size: 12.5px; color: var(--muted); }
+.pc-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.5; color: var(--text); outline: none; border-radius: 8px; padding: 2px 4px; margin: 0 -4px; }
+.pc-text[contenteditable] { cursor: text; }
+.pc-text:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); }
+.pc-media { margin-top: 10px; max-height: 340px; border-radius: 12px; display: grid; place-items: center; color: #fff; font-size: 13px; background: linear-gradient(160deg, #1d1b2e, #0d0d12); }
+.pc-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.pc-why { flex: 1 1 100%; line-height: 1.45; }
 .ask .ag-diff { margin: 0; border: 1px solid var(--line); border-radius: 10px; max-height: 260px; }
 /* ---- the layout: the chat's name at the top, a sidebar that folds away */
 .ttl { min-width: 0; max-width: 46%; font-size: 14px; font-weight: 560; letter-spacing: -.01em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -8468,7 +8480,7 @@ const BUILT_IN = [
 	["pay_card", "Show the user a card to pay a bill themselves, with the amount and who's paid, when you can't pay it yourself: no computer with Celestin's connector (so no browse_pay), or a QRIS or e-wallet bill (a card can't pay those). With a link, its button opens the payment page, where their phone's own saved card, Apple Pay or Google Pay fills it in; with the QRIS from a photo they sent, it saves the QR for their e-wallet or bank app (pay, then upload from gallery). Never say it's paid.", { amount: { type: "string", description: "the amount exactly as the bill shows it (like Rp15.000)" }, payee: { type: "string", description: "who gets paid" }, link: { type: "string", description: "the payment page's https address, if there is one" }, qr: { type: "string", description: "the name of the photo with its QR code, if it's paid by QRIS" }, note: { type: "string", description: "one line: what it's for (like: parking, ticket B 1234 XYZ)" } }, ["amount", "payee"]],
 	["remember", "Save a lasting fact about the user or their work to remember in future chats (their projects, preferences, decisions).", { fact: { type: "string" } }, ["fact"]],
 	["remember_routine", "Save a task the user showed you (computer__browse_teach) or told you step by step, so whenever they ask for it again you do it their way: a short name, when it's used, and the steps in plain words someone could follow on a site that changed a little (what changes each time, like a date or a name, as a blank to ask for; sign-ins as browse_login, never a password).", { name: { type: "string" }, when: { type: "string" }, steps: { type: "string" } }, ["name", "steps"]],
-	["post", "Post on the user's own account when they ask for a post: X, Bluesky, their Telegram channel or their Discord channel; or \"elsewhere\" for Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads or WhatsApp (they get the video and the words to share from their phone in one tap). Write it ready to go (X takes 280 characters, Bluesky 300). They see the exact post and press Post before it goes; an account not connected yet gets a button to connect it.", { to: { type: "string", enum: ["x", "bluesky", "telegram", "discord", "elsewhere"] }, text: { type: "string" }, video: { type: "string", description: "To post a video with it: the name of a video in this chat (one they gave, or one Celestin made)" } }, ["to", "text"]],
+	["post", "Post on the user's own account when they ask for a post: X, Bluesky, their Telegram channel or their Discord channel; or \"elsewhere\" for Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads or WhatsApp (they get the video and the words to share from their phone in one tap). Write it ready to go (X takes 280 characters, Bluesky 300). They see the exact post and press Post before it goes; an account not connected yet gets a button to connect it. Make it look good where it lands: a first line that stops the scroll, short lines with room between them, a clear ask or point, emoji only where they add meaning, at most a few hashtags that people really search, at the end; a picture or video in that place's own shape. When to post: when: \"best\" sends it at the hour its audience is most on (learned from the account's own posts where Celestin can read them, from the platform's insights when you give activity, else from when people are on that platform), in the audience's time zone (audience_tz, when they said where their audience lives or it's plain from the account; else theirs); or a time they asked for; leave it out to post now.", { to: { type: "string", enum: ["x", "bluesky", "telegram", "discord", "elsewhere"] }, text: { type: "string" }, video: { type: "string", description: "To post a video with it: the name of a video in this chat (one they gave, or one Celestin made)" }, when: { type: "string", description: "\"best\", or a time they asked for as YYYY-MM-DDTHH:MM in the audience's time zone; leave out to post now" }, audience_tz: { type: "string", description: "The time zone most of the audience lives in, as an IANA name like America/New_York, when it's known" }, platform: { type: "string", description: "With to: elsewhere, the place it's for: instagram, tiktok, youtube, facebook, linkedin or threads" }, activity: { type: "array", items: { type: "number" }, description: "When you've read the platform's own insights: how many followers are on at each hour 0-23 of the audience's day, 24 numbers" } }, ["to", "text"]],
 	["ask_expert", "Hand one piece of the work to the AI model measured best at exactly that skill (Celestin routes it by the leaderboards and its own record, and takes the cheapest model the ratings can't tell apart from the best). Give the task complete: everything the expert needs to know, and exactly what to return. Its answer comes back to you.", {
 		task: { type: "string", description: "The complete piece of work, with every fact, file excerpt or constraint it needs" },
 		skills: { type: "object", description: "How much each measured skill matters for exactly this piece, 0 to 1 (keys from the skills list in your instructions), e.g. {\"text:coding\": 0.6, \"factuality:coding\": 0.4}", additionalProperties: { type: "number" } },
@@ -9577,6 +9589,24 @@ function payCardTool(args, msg, log) {
 	log("Ready to pay: " + amount + " to " + payee, link ? link.replace(/^https:\/\//, "").slice(0, 60) : "QRIS");
 	return "A card to pay it is shown under your answer: " + (link ? "its button opens the payment page, where their phone's own saved card, Apple Pay or Google Pay fills it in" : "it saves the QR for their e-wallet or bank app") + (qr && qr.ok === false ? ". The QR's checksum doesn't match: warn them it may be damaged or fake" : "") + ". Tell them in one line; never say it's paid.";
 }
+// (when it should go out: {at, why}; null to post now)
+const tzOk = (n) => { try { return n && new Intl.DateTimeFormat("en-US", { timeZone: String(n) }) && String(n); } catch { return ""; } };
+function tzOffsetAt(name, t) { try { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: name, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(t)).map((x) => [x.type, x.value])); return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(t / 60000) * 60000) / 60000); } catch { return -new Date(t).getTimezoneOffset(); } }
+async function postWhen(plat, when, aTz, activity) {
+	when = String(when || "").trim();
+	if (!when || /^now$/i.test(when)) return null;
+	const tzname = tzOk(aTz) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const m = when.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/);
+	if (m) { const g = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]), at = g - tzOffsetAt(tzname, g) * 60e3; return at > Date.now() + 30e3 ? { at, why: "the time you asked for" + (tzOk(aTz) ? " (" + tzname.split("/").pop().replace(/_/g, " ") + " time)" : "") } : null; }
+	const j = await api("/api/post/time", { method: "POST", body: JSON.stringify({ to: plat, tzname, tz: tzOffsetAt(tzname, Date.now()), activity: Array.isArray(activity) && activity.length === 24 ? activity.map((v) => +v || 0) : undefined }) });
+	return j && j.at ? { at: j.at, why: j.why } : null;
+}
+// "today 7:05 PM", "tomorrow 9:12 AM", "Tue 16 Dec, 7:05 PM" (their own clock)
+function postAt(at) {
+	const d = new Date(at), t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), day = (x) => new Date(x).toDateString();
+	return (day(at) === day(Date.now()) ? "today" : day(at) === day(Date.now() + 864e5) ? "tomorrow" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })) + " at " + t;
+}
+const POST_SHAPE = { instagram: "4/5", tiktok: "9/16", youtube: "9/16", threads: "4/5", facebook: "4/5", linkedin: "1/1" };
 async function postTool(args, msg, log, pre) {
 	let to = String(args.to || "").toLowerCase(), text = String(args.text || "").trim(), info = CONN_INFO[to], vid = String(args.video || "").trim();
 	let file = null;
@@ -9587,9 +9617,13 @@ async function postTool(args, msg, log, pre) {
 	}
 	if (to === "elsewhere") {
 		if (!text && !vid) return "There's nothing to share.";
-		msg.data.share = { media: vid, text };
+		const pl = String(args.platform || "").toLowerCase().replace(/[^a-z]/g, "");
+		let plan = null;
+		try { if (args.when) plan = await postWhen(POST_SHAPE[pl] ? pl : "instagram", args.when, args.audience_tz, args.activity); } catch (e) { if (e.name === "AbortError") throw e; }
+		msg.data.share = { media: vid, text, ...(plan ? { at: plan.at, why: plan.why, place: pl } : {}) };
 		updateLast();
-		log("Ready to share" + (vid ? " the video" : ""), "Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads");
+		log("Ready to share" + (vid ? " the video" : ""), plan ? "best " + postAt(plan.at) + ": " + plan.why : "Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads");
+		if (plan) return "A card to share it is shown under your answer, with the best time to put it out: " + postAt(plan.at) + " (" + plan.why + "). Tell them that time; at it, Share opens their phone's share sheet (or they download the video and copy the words on a computer).";
 		return "A card to share " + (vid ? "the video and " : "") + "the words is shown under your answer: on their phone, Share opens the share sheet (Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads, WhatsApp); on a computer, they download the video and copy the words.";
 	}
 	if (!info || !POST_KINDS.includes(to)) return "Celestin can post to X, Bluesky, a Telegram channel or a Discord channel, and share anywhere else (to: elsewhere).";
@@ -9606,9 +9640,20 @@ async function postTool(args, msg, log, pre) {
 		if (!blob) return "The video " + vid + " isn't on this device any more.";
 		if (blob.size > VIDEO_LIMITS[to]) return "The video is " + mbText(blob.size) + " and " + info.name + " takes " + mbText(VIDEO_LIMITS[to]) + " at most: post the words there without the video, and share the video from their phone (to: elsewhere).";
 	}
-	const okd = pre && pre.asked ? true : await approve(msg, "post this on " + info.name + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: "Post", key: "post:" + to, keyName: "posting on " + info.name, edit: !!text });
+	let plan = null;
+	try { if (args.when) plan = await postWhen(to, args.when, args.audience_tz, args.activity); } catch (e) { if (e.name === "AbortError") throw e; log("Couldn't work out the best time", e.message, true); }
+	if (plan && file) return "A post with a video goes up from this device when they press Post, so it can't wait for " + postAt(plan.at) + " by itself: post it now, or share it then (to: elsewhere).";
+	const card = { label: info.name, name: c.name || "", max: most, at: plan ? plan.at : 0, why: plan ? plan.why : "", media: file ? vid : "", w: file && file.width, h: file && file.height };
+	const okd = pre && pre.asked ? true : await approve(msg, (plan ? "put this on " + info.name + " " + postAt(plan.at) : "post this on " + info.name) + (c.name ? " (" + c.name + ")" : "") + (file ? ", with the video " + vid : ""), text || "(the video, with no words)", { always: true, yes: plan ? "Post " + postAt(plan.at) : "Post", key: "post:" + to, keyName: "posting on " + info.name, edit: !!text, post: card });
 	if (okd && okd.edited) { text = okd.edited; log("Posted their words", "changed in the card"); }
 	if (!okd) { log("Not posted to " + info.name, "", true); return "They chose not to post it. Ask what they'd like changed."; }
+	if (plan) {
+		try {
+			await api("/api/post/later", { method: "POST", body: JSON.stringify({ to, text, at: plan.at, why: plan.why }) });
+			log("Set to go out on " + info.name + " " + postAt(plan.at), plan.why);
+			return "Set to go out on " + info.name + " " + postAt(plan.at) + " by itself (" + plan.why + "). It's in Needs you until then, where they can stop it, change it or send it now.";
+		} catch (e) { if (e.name === "AbortError") throw e; log("Couldn't set it for later", e.message, true); return "It couldn't be set for later: " + (e.message || e); }
+	}
 	try {
 		const j = file ? await postVideoUp(to, blob, text, { name: vid, width: file.width, height: file.height }, (k, of) => { msg.status = "Sending the video to " + info.name + " (" + Math.round((k / of) * 100) + "%)"; updateLast(); }) : await api("/api/post", { method: "POST", body: JSON.stringify({ to, text }) });
 		if (j && j.id && msg.data) (msg.data.sent = msg.data.sent || []).push({ to, id: String(j.id) });
@@ -9640,6 +9685,16 @@ async function postVideoUp(to, blob, text, info, step) {
 // button's words)
 // (the words in a card they changed before saying yes: those go out)
 const askEdited = (a) => (a && a.edit && a.edited != null && String(a.edited).trim() && String(a.edited).trim() !== String(a.detail).trim() ? String(a.edited).trim().slice(0, 4000) : null);
+// (a post shown the way it will look where it goes: whose it is, when, the words (changeable right there), the video's
+// shape, how long it is against what that place takes, and why that time)
+function postCard(a) {
+	const p = a.post, txt = a.edited != null ? a.edited : a.detail, name = p.name || "Your " + p.label, ini = (String(name).replace(/^[@#]/, "").trim()[0] || "Y").toUpperCase();
+	const media = p.media ? '<div class="pc-media" style="aspect-ratio:' + (p.w && p.h ? p.w + "/" + p.h : "16/9") + '"><span>▶ ' + esc(p.media) + "</span></div>" : "";
+	return '<div class="pc"><div class="pc-head"><span class="pc-av">' + esc(ini) + '</span><div class="pc-id"><b>' + esc(name) + "</b><span>" + esc(p.label) + " · " + (p.at ? "goes out " + esc(postAt(p.at)) : "goes out now") + "</span></div></div>" +
+		'<div class="pc-text"' + (a.edit ? ' contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-multiline="true" aria-label="The post: change it here first if you like" data-askedit' : "") + ">" + esc(txt) + "</div>" + media +
+		'<div class="pc-foot">' + (p.why ? '<span class="pc-why">Why then: ' + esc(p.why) + "</span>" : "") + "<span>" + String(txt).length + " / " + p.max + " characters</span></div></div>" +
+		(a.edit ? '<div class="help" style="margin:2px 0 8px">Change the words right in the post if you like, then press ' + esc(a.yes || "Allow") + ".</div>" : "");
+}
 function approve(msg, what, detail, o = {}) {
 	// (allowed always, by them, for this kind of action: Grok Bot's "Always allow"; never offered for paying)
 	const keys = [].concat(o.key || []);
@@ -9648,7 +9703,7 @@ function approve(msg, what, detail, o = {}) {
 	return new Promise((done) => {
 		const id = uid();
 		ASKS.set(id, (ok) => { const ed = ok === true ? askEdited(msg.data.ask) : null; msg.data.ask = null; ASKS.delete(id); updateLast(); done(ed ? { edited: ed } : ok); });
-		msg.data.ask = { id, what, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always, talk: !!o.talk, keys, keyName: o.keyName || "", edit: !!o.edit && !!String(detail || "").trim() };
+		msg.data.ask = { id, what, post: o.post || null, detail: String(detail || "").slice(0, 4000), yes: o.yes || "", always: !!o.always, talk: !!o.talk, keys, keyName: o.keyName || "", edit: !!o.edit && !!String(detail || "").trim() };
 		msg.status = "Waiting for you to allow it";
 		updateLast();
 		if (talk && talk.on) toast("Celestin is asking to " + what);
@@ -10502,14 +10557,14 @@ function renderAgent(m, i, box) {
 		'<pre class="ag-diff">' + f.lines.map(([t, s]) => '<span class="' + ({ "+": "a", "-": "d", "@": "h", " ": "c" })[t] + '">' + (t === "@" ? "" : t + " ") + esc(s) + "</span>").join("\n") + (f.more ? '\n<span class="h">… ' + f.more + " more lines</span>" : "") + "</pre></details>").join("");
 	let act = "";
 	// asking before it changes something on the computer: exactly what, and yes, yes to everything in this chat, or no
-	const ask = (d.ask ? '<div class="ask"><b>Celestin wants to ' + esc(d.ask.what) + "</b>" + (d.ask.detail ? '<pre class="ag-diff"' + (d.ask.edit ? ' contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-multiline="true" aria-label="The words: change them here first if you like" data-askedit style="white-space:pre-wrap;cursor:text"' : "") + ">" + esc(d.ask.edited != null ? d.ask.edited : d.ask.detail) + "</pre>" + (d.ask.edit ? '<div class="help" style="margin:-2px 0 8px">Change the words right here if you like, then press ' + esc(d.ask.yes || "Allow") + ".</div>" : "") : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-askyes>' + esc(d.ask.yes || "Allow") + "</button>" + ((d.ask.keys || []).length ? '<button class="btn" data-askalways>Always allow ' + esc(d.ask.keyName || "this") + "</button>" : "") + (d.ask.always ? "" : '<button class="btn" data-askall>Allow everything in this chat</button>') + '<button class="btn" data-askno>' + (d.ask.yes ? "Don\'t " + esc(d.ask.yes.toLowerCase()) : "Don\'t allow") + "</button></div></div>" : "")
+	const ask = (d.ask ? '<div class="ask"><b>Celestin wants to ' + esc(d.ask.what) + "</b>" + (d.ask.post ? postCard(d.ask) : d.ask.detail ? '<pre class="ag-diff"' + (d.ask.edit ? ' contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-multiline="true" aria-label="The words: change them here first if you like" data-askedit style="white-space:pre-wrap;cursor:text"' : "") + ">" + esc(d.ask.edited != null ? d.ask.edited : d.ask.detail) + "</pre>" + (d.ask.edit ? '<div class="help" style="margin:-2px 0 8px">Change the words right here if you like, then press ' + esc(d.ask.yes || "Allow") + ".</div>" : "") : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-askyes>' + esc(d.ask.yes || "Allow") + "</button>" + ((d.ask.keys || []).length ? '<button class="btn" data-askalways>Always allow ' + esc(d.ask.keyName || "this") + "</button>" : "") + (d.ask.always ? "" : '<button class="btn" data-askall>Allow everything in this chat</button>') + '<button class="btn" data-askno>' + (d.ask.yes ? "Don\'t " + esc(d.ask.yes.toLowerCase()) : "Don\'t allow") + "</button></div></div>" : "")
 		// (accounts it needs, not connected yet; once some are, the launch goes out there too)
 		+ (() => { const need = [...new Set([...(d.connects || []), ...(d.connect ? [d.connect] : [])])].filter((k) => CONN_INFO[k] && !connOf(k)), more = d.launch && !m.streaming ? POST_KINDS.filter((k) => connOf(k) && !(d.launch.done || []).includes(k)) : []; return need.length || more.length ? '<div class="row ag-act">' + (more.length ? '<button class="btn dark" data-aglaunch>Post it on ' + esc(more.map((k) => CONN_INFO[k].name).join(", ")) + " too</button>" : "") + need.map((k) => '<button class="btn' + (need.length === 1 && !more.length ? " dark" : "") + '" data-agconn="' + k + '">Connect ' + esc(CONN_INFO[k].name) + "</button>").join("") + "</div>" : ""; })()
 		// (what it posted, each taken back with two clicks, and their next ad)
 		+ ((!m.streaming && ((d.sent || []).some((x) => !x.undone) || (d.launch && (d.launch.next || []).length))) ? '<div class="row ag-act">' + (d.launch && (d.launch.next || []).length ? '<button class="btn dark" data-agnext>Post the next ad: ' + esc(d.launch.next[0].title) + "</button>" : "") + (d.sent || []).filter((x) => !x.undone && CONN_INFO[x.to]).map((x) => '<button class="btn" data-agundo="' + esc(x.id) + '">Take it back from ' + esc(CONN_INFO[x.to].name) + "</button>").join("") + "</div>" : "")
 		// (anywhere else: shared from their phone, the video and the words in one tap)
 		+ (d.pay ? '<div class="ask pay"><b>Pay ' + esc(d.pay.amount) + " to " + esc(d.pay.payee) + "</b>" + (d.pay.note ? '<div class="help">' + esc(d.pay.note) + "</div>" : "") + (d.pay.qr && d.pay.qr.ok === false ? '<div class="help" style="color:#b42318">This QR code\'s checksum doesn\'t match: it may be damaged or fake. Check it before you pay.</div>' : "") + '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">' + (d.pay.link ? '<a class="btn dark" href="' + esc(d.pay.link) + '" target="_blank" rel="noopener noreferrer">Open to pay</a>' : "") + (d.pay.qr ? '<button class="btn dark" data-payqr>Save the QR</button>' : "") + '<button class="btn" data-paycopy>Copy the amount</button></div><div class="help" style="margin-top:6px">' + (d.pay.qr ? "Open OVO, GoPay, DANA or your bank's app, choose Pay or Scan, then pick this QR from your gallery." : "Your phone's own saved card, Apple Pay or Google Pay fills it in: Celestin never sees your card.") + "</div></div>" : "")
-		+ (d.share ? '<div class="ask share"><b>' + (d.share.media ? "Share the video" : "Share it") + " on Instagram, TikTok, YouTube, Facebook, LinkedIn or Threads</b>" + (d.share.text ? '<pre class="ag-diff">' + esc(d.share.text) + "</pre>" : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-shgo>Share</button>' + (d.share.text ? '<button class="btn" data-shcopy>Copy the words</button>' : "") + (d.share.media ? '<button class="btn" data-shdl>Download the video</button>' : "") + '</div><div class="help" style="margin-top:6px">On your phone, Share opens your apps. On a computer: download it, copy the words, then upload on <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">TikTok</a>, <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>, <a href="https://www.youtube.com/upload" target="_blank" rel="noopener">YouTube</a>, <a href="https://www.facebook.com/" target="_blank" rel="noopener">Facebook</a>, <a href="https://www.linkedin.com/feed/?shareActive=true" target="_blank" rel="noopener">LinkedIn</a> or <a href="https://www.threads.net/" target="_blank" rel="noopener">Threads</a>.</div></div>' : "");
+		+ (d.share ? '<div class="ask share"><b>' + (d.share.media ? "Share the video" : "Share it") + " on Instagram, TikTok, YouTube, Facebook, LinkedIn or Threads</b>" + (d.share.at ? '<div class="help" style="margin:4px 0 2px"><b style="color:var(--text)">Best time: ' + esc(postAt(d.share.at)) + "</b> · " + esc(d.share.why || "") + "</div>" : "") + (d.share.text ? '<pre class="ag-diff">' + esc(d.share.text) + "</pre>" : "") + '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" data-shgo>Share</button>' + (d.share.text ? '<button class="btn" data-shcopy>Copy the words</button>' : "") + (d.share.media ? '<button class="btn" data-shdl>Download the video</button>' : "") + '</div><div class="help" style="margin-top:6px">On your phone, Share opens your apps. On a computer: download it, copy the words, then upload on <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">TikTok</a>, <a href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a>, <a href="https://www.youtube.com/upload" target="_blank" rel="noopener">YouTube</a>, <a href="https://www.facebook.com/" target="_blank" rel="noopener">Facebook</a>, <a href="https://www.linkedin.com/feed/?shareActive=true" target="_blank" rel="noopener">LinkedIn</a> or <a href="https://www.threads.net/" target="_blank" rel="noopener">Threads</a>.</div></div>' : "");
 	if (d.pkind === "act" && d.running && !m.streaming && !busy) act = '<span class="ag-done">This job was cut off.</span><button class="btn dark" data-agresume>Carry on</button>';
 	if (!m.streaming && d.diffs && d.diffs.length) {
 		if (d.pkind === "folder" || d.pkind === "browser") act = (d.undone ? '<span class="ag-done">Undone: the files are back as they were.</span>' : '<button class="btn" data-agundo>Undo these changes</button>') + (d.pkind === "browser" ? '<button class="btn" data-agsave>Download</button>' : "");
@@ -25608,7 +25663,7 @@ function needRow(it) {
 	const head = (t) => '<div class="nd-h"><b>' + t + '</b><span class="help">' + esc(it.from || "") + " · " + esc(new Date(it.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })) + "</span></div>";
 	const btns = (x) => '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">' + x + "</div>";
 	const toLine = () => (it.kind === "tool" ? "In " + esc(it.to) + ": " + esc(String(it.tool || "").replace(/_/g, " ")) : it.kind === "post" ? "A post to " + esc(it.to) : esc(it.to ? "To " + it.to : "A reply in the thread") + (it.subject ? " · " + esc(it.subject) : ""));
-	if (it.type === "out") return head("Going out by itself at " + esc(new Date(it.sendAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))) + '<div class="help">' + toLine() + " · it passed every check</div>" + '<div style="white-space:pre-wrap;margin-top:6px">' + esc(it.text) + "</div>" + btns('<button class="btn dark" data-ndostop>Stop it</button><button class="btn" data-ndosend>Send now</button>');
+	if (it.type === "out") return head((it.you ? "Going out " : "Going out by itself ") + esc(postAt(it.sendAt))) + '<div class="help">' + toLine() + (it.you ? " · you set it for then" + (it.plan ? ": " + esc(it.plan) : "") : " · it passed every check") + "</div>" + '<div style="white-space:pre-wrap;margin-top:6px">' + esc(it.text) + "</div>" + btns('<button class="btn dark" data-ndostop>Stop it</button><button class="btn" data-ndosend>Send now</button>');
 	if (it.type === "held") return head("Held for your OK") + '<div class="help"><b>Why:</b> ' + esc(it.why) + '</div><div class="help">' + toLine() + '</div><textarea class="inp" rows="4" data-ndbody style="margin-top:6px">' + esc(it.text) + "</textarea>" + btns('<button class="btn dark" data-ndosend>Send</button><button class="btn" data-ndodiscard>Discard</button>');
 	if (it.type === "appdata") return head(it.kind === "_notify" ? "Your app says" : "New in your app: " + esc(String(it.kind).replace(/[-_.]+/g, " "))) + '<div style="white-space:pre-wrap">' + esc(it.text) + "</div>" + btns('<button class="btn" data-ndappseen>Got it</button>');
 	if (it.type === "approve") return head("An email for your OK") + '<div class="help">' + esc(it.to ? "To " + it.to : "A reply in the thread") + (it.subject ? " · " + esc(it.subject) : "") + '</div><textarea class="inp" rows="4" data-ndbody style="margin-top:6px">' + esc(it.text) + "</textarea>" + btns('<button class="btn dark" data-ndsend>Send</button><button class="btn" data-nddiscard>Discard</button>');

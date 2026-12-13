@@ -262,6 +262,8 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/outbox/sent" && m === "GET") return outboxSent(env, user);
 	if ((fd = p.match(/^\/api\/outbox\/([a-f0-9]{24})\/undo$/)) && m === "POST") return outboxUndo(env, user, fd[1]);
 	if (p === "/api/post" && m === "POST") return postNow(req, env, user);
+	if (p === "/api/post/time" && m === "POST") return postTime(req, env, user);
+	if (p === "/api/post/later" && m === "POST") return postLater(req, env, user);
 	if (p === "/api/post/video" && m === "POST") return postVideo(req, env, user);
 	if ((fd = p.match(/^\/api\/post\/video\/x\/(start|part|finish)$/)) && m === "POST") return postVideoX(req, env, user, fd[1]);
 	if (p === "/api/mcp" && m === "GET") return mcpList(env, user);
@@ -4370,7 +4372,7 @@ async function needsOf(env, uid) {
 		all("SELECT l.id, l.text, l.created_at, a.name FROM agent_log l JOIN agents a ON a.id = l.agent_id WHERE l.user_id = ? AND l.kind = 'bill' AND l.seen = 0 ORDER BY l.created_at DESC LIMIT 10", uid),
 	]);
 	const items = [
-		...outs.map((r) => { let p = {}, src = {}; try { p = JSON.parse(r.payload || "{}"); src = JSON.parse(r.src || "{}"); } catch {} return { type: r.status === "wait" ? "out" : "held", id: r.id, kind: r.kind, from: src.name || "", to: p.to || "", subject: p.subject || "", tool: p.tool || "", text: p.body || p.text || (p.args ? JSON.stringify(p.args, null, 1) : ""), why: r.why || "", sendAt: r.send_at, at: r.created_at }; }),
+		...outs.map((r) => { let p = {}, src = {}; try { p = JSON.parse(r.payload || "{}"); src = JSON.parse(r.src || "{}"); } catch {} return { type: r.status === "wait" ? "out" : "held", id: r.id, kind: r.kind, from: src.name || "", to: p.to || "", subject: p.subject || "", tool: p.tool || "", text: p.body || p.text || (p.args ? JSON.stringify(p.args, null, 1) : ""), why: r.why || "", sendAt: r.send_at, at: r.created_at, you: !!src.you, plan: src.plan || "" }; }),
 		...approve.map((l) => { let m = {}; try { m = JSON.parse(l.text); } catch {} return { type: "approve", id: l.id, from: l.name, to: m.to || "", subject: m.subject || "", text: m.body || "", at: l.created_at }; }),
 		...desk.map((i) => { let d = {}; try { d = JSON.parse(i.details || "{}"); } catch {} return { type: "desk", id: i.id, kind: i.kind, from: i.bot_name, text: i.summary || "", who: [d.name, d.contact, d.when].filter(Boolean).join(" · "), money: d.totalText ? (d.lines || []).map((l) => l.qty + " × " + l.item).join(", ") + " · " + d.totalText + (d.pay === "paid" ? " · paid" : d.pay === "waiting" ? " · waiting for payment" : "") : "", link: d.link || "", reminder: d.text || "", at: i.created_at }; }),
 		...jobs.map((i) => ({ type: "job", id: i.id, kind: i.kind, from: i.job_name, title: i.title || "", text: i.text || "", link: i.link || "", at: i.created_at })),
@@ -6084,8 +6086,8 @@ async function talkedAbout() {
 	try { const j = await (await fetch("https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=12", { signal: AbortSignal.timeout(8000) })).json(); return (j.hits || []).map((h) => h.title).filter(Boolean).slice(0, 12); } catch { return []; }
 }
 // the next best hour to post: when the audience is most active, at least (24 / perDay) hours after the last post
-function nextSlot(cfg, last, heat) {
-	const plat = (cfg.platforms || ["x"])[0], curve = ACTIVE[plat] || ACTIVE.x, gap = (24 / (cfg.perDay || 1)) * 3600e3 * 0.75, t0 = now();
+function nextSlot(cfg, last, heat, cu) {
+	const plat = (cfg.platforms || ["x"])[0], curve = cu || ACTIVE[plat] || ACTIVE.x, gap = (24 / (cfg.perDay || 1)) * 3600e3 * 0.75, t0 = now();
 	let best = null;
 	for (let h = 1; h <= 36; h++) {
 		const at = t0 + h * 3600e3 - (t0 % 3600e3) + 5 * 60e3;
@@ -6095,6 +6097,80 @@ function nextSlot(cfg, last, heat) {
 		if (!best || score > best.score) best = { at, score, local };
 	}
 	return best || { at: t0 + 24 * 3600e3, local: 0 };
+}
+// ---- when to post. The account's own posts say which hours its audience answers (each hour's likes, reposts, replies
+// and quotes against the account's usual, where the audience lives, a day or more after posting so they've been seen);
+// the platform's insights, read off its screen, say when the followers are on; ACTIVE is what's known of everyone
+async function ownPosts(env, uid, plat) {
+	const row = await env.DB.prepare("SELECT secret FROM conns WHERE user_id = ? AND kind = ?").bind(uid, plat).first().catch(() => null);
+	if (!row) return [];
+	try {
+		const c = await unseal(env, row.secret);
+		const eng = (l, s) => (+l || 0) + 2 * s.reduce((a, b) => a + (+b || 0), 0);
+		if (plat === "bluesky" && c.handle) {
+			const r = await fetch("https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=" + encodeURIComponent(c.handle) + "&limit=100&filter=posts_no_replies", { signal: AbortSignal.timeout(8000) });
+			const j = await r.json().catch(() => ({}));
+			return (j.feed || []).filter((f) => !f.reason && f.post).map((f) => ({ at: Date.parse((f.post.record && f.post.record.createdAt) || f.post.indexedAt), eng: eng(f.post.likeCount, [f.post.repostCount, f.post.replyCount, f.post.quoteCount]) })).filter((p) => p.at > 0);
+		}
+		if (plat === "x") {
+			const me = await xFetch(c, "GET", "https://api.x.com/2/users/me"), xid = me && me.data && me.data.id;
+			if (!xid) return [];
+			const j = await xFetch(c, "GET", "https://api.x.com/2/users/" + xid + "/tweets?max_results=100&exclude=replies,retweets&tweet.fields=created_at,public_metrics");
+			return (j.data || []).map((t) => { const m = t.public_metrics || {}; return { at: Date.parse(t.created_at), eng: eng(m.like_count, [m.retweet_count, m.reply_count, m.quote_count]) }; }).filter((p) => p.at > 0);
+		}
+	} catch {}
+	return [];
+}
+// the hours, 0-23 where the audience is: activity (24 numbers from the platform's insights) leads, then the account's
+// own posts lift or lower each hour (shrunk toward its usual where an hour has few posts)
+async function postCurve(env, uid, plat, tz, activity) {
+	let curve = (ACTIVE[plat] || ACTIVE.x).slice(), how = "everyone";
+	if (Array.isArray(activity) && activity.length === 24 && activity.some((v) => +v > 0)) { const mx = Math.max(...activity.map((v) => +v || 0)); curve = activity.map((v) => Math.max(0.02, (+v || 0) / mx)); how = "insights"; }
+	const posts = (await ownPosts(env, uid, plat)).filter((p) => now() - p.at > 864e5);
+	let lift = null;
+	const mean = posts.length ? posts.reduce((s, p) => s + p.eng, 0) / posts.length : 0;
+	if (posts.length >= 10 && mean > 0) {
+		const sum = Array(24).fill(0), n = Array(24).fill(0);
+		for (const p of posts) { const h = new Date(p.at + tz * 60e3).getUTCHours(); sum[h] += p.eng; n[h]++; }
+		const r = sum.map((s, h) => (s + 3 * mean) / (n[h] + 3) / mean);
+		lift = r.map((_, h) => (r[(h + 23) % 24] + 2 * r[h] + r[(h + 1) % 24]) / 4);
+		curve = curve.map((v, h) => v * Math.pow(lift[h], 0.8));
+	}
+	return { curve, lift, how, posts: posts.length };
+}
+// the best moment in the next day and a half (soon is a little better; never on the hour, when everyone posts)
+function bestAt(curve, tz, t0 = now()) {
+	let best = null;
+	for (let h = 0; h <= 36; h++) {
+		const at = h === 0 ? t0 + 10 * 60e3 : t0 + h * 3600e3 - (t0 % 3600e3) + (4 + Math.floor(Math.random() * 22)) * 60e3;
+		const local = new Date(at + tz * 60e3).getUTCHours(), score = curve[local] - h * 0.004;
+		if (!best || score > best.score) best = { at, score, local };
+	}
+	return best;
+}
+const PLAT_LABEL = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", youtube: "YouTube" };
+async function postTime(req, env, user) {
+	const b = await body(req), plat = String(b.to || "").toLowerCase() === "youtube" ? "tiktok" : String(b.to || "").toLowerCase();
+	if (!ACTIVE[plat]) throw fail(400, "Which platform?");
+	const tz = tzLive(String(b.tzname || "").slice(0, 60), Number.isFinite(+b.tz) ? +b.tz : 0, 0);
+	const pc = await postCurve(env, user.id, plat, tz, b.activity), best = bestAt(pc.curve, tz), name = PLAT_LABEL[String(b.to).toLowerCase()] || plat;
+	const hh = (h) => (h % 12 || 12) + (h < 12 ? " AM" : " PM"), l = pc.lift ? pc.lift[best.local] : 0;
+	const why = hh(best.local) + " where your audience is" + (pc.how === "insights" ? ", when the most of your followers are on, from your insights" : ", when the most people are on " + name) + (l > 1.12 ? "; your own posts around then got " + l.toFixed(1) + "x your usual likes and reposts" : pc.lift ? " (learned from your last " + pc.posts + " posts too)" : "");
+	return json({ at: best.at, local: best.local, tz, why, learned: pc.posts, from: pc.how });
+}
+// a post they approved, going out by itself at the time it's set for (stop it, change it or send it now from Needs you)
+async function postLater(req, env, user) {
+	const b = await body(req), to = String(b.to || "").toLowerCase(), text = String(b.text || "").trim(), at = Math.round(+b.at);
+	if (!CONN_KINDS.includes(to)) throw fail(400, "Only X, Bluesky, Telegram and Discord posts can wait to go out by themselves.");
+	const most = { x: 280, bluesky: 300, telegram: 4000, discord: 1900 }[to];
+	if (!text || text.length > most) throw fail(400, "It's " + text.length + " characters and that takes " + most + ".");
+	if (!(at > now() + 30e3) || at > now() + 14 * 864e5) throw fail(400, "Pick a time in the next two weeks.");
+	if (!(await env.DB.prepare("SELECT 1 AS x FROM conns WHERE user_id = ? AND kind = ?").bind(user.id, to).first())) throw fail(400, "That account isn't connected.");
+	const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM outbox WHERE user_id = ? AND status = 'wait'").bind(user.id).first();
+	if (c && Number(c.n) >= 30) throw fail(400, "30 things are already waiting to go out: let some go first.");
+	const oid = id();
+	await env.DB.prepare("INSERT INTO outbox (id, user_id, kind, to_key, payload, src, why, send_at, status, created_at) VALUES (?, ?, 'post', ?, ?, ?, '', ?, 'wait', ?)").bind(oid, user.id, "post:" + to, JSON.stringify({ to, text }), JSON.stringify({ you: true, plan: String(b.why || "").slice(0, 300) }), at, now()).run();
+	return json({ id: oid, at });
 }
 async function runJob(env, ctx, j, manual) {
 	let cfg = {}, state = {};
@@ -6239,7 +6315,8 @@ async function runJob(env, ctx, j, manual) {
 				state.recent = [...recent, post.slice(0, 200)].slice(-6);
 			}
 		}
-		const slot = nextSlot(cfg, state.lastPost || last, heat);
+		const pc = await postCurve(env, j.user_id, plat, cfgTz(cfg)).catch(() => null);
+		const slot = nextSlot(cfg, state.lastPost || last, heat, pc && pc.curve);
 		state.nextPost = slot.at;
 		// (looked at again within the hour, so a spike is caught, and at the next good hour)
 		next = Math.min(slot.at, t + 3600e3);
