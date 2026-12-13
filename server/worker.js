@@ -4722,14 +4722,42 @@ async function pageText(href, max = 30000) {
 		if (!r.ok) return { error: "answered " + r.status };
 		const type = r.headers.get("Content-Type") || "";
 		if (!/text|json|xml/.test(type)) return { error: "not a text page" };
-		let t = (await r.text()).slice(0, 1_500_000);
+		let t = "";
+		if (r.body) { const rd = r.body.getReader(), dec = new TextDecoder(); while (t.length < 1_500_000) { const { done, value } = await rd.read(); if (done) break; t += dec.decode(value, { stream: true }); } try { rd.cancel(); } catch {} }
+		t = t.slice(0, 1_500_000);
 		const title = ((t.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "").replace(/\s+/g, " ").trim().slice(0, 200);
-		return { raw: t, title, type, text: /html/.test(type) ? htmlText(t).slice(0, max) : t.slice(0, max) };
+		return { raw: t, title, type, text: /html/.test(type) ? htmlText(t, max).slice(0, max) : t.slice(0, max) };
 	} catch { return { error: "didn't answer" }; }
 }
-const htmlText = (t) => t.replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|td|th)>/gi, "\n").replace(/<[^>]+>/g, " ")
-	.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d))
-	.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+// a page's words, to about max characters: the blocks no one reads (scripts, styles, menus) cut out in one pass (a script
+// or style the read limit cut off runs to the end), then the tags and entities a piece at a time until there's enough.
+// (Cloudflare's free plan gives a request 10 ms of CPU: the old chain of replaces over a whole page spent 39-48 ms on
+// Celestin's own 2.7 MB home page, reading its unclosed script as 1 MB of "words", and 12 ms on a long Wikipedia article)
+const htmlText = (t, max = Infinity) => {
+	t = String(t);
+	const open = /<(script|style|noscript|svg|nav|footer|header)\b/gi, want = max * 1.25 + 2000;
+	let out = "", at = 0, m;
+	const take = (a, b) => {
+		while (a < b && out.length < want) {
+			let c = Math.min(b, a + 100000);
+			if (c < b) { const g = t.lastIndexOf(">", c); if (g >= a) c = g + 1; }
+			out += t.slice(a, c).replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|td|th)>/gi, "\n").replace(/<[^>]+>/g, " ")
+				.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)) + " ";
+			a = c;
+		}
+	};
+	while (out.length < want && (m = open.exec(t))) {
+		const end = new RegExp("<\\/" + m[1] + "\\s*>", "gi");
+		end.lastIndex = open.lastIndex;
+		const e = end.exec(t);
+		if (!e && !/^(script|style)$/i.test(m[1])) continue;
+		take(at, m.index);
+		if (!e) { at = t.length; break; }
+		at = open.lastIndex = e.index + e[0].length;
+	}
+	take(at, t.length);
+	return out.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+};
 // a feed's items (RSS or Atom)
 function feedItems(x) {
 	const out = [], tag = (s, n) => ((s.match(new RegExp("<" + n + "[^>]*>([\\s\\S]*?)</" + n + ">", "i")) || [])[1] || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim();
@@ -4743,6 +4771,8 @@ function feedItems(x) {
 // a short fingerprint of a line or a link, to know what's new since the last look
 const VOLATILE = /^\W*(\d{1,2}[:.]\d{2}([:.]\d{2})?\s*(am|pm|wib|utc|gmt)?|\d{4}-\d{2}-\d{2}[t\s\d:.z+-]*|\d+\s*(sec|second|min|minute|hour|day|detik|menit|jam|hari)s?\s*(ago|lalu)|(last\s+)?updated\b.*|diperbarui\b.*|©.*|copyright\b.*|page generated.*|\d+\s*(views|online|visitors))\W*$/i;
 const fp = async (x) => (await sha256hex(String(x))).slice(0, 12);
+// (a line of a watched page, fingerprinted on the spot: a crypto digest for each of a long page's lines cost milliseconds)
+const fpLine = (x) => { const s = String(x); let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (b >>> 0).toString(16).padStart(8, "0") + (a >>> 0).toString(16).padStart(8, "0").slice(0, 4); };
 // what's new in each thing it watches since the last look (nothing new: nothing to read, nothing spent)
 async function agentLook(src, st, env, uid) {
 	const key = await fp(src.type + ":" + src.value), was = new Set(st.seen && st.seen[key] || []), first = !st.seen || !st.seen[key];
@@ -4759,7 +4789,7 @@ async function agentLook(src, st, env, uid) {
 		const p = await pageSee(env, src.value, 60000, st, key, { uid });
 		if (!p || p.error) return { key, error: src.value + ": " + ((p && p.error) || "not a page"), fresh: [], keep: [...was] };
 		const lines = p.text.split(/\n+/).map((l) => l.trim()).filter((l) => l.length > 3);
-		const hashes = await Promise.all(lines.map(fp));
+		const hashes = lines.map(fpLine);
 		keep = [...new Set(hashes)].slice(0, 1500);
 		items = lines.filter((l, i) => !was.has(hashes[i]) && !VOLATILE.test(l)).slice(0, 80).map((l) => ({ text: l.slice(0, 400) }));
 		return { key, label: p.title || src.value, fresh: first ? [] : items, first, all: first ? lines.slice(0, 120).join("\n").slice(0, 6000) : "", keep };
