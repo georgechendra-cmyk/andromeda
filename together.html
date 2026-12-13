@@ -3945,7 +3945,7 @@ async function conduct(text, atts, tried, only, team) {
 		+ (pc ? "; on the user's own computer: run commands and programs, build and test their projects, install things, read, write and organise their files, look at the screen" : "")
 		+ (others.length ? "; in the user's connected apps: " + others.map((s) => s.name + " (" + s.tools.slice(0, 10).map((x) => x.name).join(", ") + (s.tools.length > 10 ? "…" : "") + ")").join("; ") : "")
 		+ "; edit the user's own videos, audio and pictures like a professional editor, with ffmpeg (cut, trim, join, crop to vertical, speed, captions and titles, music and fades, GIFs)"
-		+ "; post on the user's own X, Bluesky, Telegram channel or Discord channel when they ask, with a video from the chat too, and share anywhere else (Instagram, TikTok, YouTube) from their phone (they see the post and press Post first" + (POST_KINDS.some(connOf) ? "; connected: " + POST_KINDS.filter(connOf).map((k) => CONN_INFO[k].name).join(", ") : "; they connect an account once, from a button Celestin shows") + ")"
+		+ "; post on the user's own X, Bluesky, Instagram (only with a video), Telegram channel or Discord channel when they ask, with a video from the chat too, and share anywhere else (TikTok, YouTube) from their phone (they see the post and press Post first" + (POST_KINDS.some(connOf) ? "; connected: " + POST_KINDS.filter(connOf).map((k) => CONN_INFO[k].name).join(", ") : "; they connect an account once, from a button Celestin shows") + ")"
 		+ ". It is also the way for anything no single way above makes directly, or that combines several of them (a game mod, a business plan with a deck and a pitch video, a dataset with its analysis, a launch with a site and an ad): Celestin works out the steps itself, hands each piece to the AI model measured best at exactly it, can use every way above as one of its tools, and hands over files, a whole project, as a download. Choose it whenever the request needs something done, built, combined or checked rather than only said"]);
 	ways = ways.filter(([k]) => wayOn(k));
 	// a tool the person picked themselves: one of its ways (when this server can do it)
@@ -9584,7 +9584,7 @@ const ASKS = new Map(), SHARE_FILE = new WeakMap();
 // the video goes with it, straight through Celestin's server to the platform. "elsewhere": a card to share the video and
 // the words from their phone (Instagram, TikTok, YouTube… only let approved apps post). Not connected yet: a button to
 // connect it, shown under the answer
-const VIDEO_LIMITS = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6 };
+const VIDEO_LIMITS = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6, instagram: 100e6 };
 const mbText = (b) => Math.max(1, Math.round(b / 1e6)) + " MB";
 // A bill handed over ready to pay (see pay_card): nothing is paid here, and no card ever passes through Celestin
 function payCardTool(args, msg, log) {
@@ -9634,13 +9634,14 @@ async function postTool(args, msg, log, pre) {
 		if (plan) return "A card to share it is shown under your answer, with the best time to put it out: " + postAt(plan.at) + " (" + plan.why + "). Tell them that time; at it, Share opens their phone's share sheet (or they download the video and copy the words on a computer).";
 		return "A card to share " + (vid ? "the video and " : "") + "the words is shown under your answer: on their phone, Share opens the share sheet (Instagram, TikTok, YouTube, Facebook, LinkedIn, Threads, WhatsApp); on a computer, they download the video and copy the words.";
 	}
-	if (!info || !POST_KINDS.includes(to)) return "Celestin can post to X, Bluesky, a Telegram channel or a Discord channel, and share anywhere else (to: elsewhere).";
+	if (!info || !POST_KINDS.includes(to)) return "Celestin can post to X, Bluesky, Instagram (with a video), a Telegram channel or a Discord channel, and share anywhere else (to: elsewhere).";
 	if (!text && !file) return "There's nothing to post.";
 	if (!account || !creditsMode()) return "They need to be signed in to Celestin to post from it: tell them to sign in, then ask again.";
 	if (!CONNS.at || Date.now() - CONNS.at > 60000) await syncConns();
 	const c = connOf(to);
 	if (!c) { msg.data.connect = to; updateLast(); log("Needs " + info.name + " connected", "", true); return "Their " + info.name + " isn't connected yet, so nothing was posted. A Connect " + info.name + " button is shown under your answer: tell them to press it, connect once, and ask again. Don't post anywhere else instead."; }
-	const most = { x: 280, bluesky: 300, telegram: file ? 1024 : 4000, discord: 1900 }[to];
+	if (to === "instagram" && !file) return "Instagram only takes a post with a picture or a video: post it there with a video from the chat, or put pictures and videos in its queue (Accounts → Instagram → Queue) and the team posts them with words like these.";
+	const most = { x: 280, bluesky: 300, telegram: file ? 1024 : 4000, discord: 1900, instagram: 2200 }[to];
 	if (text.length > most) return "It's " + text.length + " characters and " + info.name + " takes " + most + (file ? " with a video" : "") + ": make it shorter and post again.";
 	let blob = null;
 	if (file) {
@@ -9666,6 +9667,7 @@ async function postTool(args, msg, log, pre) {
 		const j = file ? await postVideoUp(to, blob, text, { name: vid, width: file.width, height: file.height }, (k, of) => { msg.status = "Sending the video to " + info.name + " (" + Math.round((k / of) * 100) + "%)"; updateLast(); }) : await api("/api/post", { method: "POST", body: JSON.stringify({ to, text }) });
 		if (j && j.id && msg.data) (msg.data.sent = msg.data.sent || []).push({ to, id: String(j.id) });
 		log("Posted to " + info.name + (file ? " with the video" : ""), j.url || "");
+		if (j && j.later) return "Sent to " + info.name + ": it goes up by itself within about 10 minutes, once " + info.name + " has the video ready.";
 		return "Posted to " + info.name + (file ? " with the video" : "") + (j.url ? ": " + j.url : "") + ".";
 	} catch (e) {
 		if (e.name === "AbortError") throw e;
@@ -24765,13 +24767,14 @@ function untable(h) {
 { const mdTables = md; md = function (text, live) { const h = mdTables(text, live); return typeof h === "string" && h.includes("<table") ? untable(h) : h; }; }
 // ---- connected accounts: each person's own Telegram, Discord, Bluesky and X (see connSave on the server)
 var CONNS = { on: false, conns: [] }, CONN_QUEUE = [];
-const POST_KINDS = ["telegram", "discord", "bluesky", "x"];
+const POST_KINDS = ["telegram", "discord", "bluesky", "x", "instagram"];
 const CONN_INFO = {
 	telegram: { name: "Telegram", c: "#2aabee", what: "Message your team from your phone and it does it: anything you send your bot is done and answered there. Reports, and posts to your channel, too.", how: "In Telegram, open @BotFather, send /newbot and copy the token it gives you. For messages to you: send any message to your new bot. For a channel: add the bot as an admin and write the channel's @name below.", fields: [["token", "Bot token", "123456789:AA…"], ["chat", "Channel (optional)", "@yourchannel, or empty for messages to you"]] },
 	discord: { name: "Discord", c: "#5865f2", what: "Posts and reports in a channel of your server.", how: "In Discord: Server settings → Integrations → Webhooks → New webhook, pick the channel, then Copy webhook URL.", fields: [["webhook", "Webhook URL", "https://discord.com/api/webhooks/…"]] },
 	bluesky: { name: "Bluesky", c: "#1185fe", what: "Marketing posts go out by themselves at the best moment.", how: "In Bluesky: Settings → Privacy and security → App passwords → Add app password. Use it here with your handle (never your real password).", fields: [["handle", "Handle", "yourname.bsky.social"], ["appPassword", "App password", "xxxx-xxxx-xxxx-xxxx"]] },
 	gmail: { name: "Gmail & Google", c: "#ea4335", what: "Your agents read your inbox and send email for you, keep Google Sheets, write Google Docs and see your Google Calendar; front desk bookings go in it too.", how: "", fields: [["url", "Your script's web app link", "https://script.google.com/macros/s/…/exec"]] },
 	twilio: { name: "Phone calls (Twilio)", c: "#f22f46", what: "Bring customers back can phone them for you: your AI assistant calls, talks and writes down what they said.", how: "On twilio.com: create an account (a paid one calls any number; a trial only calls numbers you've verified), buy a phone number with Voice (Phone Numbers → Buy a number), then copy the Account SID and Auth Token from the console's front page.", fields: [["sid", "Account SID", "AC…"], ["token", "Auth Token", ""], ["from", "Your Twilio number", "+62…"]] },
+	instagram: { name: "Instagram", c: "#e1306c", what: "Your team posts your pictures and videos by itself, each with its own words, at the hour your audience is on; and a video from a chat goes up as a Reel.", how: "Once, about 10 minutes: 1) In the Instagram app: Settings → Account type and tools → Switch to professional account (Creator or Business). 2) On developers.facebook.com: My Apps → Create app → Other → Business → add Instagram → API setup with Instagram login. 3) Under Generate access tokens: Add account, log in to your Instagram, Generate token, and paste it here.", fields: [["token", "Access token", "IGAA…"]] },
 	x: { name: "X", c: "#000000", what: "Marketing posts go out by themselves at the best moment.", how: "On developer.x.com: sign up for the free plan, open your app → Settings → User authentication: Read and write. Then Keys and tokens: copy the API key and secret, and generate an access token and secret.", fields: [["apiKey", "API key", ""], ["apiSecret", "API key secret", ""], ["accessToken", "Access token", ""], ["accessSecret", "Access token secret", ""]] },
 };
 const connOf = (k) => (CONNS.conns || []).find((c) => c.kind === k);
@@ -24890,8 +24893,9 @@ function drawConns(kind) {
 	box.innerHTML = back + '<div class="field desk"><label class="chk" style="font-weight:600"><input type="checkbox" id="cnAuto"' + (PREFS.auto ? " checked" : "") + '> Act without asking</label><div class="help" style="margin:2px 0 0 24px">Emails and posts go out without waiting for your OK, but only when they pass every check: nothing your own facts don\x27t back up (no price, link or new person it wasn\x27t given), never a password, card or ID number, and a second AI from another lab agrees. Then each waits 10 minutes in Needs you, where you can stop it. Anything it isn\x27t sure of waits for you. It never spends money.</div></div>' +
 		'<div class="field desk"><label class="chk" style="font-weight:600"><input type="checkbox" id="cnBrief"' + (PREFS.brief ? " checked" : "") + '> A morning brief</label><div class="help" style="margin:2px 0 0 24px">At 8 your time: today\'s meetings, the emails people are waiting on you for (with a reply to send), threads that went quiet, and what\'s waiting here. On Telegram, or by email. Only on days there\'s something. Off unless you turn it on.</div><button class="btn" id="cnBriefNow" style="margin:6px 0 0 24px">Send me one now</button></div>' +
 		(Object.keys(CONN_INFO).some((k) => !connOf(k)) ? '<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn dark" id="cnAll">Connect everything, one after another</button></div>' : "") + Object.entries(CONN_INFO).map(([k, x]) => { const c = connOf(k); return '<div class="field desk"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><div class="row" style="gap:10px;align-items:center"><span class="tav" style="--c:' + x.c + ';--s:30px"><b style="color:#fff;font-size:13px">' + esc(x.name[0]) + "</b></span><div><b>" + esc(x.name) + '</b><div class="help">' + esc(c ? "Connected: " + c.name : x.what) + "</div></div></div>" +
-		'<div class="row" style="gap:8px">' + (c ? (k === "gmail" && !((c.meta || {}).version >= 3) ? '<button class="btn dark" data-cnon="gmail">Update its script</button>' : "") + (POST_KINDS.includes(k) || k === "gmail" ? '<button class="btn" data-cntest="' + k + '">Send a test</button>' : "") + '<button class="btn" data-cnoff="' + k + '">Disconnect</button>' : '<button class="btn dark" data-cnon="' + k + '">Connect</button>') + "</div></div></div>"; }).join("") +
-		'<p class="help">Instagram, TikTok, Facebook, LinkedIn and Threads stay one tap for now: they only let apps they have approved post for you.</p>';
+		'<div class="row" style="gap:8px">' + (c ? (k === "gmail" && !((c.meta || {}).version >= 3) ? '<button class="btn dark" data-cnon="gmail">Update its script</button>' : "") + (k === "instagram" ? '<button class="btn dark" data-igq>Queue</button>' : "") + (POST_KINDS.includes(k) || k === "gmail" ? '<button class="btn" data-cntest="' + k + '">' + (k === "instagram" ? "Check it" : "Send a test") + "</button>" : "") + '<button class="btn" data-cnoff="' + k + '">Disconnect</button>' : '<button class="btn dark" data-cnon="' + k + '">Connect</button>') + "</div></div></div>"; }).join("") +
+		'<p class="help">TikTok, Facebook, LinkedIn and Threads stay one tap for now: they only let apps they have approved post for you.</p>';
+	$$("[data-igq]").forEach((b) => (b.onclick = () => drawIgQueue()));
 	$$("[data-cnon]").forEach((b) => (b.onclick = () => drawConns(b.dataset.cnon)));
 	if ($("#cnSetup")) $("#cnSetup").onclick = () => openSetup();
 	if ($("#cnAll")) $("#cnAll").onclick = () => { CONN_QUEUE = Object.keys(CONN_INFO).filter((k) => !connOf(k)); drawConns(CONN_QUEUE.shift()); };
@@ -24908,7 +24912,54 @@ function drawConns(kind) {
 	};
 	$("#cnAuto").onchange = async () => { try { PREFS.auto = (await api("/api/prefs", { method: "POST", body: JSON.stringify({ auto: $("#cnAuto").checked }) })).auto; toast(PREFS.auto ? "It acts without asking now" : "It asks before sending again"); } catch (e) { toast(e.message || String(e)); } };
 	$$("[data-cnoff]").forEach((b) => (b.onclick = () => twice(b, async () => { await api("/api/conns/" + b.dataset.cnoff, { method: "DELETE" }).catch(() => {}); await syncConns(); drawConns(); })));
-	$$("[data-cntest]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { const j = await api("/api/conns/" + b.dataset.cntest + "/test", { method: "POST" }); toast("Sent: look on " + CONN_INFO[b.dataset.cntest].name); if (j.url) window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message || String(e)); } b.disabled = false; }));
+	$$("[data-cntest]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { const j = await api("/api/conns/" + b.dataset.cntest + "/test", { method: "POST" }); toast(b.dataset.cntest === "instagram" ? "Instagram is connected and working" : "Sent: look on " + CONN_INFO[b.dataset.cntest].name); if (j.url) window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message || String(e)); } b.disabled = false; }));
+}
+// Instagram's queue: pictures and videos the team posts by itself, each with words written for it, at the hour the
+// audience is on (any picture is turned into a JPEG inside Instagram's shapes, the rest of the frame filled with itself, blurred)
+async function igJpeg(file) {
+	const img = await createImageBitmap(file), r = img.width / img.height, t = Math.min(1.91, Math.max(0.8, r));
+	if (file.type === "image/jpeg" && t === r && file.size <= 8e6) return file;
+	const W = Math.min(1440, Math.max(img.width, Math.round(img.height * t))), H = Math.round(W / t), cv = document.createElement("canvas");
+	cv.width = W; cv.height = H;
+	const g = cv.getContext("2d"), cover = Math.max(W / img.width, H / img.height), fit = Math.min(W / img.width, H / img.height);
+	g.filter = "blur(40px) brightness(.8)";
+	g.drawImage(img, (W - img.width * cover) / 2, (H - img.height * cover) / 2, img.width * cover, img.height * cover);
+	g.filter = "none";
+	g.drawImage(img, (W - img.width * fit) / 2, (H - img.height * fit) / 2, img.width * fit, img.height * fit);
+	return new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.9));
+}
+async function drawIgQueue() {
+	const box = $("#cnBox");
+	if (!box) return;
+	box.innerHTML = '<h3 style="margin:0 0 6px">Instagram queue</h3><p class="help" style="margin:0 0 12px">Instagram only takes posts with a picture or a video. Put them here and your team posts them by itself, oldest first, each with words written for it, at the hour your audience is on: Marketing and any agent you let post to Instagram. Each one is deleted from here once it\'s up.</p>' +
+		'<div class="field"><label for="igNote">What they are (optional: it helps the words fit)</label><input class="inp" id="igNote" maxlength="500" placeholder="Our new ad: one sentence makes a whole game"></div>' +
+		'<div class="row" style="gap:8px;margin-bottom:10px"><label class="btn dark" style="cursor:pointer">Add pictures or videos<input type="file" id="igFile" accept="image/*,video/mp4,video/quicktime" multiple hidden></label></div><div class="status" id="igSt" role="status"></div><div id="igList"><p class="help">Loading…</p></div>' +
+		'<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="igBack">Back</button></div>';
+	$("#igBack").onclick = () => drawConns();
+	const list = async () => {
+		let items = [];
+		try { items = (await api("/api/ig/media")).items || []; } catch (e) { $("#igList").innerHTML = '<p class="help">' + esc(e.message || String(e)) + "</p>"; return; }
+		$("#igList").innerHTML = items.length ? items.map((m) => '<div class="row" style="justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)"><div><b>' + (/^video/.test(m.type) ? "Video" : "Picture") + "</b> · " + mbText(m.size) + (m.note ? ' · <span class="help">' + esc(m.note) + "</span>" : "") + (m.sent_at < 0 ? '<div class="help" style="color:var(--bad)">' + esc(m.why || "Instagram refused it") + "</div>" : "") + '</div><button class="btn" data-igdel="' + esc(m.id) + '" title="Take it out">🗑</button></div>').join("") : '<p class="help">Nothing waiting. Until something is here, Instagram is skipped when your team posts.</p>';
+		$$("[data-igdel]").forEach((b) => (b.onclick = () => twice(b, async () => { await api("/api/ig/media/" + b.dataset.igdel, { method: "DELETE" }).catch(() => {}); list(); })));
+	};
+	$("#igFile").onchange = async (ev) => {
+		const files = [...ev.target.files], st = $("#igSt");
+		ev.target.value = "";
+		for (let i = 0; i < files.length; i++) {
+			st.className = "status";
+			st.innerHTML = '<span class="spin"></span> Putting in ' + (i + 1) + " of " + files.length + "…";
+			try {
+				const f = files[i], pic = /^image\//.test(f.type), body = pic ? await igJpeg(f) : f;
+				const r = await fetch(SERVER + "/api/ig/media", { method: "POST", headers: { Authorization: headers().Authorization, "Content-Type": pic ? "image/jpeg" : f.type || "video/mp4", "X-Post": encodeURIComponent(JSON.stringify({ note: $("#igNote").value.trim() })) }, body });
+				const j = await r.json().catch(() => ({}));
+				if (!r.ok) throw new Error((j.error && j.error.message) || "It couldn't go in (" + r.status + ")");
+			} catch (e) { st.className = "status bad"; st.textContent = files[i].name + ": " + (e.message || e); await list(); return; }
+		}
+		st.className = "status good";
+		st.textContent = files.length + (files.length === 1 ? " is" : " are") + " in the queue.";
+		list();
+	};
+	list();
 }
 // ---- one business, set up whole: its front desk, bringing its customers back, its inbox and its marketing, all speaking as it
 let SETUP_DRAFT = null;

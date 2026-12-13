@@ -231,3 +231,5 @@ CREATE TABLE IF NOT EXISTS mates (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ki
 CREATE INDEX IF NOT EXISTS mates_user ON mates (user_id);
 CREATE TABLE IF NOT EXISTS mate_log (id TEXT PRIMARY KEY, mate_id TEXT NOT NULL, place TEXT, who TEXT, text TEXT, reply TEXT, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS mate_log_place ON mate_log (mate_id, place, created_at);
+CREATE TABLE IF NOT EXISTS ig_media (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, parts INTEGER NOT NULL, note TEXT, why TEXT, created_at INTEGER NOT NULL, sent_at INTEGER NOT NULL DEFAULT 0, sending_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ig_wait (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_id TEXT, created_at INTEGER NOT NULL);

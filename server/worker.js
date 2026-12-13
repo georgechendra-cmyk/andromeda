@@ -169,6 +169,7 @@ export default {
 			.then(() => deskReminders(env)).catch(() => {})
 			.then(() => runDueAgents(env, ctx)).catch(() => {})
 			.then(() => runOutbox(env)).catch(() => {})
+			.then(() => igWaits(env)).catch(() => {})
 			.then(() => pushNeeds(env)).catch(() => {})
 			.then(() => paySaidWatch(env)).catch(() => {})
 			.then(() => tgHooks(env)).catch(() => {})
@@ -184,6 +185,7 @@ async function route(req, env, ctx, url) {
 	const m = req.method;
 	await columns(env);
 	{ const ip = url.pathname.match(/^\/i\/([a-f0-9]{24})(?:\/(app|manifest\.webmanifest|icon\.png|sw\.js|tools|tool))?\/?$/); if (ip) return installServe(req, env, ip[1], ip[2] || "", m); }
+	if (p.startsWith("/ig/m/") && m === "GET") return igServe(env, p.slice(6).replace(/\.\w+$/, ""));
 	if (p === "/api/pricing" && m === "GET") {
 		const c0 = await config(env);
 		// (the public is shown only what its gateways reach; the demo, with the owner key, everything)
@@ -253,8 +255,8 @@ async function route(req, env, ctx, url) {
 	if ((mx = p.match(/^\/api\/mates\/([a-f0-9]{24})$/)) && m === "DELETE") return mateDrop(env, user, mx[1]);
 	if ((mx = p.match(/^\/api\/mates\/([a-f0-9]{24})\/notes$/)) && m === "POST") return mateNotesSet(req, env, user, mx[1]);
 	if (p === "/api/conns" && m === "POST") return connSave(req, env, user);
-	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|twilio|gmail)$/)) && m === "DELETE") return connDelete(env, user, fd[1]);
-	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|gmail)\/test$/)) && m === "POST") return connTest(env, user, fd[1]);
+	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|twilio|gmail|instagram)$/)) && m === "DELETE") return connDelete(env, user, fd[1]);
+	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|gmail|instagram)\/test$/)) && m === "POST") return connTest(env, user, fd[1]);
 	if ((fd = p.match(/^\/api\/agents\/log\/([a-f0-9]{24})\/(send|discard)$/)) && m === "POST") return agentApprove(req, env, user, fd[1], fd[2]);
 	if ((fd = p.match(/^\/api\/outbox\/([a-f0-9]{24})\/(send|stop|discard)$/)) && m === "POST") return outboxAct(req, env, user, fd[1], fd[2]);
 	if (p === "/api/outbox/stop" && m === "POST") return outboxStopAll(env, user);
@@ -264,6 +266,9 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/post/time" && m === "POST") return postTime(req, env, user);
 	if (p === "/api/post/later" && m === "POST") return postLater(req, env, user);
 	if (p === "/api/post/video" && m === "POST") return postVideo(req, env, user);
+	if (p === "/api/ig/media" && m === "POST") return igQueue(req, env, user);
+	if (p === "/api/ig/media" && m === "GET") return igList(env, user);
+	if (p.startsWith("/api/ig/media/") && m === "DELETE") return igDrop(env, user, p.slice(14));
 	if ((fd = p.match(/^\/api\/post\/video\/x\/(start|part|finish)$/)) && m === "POST") return postVideoX(req, env, user, fd[1]);
 	if (p === "/api/mcp" && m === "GET") return mcpList(env, user);
 	if (p === "/api/mcp/registry" && m === "GET") return mcpRegistry(req);
@@ -815,6 +820,8 @@ function columns(env) {
 		// (every text a desk sent from the business's number: for its daily limits and so nobody gets the same offer twice)
 		// (the craft memory: how the best make each kind of thing, and the lessons real feedback taught; written by the owner)
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS craft (k TEXT PRIMARY KEY, brief TEXT, lessons TEXT, updated_at INTEGER)").run();
+		await env.DB.prepare("CREATE TABLE IF NOT EXISTS ig_media (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, parts INTEGER NOT NULL, note TEXT, why TEXT, created_at INTEGER NOT NULL, sent_at INTEGER NOT NULL DEFAULT 0, sending_at INTEGER NOT NULL DEFAULT 0)").run();
+		await env.DB.prepare("CREATE TABLE IF NOT EXISTS ig_wait (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_id TEXT, created_at INTEGER NOT NULL)").run();
 		// (starters: the best build so far of each kind of thing, a person's own and the shared one)
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS starters (k TEXT NOT NULL, owner TEXT NOT NULL, files TEXT NOT NULL, score REAL NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 1, request TEXT, updated_at INTEGER, PRIMARY KEY (k, owner))").run();
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS texts (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, user_id TEXT NOT NULL, num TEXT NOT NULL, kind TEXT NOT NULL, slot TEXT, created_at INTEGER NOT NULL)").run();
@@ -3608,7 +3615,7 @@ async function runDueTasks(env, ctx) {
 }
 
 // ------------------------------------------------------------------ connected accounts
-const CONN_KINDS = ["telegram", "discord", "bluesky", "x"], CONN_ALL = [...CONN_KINDS, "twilio", "gmail"];
+const CONN_KINDS = ["telegram", "discord", "bluesky", "x", "instagram"], CONN_ALL = [...CONN_KINDS, "twilio", "gmail"];
 // their Gmail, through the script they put in their own Google account (it answers only to its key)
 async function gmailCall(c, b) {
 	let j = null;
@@ -3705,6 +3712,13 @@ async function bskySignIn(c) {
 // what a person types to connect one → what's kept (secret, checked) and what's shown (not secret)
 async function connCheck(kind, b) {
 	const v = (k) => String(b[k] || "").trim();
+	if (kind === "instagram") {
+		const token = v("token");
+		if (!/^[\w.|-]{40,}$/.test(token)) throw fail(400, "That doesn't look like an Instagram token: it's the long one your Meta app makes for your account (Instagram → API setup with Instagram login → Generate token).");
+		const me = await igFetch(token, "GET", "me", { fields: "user_id,username" });
+		if (!me.user_id) throw fail(400, "Instagram didn't say whose token that is.");
+		return { secret: { token, uid: String(me.user_id), at: now() }, name: "@" + me.username, meta: { username: me.username } };
+	}
 	if (kind === "telegram") {
 		const token = v("token");
 		if (!/^\d{5,}:[\w-]{20,}$/.test(token)) throw fail(400, "That doesn't look like a bot token: it's what @BotFather gave you, like 123456789:AA…");
@@ -4096,6 +4110,7 @@ async function connPost(env, userId, kind, text, reply) {
 		if (!j.uri) throw fail(400, "Bluesky said: " + (j.message || r.status));
 		return { url: "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop(), undo: { uri: j.uri } };
 	}
+	if (kind === "instagram") return igPost(env, row, c, t, userId);
 	if (kind === "x") { const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text: fitPost(t, 280, 23), ...(reply && reply.id ? { reply: { in_reply_to_tweet_id: String(reply.id) } } : {}) }); return { url: "https://x.com/i/web/status/" + (j.data && j.data.id), undo: j.data && j.data.id ? { mid: j.data.id } : null }; }
 	throw fail(400, "Unknown account.");
 }
@@ -4145,6 +4160,7 @@ async function connUndo(env, userId, kind, u) {
 		if (!r.ok) { const j = await r.json().catch(() => ({})); throw fail(400, "Bluesky said: " + (j.message || r.status)); }
 		return;
 	}
+	if (kind === "instagram") throw fail(400, "Instagram doesn't let apps take a post back: delete it in the Instagram app.");
 	if (kind === "x") { await xFetch(c, "DELETE", "https://api.x.com/2/tweets/" + encodeURIComponent(u.mid)); return; }
 	throw fail(400, "That can't be taken back from here.");
 }
@@ -4181,6 +4197,7 @@ async function connDelete(env, user, kind) {
 	return json({ ok: true });
 }
 async function connTest(env, user, kind) {
+	if (kind === "instagram") { const { row, c } = await connOfUser(env, user, kind), me = await igFetch(await igToken(env, row, c), "GET", "me", { fields: "username" }); return json({ ok: true, url: "https://www.instagram.com/" + encodeURIComponent(me.username || "") + "/" }); }
 	if (kind === "gmail") { const { meta } = await gmailOf(env, user.id); await emailSend(env, user.id, { to: meta.email, subject: "Celestin Together is connected", body: "Your agents can read and send email from this Gmail now. You choose, for each agent, whether it sends by itself or asks you first.\n\n— Celestin Together" }); return json({ ok: true, url: null }); }
 	const r = await connPost(env, user.id, kind, kind === "x" || kind === "bluesky" ? "Connected to Celestin Together: my AI team can post here now. ✨" : "✅ Connected to Celestin Together. Your agents and jobs can send things here now.");
 	return json({ ok: true, url: r.url || null });
@@ -4828,6 +4845,8 @@ async function runAgent(env, ctx, a, manual) {
 	try { act = JSON.parse(a.act || "{}") || {}; } catch {}
 	// (where it posts: the places it was given that are connected now, so "everywhere" grows as accounts are connected)
 	const have = new Set((((await env.DB.prepare("SELECT kind FROM conns WHERE user_id = ?").bind(a.user_id).all().catch(() => ({ results: [] }))).results) || []).map((r) => r.kind));
+	// (Instagram only with a picture or video from its queue)
+	if (have.has("instagram") && !(await igNext(env, a.user_id))) have.delete("instagram");
 	const posts = (act.posts || []).filter((k) => CONN_KINDS.includes(k) && have.has(k)), send = (act.send || []).filter((k) => k === "telegram" || k === "discord"), mail = act.email === "auto" || act.email === "ask" ? act.email : "";
 	// (their Google, through the script in their own account, version 3: a Google Sheet it keeps for them, Google Docs it
 	// writes, and what's coming up in their calendar. "Do every job": the office ones live in Sheets, Docs and a calendar)
@@ -5912,7 +5931,7 @@ async function outboxAct(req, env, user, oid, what) {
 // A post the person asked for in a chat and approved there, word for word: their OK is the send, as "Send now" is (no
 // wait, no second AI), but never with a password, a key, a card or an ID number in it, and never cut short: too long for
 // the place is sent back to be rewritten. Kept in the outbox like everything that goes out
-const POST_TO = { x: 280, bluesky: 300, telegram: 4000, discord: 1900 };
+const POST_TO = { x: 280, bluesky: 300, telegram: 4000, discord: 1900, instagram: 2200 };
 // a post fitted to its place without losing its point (Dec 13: a long one was cut at 300 mid-word, its link with it):
 // whole sentences, else whole words and an ellipsis, and every link kept whole at the end; `url` counts a link as that
 // many characters (X's t.co links), else as its own length
@@ -5944,8 +5963,132 @@ async function postNow(req, env, user) {
 	return json({ ok: true, url: typeof done === "string" ? done : null, id: oid });
 }
 // ---- a video, posted: passed through to the platform as it arrives, never kept on this server
-const VIDEO_MAX = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6 }, VIDEO_TEXT = { x: 280, bluesky: 300, telegram: 1024, discord: 1900 };
-const PLAT = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord" };
+const VIDEO_MAX = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6, instagram: 100e6 }, VIDEO_TEXT = { x: 280, bluesky: 300, telegram: 1024, discord: 1900, instagram: 2200 };
+const PLAT = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram" };
+// ---- Instagram: their own Professional account, through the official Instagram API with a token from their own Meta
+// app. Instagram only takes a post with a picture or a video, so what the team posts there by itself comes from its
+// queue: pictures and videos the owner put in (in Workers KV, in pieces of 20 MB, deleted once posted), each going out
+// with the words the team wrote for it. A video posted now goes straight through to Instagram, never kept.
+const IG = "https://graph.instagram.com/v23.0/", IG_PART = 20e6;
+async function igFetch(token, method, path, params) {
+	const u = new URL(/^https:/.test(path) ? path : IG + path), q = new URLSearchParams(), post = method === "POST";
+	for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+	q.set("access_token", token);
+	if (!post) u.search = q.toString();
+	const r = await fetch(u.href, { method, ...(post ? { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: q.toString() } : {}), signal: AbortSignal.timeout(30000) });
+	const j = await r.json().catch(() => ({}));
+	if (!r.ok || j.error) throw fail(400, "Instagram said: " + ((j.error && (j.error.error_user_msg || j.error.message)) || r.status));
+	return j;
+}
+// (a token lasts 60 days; once it's a week old it's made new for another 60, so it never runs out while it's used)
+async function igToken(env, row, c) {
+	if (now() - (Number(c.at) || 0) < 7 * 864e5) return c.token;
+	try {
+		const j = await igFetch(c.token, "GET", "https://graph.instagram.com/refresh_access_token", { grant_type: "ig_refresh_token" });
+		if (j.access_token) { c.token = j.access_token; c.at = now(); await env.DB.prepare("UPDATE conns SET secret = ? WHERE user_id = ? AND kind = 'instagram'").bind(await seal(env, c), row.user_id).run(); }
+	} catch {}
+	return c.token;
+}
+const igNext = (env, uid) => env.DB.prepare("SELECT * FROM ig_media WHERE user_id = ? AND sent_at = 0 ORDER BY created_at LIMIT 1").bind(uid).first().catch(() => null);
+const igKey = (mid, n) => "ig/" + mid + "/" + n;
+async function igForget(env, m) { if (env.MEDIA) for (let n = 0; n < (Number(m.parts) || 0); n++) await env.MEDIA.delete(igKey(m.id, n)).catch(() => {}); }
+// into the queue: the file in pieces of 20 MB as it arrives, each streamed straight on
+async function igQueue(req, env, user) {
+	if (!env.MEDIA) throw fail(503, "Instagram's queue isn't set up on this server.");
+	if (!(await env.DB.prepare("SELECT 1 AS x FROM conns WHERE user_id = ? AND kind = 'instagram'").bind(user.id).first())) throw fail(400, "Connect Instagram first.");
+	const type = String(req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase(), len = Number(req.headers.get("content-length") || 0), pic = type === "image/jpeg";
+	if (!/^(image\/jpeg|video\/mp4|video\/quicktime)$/.test(type)) throw fail(400, "Instagram takes JPEG pictures and MP4 or MOV videos.");
+	if (!len || !req.body) throw fail(400, "Send the picture or video.");
+	if (len > (pic ? 8e6 : VIDEO_MAX.instagram)) throw fail(413, "It's " + mbOf(len) + " and " + (pic ? "Instagram takes pictures up to 8 MB" : "videos go in up to " + mbOf(VIDEO_MAX.instagram)) + ".");
+	let note = "";
+	try { note = String(JSON.parse(decodeURIComponent(req.headers.get("x-post") || "")).note || "").trim().slice(0, 500); } catch {}
+	const mid = id(), reader = req.body.getReader(), parts = Math.ceil(len / IG_PART);
+	let left = null;
+	try {
+		for (let n = 0; n < parts; n++) {
+			const size = Math.min(IG_PART, len - n * IG_PART);
+			let got = 0;
+			const piece = new ReadableStream({ async pull(ctl) {
+				let ch = left;
+				left = null;
+				if (!ch) { const r = await reader.read(); if (r.done) { ctl.error(new Error("the upload stopped early")); return; } ch = r.value; }
+				if (ch.byteLength > size - got) { left = ch.slice(size - got); ch = ch.subarray(0, size - got); }
+				got += ch.byteLength;
+				ctl.enqueue(ch);
+				if (got >= size) ctl.close();
+			} });
+			await env.MEDIA.put(igKey(mid, n), piece);
+		}
+	} catch (e) { await igForget(env, { id: mid, parts }); throw fail(400, "It didn't all arrive: " + (e.message || e)); }
+	const t = now();
+	await env.DB.prepare("INSERT INTO ig_media (id, user_id, type, size, parts, note, why, created_at, sent_at, sending_at) VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, 0)").bind(mid, user.id, type, len, parts, note, t).run();
+	return json({ item: { id: mid, type, size: len, note, created_at: t, sent_at: 0 } });
+}
+async function igList(env, user) {
+	const r = await env.DB.prepare("SELECT id, type, size, note, why, created_at, sent_at FROM ig_media WHERE user_id = ? ORDER BY created_at").bind(user.id).all();
+	return json({ items: r.results || [] });
+}
+async function igDrop(env, user, mid) {
+	const m = await env.DB.prepare("SELECT * FROM ig_media WHERE id = ? AND user_id = ?").bind(mid, user.id).first();
+	if (!m) throw fail(404, "That isn't in the queue.");
+	await igForget(env, m);
+	await env.DB.prepare("DELETE FROM ig_media WHERE id = ?").bind(mid).run();
+	return json({ ok: true });
+}
+// the file, for Instagram's own servers to fetch while it's being posted, and only then (its id is the secret)
+async function igServe(env, mid) {
+	const m = mid && env.MEDIA ? await env.DB.prepare("SELECT * FROM ig_media WHERE id = ?").bind(mid).first() : null;
+	if (!m || !(m.sending_at > now() - 864e5)) return new Response("Not here.", { status: 404 });
+	const { readable, writable } = typeof FixedLengthStream === "function" ? new FixedLengthStream(m.size) : new TransformStream();
+	(async () => {
+		for (let n = 0; n < m.parts; n++) { const s = await env.MEDIA.get(igKey(m.id, n), "stream"); if (!s) throw new Error("a piece is missing"); await s.pipeTo(writable, { preventClose: true }); }
+		await writable.close();
+	})().catch((e) => writable.abort(e).catch(() => {}));
+	return new Response(readable, { headers: { "Content-Type": m.type, "Content-Length": String(m.size), "Cache-Control": "no-store" } });
+}
+// a post from the team: the next picture or video in the queue, with the words written for it
+async function igPost(env, row, c, text, uid) {
+	const m = await igNext(env, uid);
+	if (!m) throw fail(400, "Instagram only posts with a picture or a video: put some in its queue (Accounts → Instagram) and your team posts each one with its own words.");
+	const token = await igToken(env, row, c), video = /^video\//.test(m.type), url = workerUrl(env) + "/ig/m/" + m.id + (video ? ".mp4" : ".jpg");
+	await env.DB.prepare("UPDATE ig_media SET sending_at = ? WHERE id = ?").bind(now(), m.id).run();
+	const cont = await igFetch(token, "POST", c.uid + "/media", video ? { media_type: "REELS", video_url: url, caption: fitPost(text, 2200), share_to_feed: "true" } : { image_url: url, caption: fitPost(text, 2200) });
+	return igFinish(env, uid, token, c.uid, cont.id, m, video ? 5 : 3);
+}
+// published once Instagram has it ready; still getting ready: each look, every 10 minutes, publishes it once it's done
+async function igFinish(env, uid, token, igUid, cid, m, tries) {
+	for (let i = 0; i < tries; i++) {
+		if (i) await new Promise((r) => setTimeout(r, 4000));
+		const s = await igFetch(token, "GET", cid, { fields: "status_code,status" });
+		if (s.status_code === "FINISHED") {
+			const p = await igFetch(token, "POST", igUid + "/media_publish", { creation_id: cid });
+			const l = await igFetch(token, "GET", p.id, { fields: "permalink" }).catch(() => ({}));
+			await env.DB.prepare("DELETE FROM ig_wait WHERE id = ?").bind(cid).run();
+			if (m) { await igForget(env, m); await env.DB.prepare("DELETE FROM ig_media WHERE id = ?").bind(m.id).run(); }
+			return { url: l.permalink || "" };
+		}
+		if (s.status_code === "ERROR" || s.status_code === "EXPIRED") {
+			await env.DB.prepare("DELETE FROM ig_wait WHERE id = ?").bind(cid).run();
+			const why = "Instagram couldn't take " + (m && /^image/.test(m.type) ? "the picture" : "the video") + ": " + (s.status || s.status_code);
+			if (m) await env.DB.prepare("UPDATE ig_media SET sent_at = -1, why = ? WHERE id = ?").bind(why.slice(0, 300), m.id).run();
+			throw fail(400, why);
+		}
+	}
+	await env.DB.prepare("INSERT OR IGNORE INTO ig_wait (id, user_id, media_id, created_at) VALUES (?, ?, ?, ?)").bind(cid, uid, m ? m.id : "", now()).run();
+	return { url: "", later: true };
+}
+async function igWaits(env) {
+	const rows = ((await env.DB.prepare("SELECT * FROM ig_wait ORDER BY created_at LIMIT 5").all().catch(() => ({ results: [] }))).results) || [];
+	for (const w of rows) {
+		try {
+			if (w.created_at < now() - 23 * 36e5) throw new Error("Instagram took too long");
+			const row = await env.DB.prepare("SELECT * FROM conns WHERE user_id = ? AND kind = 'instagram'").bind(w.user_id).first();
+			if (!row) throw new Error("not connected");
+			const c = await unseal(env, row.secret), m = w.media_id ? await env.DB.prepare("SELECT * FROM ig_media WHERE id = ?").bind(w.media_id).first() : null;
+			await igFinish(env, w.user_id, await igToken(env, row, c), c.uid, w.id, m, 1);
+		} catch { await env.DB.prepare("DELETE FROM ig_wait WHERE id = ?").bind(w.id).run().catch(() => {}); }
+	}
+}
 const mbOf = (b) => Math.round(b / 1e6) + " MB";
 // (multipart around a file: the fields, the file's own header, and the end)
 const mpHead = (B, fields, field, file, type) => enc.encode(fields.map(([k, v]) => "--" + B + '\r\nContent-Disposition: form-data; name="' + k + '"\r\n\r\n' + v + "\r\n").join("") + "--" + B + '\r\nContent-Disposition: form-data; name="' + field + '"; filename="' + file + '"\r\nContent-Type: ' + type + "\r\n\r\n");
@@ -5974,15 +6117,15 @@ async function connOfUser(env, user, to) {
 	if (!row) throw fail(404, "No " + PLAT[to] + " account is connected.");
 	return { row, c: await unseal(env, row.secret) };
 }
-async function videoSent(env, user, to, text, name, url, undo) {
+async function videoSent(env, user, to, text, name, url, undo, extra) {
 	const t = now(), oid = id();
 	await env.DB.prepare("INSERT INTO outbox (id, user_id, kind, to_key, payload, src, why, send_at, status, created_at) VALUES (?, ?, 'post', ?, ?, ?, '', ?, 'sent', ?)").bind(oid, user.id, "post:" + to, JSON.stringify({ to, text, video: name, url: url ? String(url).slice(0, 400) : "", undo: undo || null }), JSON.stringify({ type: "chat" }), t, t).run();
-	return json({ ok: true, url: url || null, id: oid });
+	return json({ ok: true, url: url || null, id: oid, ...(extra || {}) });
 }
 // Telegram, Discord and Bluesky: the whole video in one request (X: piece by piece, below)
 async function postVideo(req, env, user) {
 	const to = new URL(req.url).searchParams.get("to") || "";
-	if (!VIDEO_MAX[to] || to === "x") throw fail(400, "Post a video where? Telegram, Discord or Bluesky here.");
+	if (!VIDEO_MAX[to] || to === "x") throw fail(400, "Post a video where? Telegram, Discord, Bluesky or Instagram here.");
 	let meta = {};
 	try { meta = JSON.parse(decodeURIComponent(req.headers.get("x-post") || "")); } catch {}
 	const text = String(meta.text || "").trim(), name = String(meta.name || "video.mp4").replace(/[^\w.-]+/g, "-").slice(0, 60) || "video.mp4", len = Number(req.headers.get("content-length") || 0);
@@ -5990,6 +6133,18 @@ async function postVideo(req, env, user) {
 	if (len > VIDEO_MAX[to]) throw fail(413, "The video is " + mbOf(len) + " and " + PLAT[to] + " takes " + mbOf(VIDEO_MAX[to]) + " at most.");
 	videoText(to, text);
 	const { row, c } = await connOfUser(env, user, to), B = "celestin" + id();
+	// (Instagram: a Reel, uploaded straight through as it arrives, then published once Instagram has it ready)
+	if (to === "instagram") {
+		const token = await igToken(env, row, c);
+		const cont = await igFetch(token, "POST", c.uid + "/media", { media_type: "REELS", upload_type: "resumable", caption: text, share_to_feed: "true" });
+		const { body, length } = await wrapBody(req, new Uint8Array(0), new Uint8Array(0));
+		const upTo = /^https:\/\/rupload\.facebook\.com\//.test(cont.uri || "") ? cont.uri : "https://rupload.facebook.com/ig-api-upload/v23.0/" + cont.id;
+		const up = await fetch(upTo, { method: "POST", headers: { Authorization: "OAuth " + token, offset: "0", file_size: String(length), "Content-Length": String(length) }, body, signal: AbortSignal.timeout(170000) });
+		const uj = await up.json().catch(() => ({}));
+		if (!up.ok || uj.success === false) throw fail(400, "Instagram didn't take the video: " + ((uj.debug_info && uj.debug_info.message) || uj.message || up.status));
+		const r = await igFinish(env, user.id, token, c.uid, cont.id, null, 15);
+		return videoSent(env, user, to, text, name, r.url, null, r.later ? { later: true } : null);
+	}
 	if (to === "telegram") {
 		const { body, length } = await wrapBody(req, mpHead(B, [["chat_id", c.chat], ["caption", text], ["supports_streaming", "true"]], "video", name, "video/mp4"), mpTail(B));
 		const r = await fetch("https://api.telegram.org/bot" + c.token + "/sendVideo", { method: "POST", headers: { "Content-Type": "multipart/form-data; boundary=" + B, "Content-Length": String(length) }, body, signal: AbortSignal.timeout(170000) });
@@ -6317,8 +6472,9 @@ async function postTime(req, env, user) {
 // a post they approved, going out by itself at the time it's set for (stop it, change it or send it now from Needs you)
 async function postLater(req, env, user) {
 	const b = await body(req), to = String(b.to || "").toLowerCase(), text = String(b.text || "").trim(), at = Math.round(+b.at);
-	if (!CONN_KINDS.includes(to)) throw fail(400, "Only X, Bluesky, Telegram and Discord posts can wait to go out by themselves.");
-	const most = { x: 280, bluesky: 300, telegram: 4000, discord: 1900 }[to];
+	if (!CONN_KINDS.includes(to)) throw fail(400, "Only X, Bluesky, Telegram, Discord and Instagram posts can wait to go out by themselves.");
+	if (to === "instagram" && !(await igNext(env, user.id))) throw fail(400, "Instagram only posts with a picture or a video: put one in its queue first.");
+	const most = POST_TO[to];
 	if (!text || text.length > most) throw fail(400, "It's " + text.length + " characters and that takes " + most + ".");
 	if (!(at > now() + 30e3) || at > now() + 14 * 864e5) throw fail(400, "Pick a time in the next two weeks.");
 	if (!(await env.DB.prepare("SELECT 1 AS x FROM conns WHERE user_id = ? AND kind = ?").bind(user.id, to).first())) throw fail(400, "That account isn't connected.");
@@ -6455,7 +6611,8 @@ async function runJob(env, ctx, j, manual) {
 			const talk = await talkedAbout();
 			const recent = (state.recent || []).slice(-6);
 			const ask = "You run marketing for " + j.name + ". About it, from the owner:\n" + cfg.brief + (cfg.goal ? "\n\nWhat they want from it: " + cfg.goal : "") + "\n\nWrite ONE post for " + plat + " to go out now" + (cfg.topic ? ", about or around " + cfg.topic + (heat >= 1.3 ? " (it's hot in the news right now: " + heat + "x its usual coverage, so join that conversation)" : "") : "") + ". What people are talking about online right now (use one only if it truly fits):\n- " + (talk.join("\n- ") || "(unknown)") + "\n\nRecent posts (don't repeat them):\n- " + (recent.join("\n- ") || "(none)") + (social.did ? "\n\n" + social.did.slice(0, 5000) + "\n\nLearn from how they did: more of what people engaged with, less of what they ignored." : "") + (await jobTaste(env, j, "post")) + "\n\nWrite it like the best accounts on " + plat + " and the most-shared product ads (studied frame by frame): a tiny story about one person and one moment (their need, in their own words; this brand as the turn; the payoff they feel), never a list of features; one idea per post; a hook in the first words, specific and true (nothing the owner didn't give), in the brand's own voice, " + ({ x: "under 270 characters (a link counts as 23), at most one hashtag", bluesky: "under 290 characters with its link, at most one hashtag", threads: "under 480 characters, at most one hashtag" }[plat] || "with a short caption and 3 to 5 fitting hashtags") + ", in " + (cfg.lang || "the language of the audience") + ". " + AI_WRITING + " Reply with ONLY the post.";
-			const draft = (await jobAsk(env, ctx, j, [{ role: "user", content: ask }], 700)).trim().replace(/^"|"$/g, "");
+			const igm = (cfg.platforms || [plat]).includes("instagram") ? await igNext(env, j.user_id) : null;
+			const draft = (await jobAsk(env, ctx, j, [{ role: "user", content: ask + (igm ? "\n\nOn Instagram it goes out with " + (/^video/.test(igm.type) ? "a video" : "a picture") + (igm.note ? " the owner describes as: " + igm.note : "") + ". Write it so it fits that." : "") }], 700)).trim().replace(/^"|"$/g, "");
 			const post = draft ? await jobCritic(env, ctx, j, cfg, draft, plat) : "";
 			if (post) {
 				const why = spike ? cfg.topic + " is spiking in the news right now (" + heat + "x its usual): posting now" : "Now (" + String(local).padStart(2, "0") + ":00 where your audience is) is when most of them are on " + plat + (heat > 1.1 ? ", and " + cfg.topic + " is hotter than usual (" + heat + "x)" : "");
@@ -6464,6 +6621,7 @@ async function runJob(env, ctx, j, manual) {
 				const itemId = id();
 				if (cfg.auto) {
 					const have = new Set(((await env.DB.prepare("SELECT kind FROM conns WHERE user_id = ?").bind(j.user_id).all()).results || []).map((r) => r.kind));
+					if (have.has("instagram") && !(await igNext(env, j.user_id))) have.delete("instagram");
 					for (const p of cfg.platforms || [plat]) { if (!CONN_KINDS.includes(p) || !have.has(p)) continue; out.push({ p, g: await goOut(env, ctx, j.user_id, { tz: cfgTz(cfg), kind: "post", to: p, text: post, facts: [j.name, cfg.brief, cfg.goal, cfg.link, cfg.topic, String(talk || "").slice(0, 4000)].filter(Boolean).join("\n"), intent: "marketing posts for " + j.name + (cfg.goal ? ": " + cfg.goal : ""), models: [cfg.critic], src: { type: "job", id: j.id, name: j.name, item: itemId, why } }) }); }
 				}
 				const going = out.filter((x) => x.g.status === "wait"), held = out.filter((x) => x.g.status === "held");

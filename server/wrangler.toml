@@ -47,3 +47,7 @@ class_name = "Board"
 [[migrations]]
 tag = "board-v1"
 new_sqlite_classes = ["Board"]
+
+[[kv_namespaces]]
+binding = "MEDIA"
+id = "32b273029bef4e978a2232952eca4b29"
