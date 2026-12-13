@@ -255,8 +255,8 @@ async function route(req, env, ctx, url) {
 	if ((mx = p.match(/^\/api\/mates\/([a-f0-9]{24})$/)) && m === "DELETE") return mateDrop(env, user, mx[1]);
 	if ((mx = p.match(/^\/api\/mates\/([a-f0-9]{24})\/notes$/)) && m === "POST") return mateNotesSet(req, env, user, mx[1]);
 	if (p === "/api/conns" && m === "POST") return connSave(req, env, user);
-	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|twilio|gmail|instagram)$/)) && m === "DELETE") return connDelete(env, user, fd[1]);
-	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|gmail|instagram)\/test$/)) && m === "POST") return connTest(env, user, fd[1]);
+	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|twilio|gmail|instagram|threads|facebook|linkedin|mastodon)$/)) && m === "DELETE") return connDelete(env, user, fd[1]);
+	if ((fd = p.match(/^\/api\/conns\/(telegram|discord|bluesky|x|gmail|instagram|threads|facebook|linkedin|mastodon)\/test$/)) && m === "POST") return connTest(env, user, fd[1]);
 	if ((fd = p.match(/^\/api\/agents\/log\/([a-f0-9]{24})\/(send|discard)$/)) && m === "POST") return agentApprove(req, env, user, fd[1], fd[2]);
 	if ((fd = p.match(/^\/api\/outbox\/([a-f0-9]{24})\/(send|stop|discard)$/)) && m === "POST") return outboxAct(req, env, user, fd[1], fd[2]);
 	if (p === "/api/outbox/stop" && m === "POST") return outboxStopAll(env, user);
@@ -3615,7 +3615,7 @@ async function runDueTasks(env, ctx) {
 }
 
 // ------------------------------------------------------------------ connected accounts
-const CONN_KINDS = ["telegram", "discord", "bluesky", "x", "instagram"], CONN_ALL = [...CONN_KINDS, "twilio", "gmail"];
+const CONN_KINDS = ["telegram", "discord", "bluesky", "x", "instagram", "threads", "facebook", "linkedin", "mastodon"], CONN_ALL = [...CONN_KINDS, "twilio", "gmail"];
 // their Gmail, through the script they put in their own Google account (it answers only to its key)
 async function gmailCall(c, b) {
 	let j = null;
@@ -3712,6 +3712,39 @@ async function bskySignIn(c) {
 // what a person types to connect one → what's kept (secret, checked) and what's shown (not secret)
 async function connCheck(kind, b) {
 	const v = (k) => String(b[k] || "").trim();
+	if (kind === "threads") {
+		const token = v("token");
+		if (!/^[\w.|-]{40,}$/.test(token)) throw fail(400, "That doesn't look like a Threads token: it's the long one your Meta app's User Token Generator makes.");
+		const { j: me } = await socFetch(TH + "me?" + qs({ fields: "id,username", access_token: token }), {}, "Threads");
+		return { secret: { token, uid: String(me.id), at: now() }, name: "@" + me.username, meta: { username: me.username } };
+	}
+	if (kind === "facebook") {
+		const token = v("token"), want = v("page").toLowerCase();
+		if (!/^[\w.|-]{40,}$/.test(token)) throw fail(400, "That doesn't look like a Facebook token: it's the long one the Graph API Explorer makes, extended in the Access Token Tool.");
+		// (their own token: its Pages, each with a Page token that never runs out; a Page's own token: that Page)
+		const acc = await socFetch(FB + "me/accounts?" + qs({ fields: "id,name,access_token", limit: 100, access_token: token }), {}, "Facebook").then((x) => x.j.data || []).catch(() => null);
+		let pages = (acc || []).filter((p) => p.access_token);
+		if (!acc) { const { j: me } = await socFetch(FB + "me?" + qs({ fields: "id,name,category", access_token: token }), {}, "Facebook"); if (me.category) pages = [{ id: me.id, name: me.name, access_token: token }]; }
+		const pg = want ? pages.find((p) => p.name.toLowerCase() === want || p.id === want) || pages.find((p) => p.name.toLowerCase().includes(want)) : pages[0];
+		if (!pg) throw fail(400, pages.length ? "None of your Pages is called that. Yours: " + pages.map((p) => p.name).join(", ") : "That token can't post to a Page: give it pages_show_list, pages_read_engagement and pages_manage_posts, and pick your Page when Facebook asks.");
+		return { secret: { token: pg.access_token, page: pg.id }, name: pg.name, meta: { page: pg.id } };
+	}
+	if (kind === "linkedin") {
+		const token = v("token");
+		if (!/^[\w.-]{40,}$/.test(token)) throw fail(400, "That doesn't look like a LinkedIn token: it's the long one OAuth Token Tools makes in your LinkedIn app.");
+		const { j: me } = await socFetch("https://api.linkedin.com/v2/userinfo", { headers: { Authorization: "Bearer " + token } }, "LinkedIn");
+		if (!me.sub) throw fail(400, "LinkedIn didn't say whose token that is: make it with openid and profile ticked too.");
+		return { secret: { token, urn: "urn:li:person:" + me.sub, at: now() }, name: me.name || "Your LinkedIn", meta: { name: me.name || "" } };
+	}
+	if (kind === "mastodon") {
+		let base = null;
+		try { base = new URL(/^https?:\/\//i.test(v("server")) ? v("server") : "https://" + v("server")); } catch {}
+		if (!base || base.protocol !== "https:" || !/\.[a-z]{2,}$/i.test(base.hostname) || /^(localhost|\d+\.\d+\.\d+\.\d+)$/i.test(base.hostname)) throw fail(400, "Which server is your Mastodon account on? Like mastodon.social");
+		const token = v("token");
+		if (!/^[\w-]{20,}$/.test(token)) throw fail(400, "That doesn't look like a Mastodon access token: it's under Preferences → Development → your application.");
+		const { j: me } = await socFetch(base.origin + "/api/v1/accounts/verify_credentials", { headers: { Authorization: "Bearer " + token } }, "Mastodon");
+		return { secret: { token, base: base.origin }, name: "@" + me.acct + (String(me.acct).includes("@") ? "" : "@" + base.hostname), meta: { url: me.url || "" } };
+	}
 	if (kind === "instagram") {
 		const token = v("token");
 		if (!/^[\w.|-]{40,}$/.test(token)) throw fail(400, "That doesn't look like an Instagram token: it's the long one your Meta app makes for your account (Instagram → API setup with Instagram login → Generate token).");
@@ -4111,6 +4144,21 @@ async function connPost(env, userId, kind, text, reply) {
 		return { url: "https://bsky.app/profile/" + (ses.handle || c.handle) + "/post/" + j.uri.split("/").pop(), undo: { uri: j.uri } };
 	}
 	if (kind === "instagram") return igPost(env, row, c, t, userId);
+	if (kind === "threads") return thPost(env, row, c, t, reply);
+	if (kind === "facebook") {
+		const { j } = await socFetch(FB + c.page + "/feed", { method: "POST", headers: FORM, body: qs({ message: fitPost(t, 5000), access_token: c.token }) }, "Facebook");
+		const l = await socFetch(FB + j.id + "?" + qs({ fields: "permalink_url", access_token: c.token }), {}, "Facebook").then((x) => x.j).catch(() => ({}));
+		return { url: l.permalink_url || "https://www.facebook.com/" + j.id, undo: { mid: j.id } };
+	}
+	if (kind === "linkedin") {
+		const r = await liCall(c, "POST", "posts", { author: c.urn, commentary: liText(fitPost(t, 2800)), visibility: "PUBLIC", distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] }, lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false });
+		const urn = r.headers.get("x-restli-id") || r.headers.get("x-linkedin-id") || "";
+		return { url: urn ? "https://www.linkedin.com/feed/update/" + urn + "/" : "", undo: urn ? { mid: urn } : null };
+	}
+	if (kind === "mastodon") {
+		const { j } = await socFetch(c.base + "/api/v1/statuses", { method: "POST", headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json", "Idempotency-Key": id() }, body: JSON.stringify({ status: fitPost(t, 500), visibility: "public", ...(reply && reply.id ? { in_reply_to_id: String(reply.id) } : {}) }) }, "Mastodon");
+		return { url: j.url || "", undo: { mid: j.id } };
+	}
 	if (kind === "x") { const j = await xFetch(c, "POST", "https://api.x.com/2/tweets", { text: fitPost(t, 280, 23), ...(reply && reply.id ? { reply: { in_reply_to_tweet_id: String(reply.id) } } : {}) }); return { url: "https://x.com/i/web/status/" + (j.data && j.data.id), undo: j.data && j.data.id ? { mid: j.data.id } : null }; }
 	throw fail(400, "Unknown account.");
 }
@@ -4161,6 +4209,10 @@ async function connUndo(env, userId, kind, u) {
 		return;
 	}
 	if (kind === "instagram") throw fail(400, "Instagram doesn't let apps take a post back: delete it in the Instagram app.");
+	if (kind === "threads") { await socFetch(TH + encodeURIComponent(u.mid) + "?" + qs({ access_token: c.token }), { method: "DELETE" }, "Threads"); return; }
+	if (kind === "facebook") { await socFetch(FB + encodeURIComponent(u.mid) + "?" + qs({ access_token: c.token }), { method: "DELETE" }, "Facebook"); return; }
+	if (kind === "linkedin") { await liCall(c, "DELETE", "posts/" + encodeURIComponent(u.mid)); return; }
+	if (kind === "mastodon") { await socFetch(c.base + "/api/v1/statuses/" + encodeURIComponent(u.mid), { method: "DELETE", headers: { Authorization: "Bearer " + c.token } }, "Mastodon"); return; }
 	if (kind === "x") { await xFetch(c, "DELETE", "https://api.x.com/2/tweets/" + encodeURIComponent(u.mid)); return; }
 	throw fail(400, "That can't be taken back from here.");
 }
@@ -4197,6 +4249,7 @@ async function connDelete(env, user, kind) {
 	return json({ ok: true });
 }
 async function connTest(env, user, kind) {
+	if (SOC_KINDS.includes(kind)) { const { row, c } = await connOfUser(env, user, kind); return json({ ok: true, url: await socCheck(env, row, kind, c) }); }
 	if (kind === "instagram") { const { row, c } = await connOfUser(env, user, kind), me = await igFetch(await igToken(env, row, c), "GET", "me", { fields: "username" }); return json({ ok: true, url: "https://www.instagram.com/" + encodeURIComponent(me.username || "") + "/" }); }
 	if (kind === "gmail") { const { meta } = await gmailOf(env, user.id); await emailSend(env, user.id, { to: meta.email, subject: "Celestin Together is connected", body: "Your agents can read and send email from this Gmail now. You choose, for each agent, whether it sends by itself or asks you first.\n\n— Celestin Together" }); return json({ ok: true, url: null }); }
 	const r = await connPost(env, user.id, kind, kind === "x" || kind === "bluesky" ? "Connected to Celestin Together: my AI team can post here now. ✨" : "✅ Connected to Celestin Together. Your agents and jobs can send things here now.");
@@ -5931,7 +5984,7 @@ async function outboxAct(req, env, user, oid, what) {
 // A post the person asked for in a chat and approved there, word for word: their OK is the send, as "Send now" is (no
 // wait, no second AI), but never with a password, a key, a card or an ID number in it, and never cut short: too long for
 // the place is sent back to be rewritten. Kept in the outbox like everything that goes out
-const POST_TO = { x: 280, bluesky: 300, telegram: 4000, discord: 1900, instagram: 2200 };
+const POST_TO = { x: 280, bluesky: 300, telegram: 4000, discord: 1900, instagram: 2200, threads: 500, facebook: 5000, linkedin: 2800, mastodon: 500 };
 // a post fitted to its place without losing its point (Dec 13: a long one was cut at 300 mid-word, its link with it):
 // whole sentences, else whole words and an ellipsis, and every link kept whole at the end; `url` counts a link as that
 // many characters (X's t.co links), else as its own length
@@ -5964,7 +6017,63 @@ async function postNow(req, env, user) {
 }
 // ---- a video, posted: passed through to the platform as it arrives, never kept on this server
 const VIDEO_MAX = { telegram: 50e6, discord: 10e6, bluesky: 100e6, x: 512e6, instagram: 100e6 }, VIDEO_TEXT = { x: 280, bluesky: 300, telegram: 1024, discord: 1900, instagram: 2200 };
-const PLAT = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram" };
+const PLAT = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn", mastodon: "Mastodon" };
+// ---- Threads, Facebook Pages, LinkedIn and Mastodon: each through its own official API, with a token they make once
+const TH = "https://graph.threads.net/v1.0/", FB = "https://graph.facebook.com/v23.0/", FORM = { "Content-Type": "application/x-www-form-urlencoded" }, SOC_KINDS = ["threads", "facebook", "linkedin", "mastodon"];
+const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])).toString();
+async function socFetch(url, init, who) {
+	const r = await fetch(url, { ...init, signal: AbortSignal.timeout(30000) });
+	let j = {};
+	try { j = JSON.parse(await r.text()) || {}; } catch {}
+	if (!r.ok || (j.error && typeof j.error === "object")) throw fail(400, who + " said: " + ((j.error && (j.error.error_user_msg || j.error.message)) || j.message || j.error_description || (typeof j.error === "string" ? j.error : "") || r.status));
+	return { j, r };
+}
+// (a Threads token lasts 60 days; once it's a week old it's made new for another 60)
+async function thToken(env, row, c) {
+	if (now() - (Number(c.at) || 0) < 7 * 864e5) return c.token;
+	try {
+		const { j } = await socFetch("https://graph.threads.net/refresh_access_token?" + qs({ grant_type: "th_refresh_token", access_token: c.token }), {}, "Threads");
+		if (j.access_token) { c.token = j.access_token; c.at = now(); await env.DB.prepare("UPDATE conns SET secret = ? WHERE user_id = ? AND kind = 'threads'").bind(await seal(env, c), row.user_id).run(); }
+	} catch {}
+	return c.token;
+}
+async function thPost(env, row, c, text, reply) {
+	const token = await thToken(env, row, c);
+	const { j: cont } = await socFetch(TH + c.uid + "/threads", { method: "POST", headers: FORM, body: qs({ media_type: "TEXT", text: fitPost(text, 500), reply_to_id: reply && reply.id ? String(reply.id) : "", access_token: token }) }, "Threads");
+	for (let i = 0; i < 5; i++) {
+		const { j: s } = await socFetch(TH + cont.id + "?" + qs({ fields: "status,error_message", access_token: token }), {}, "Threads");
+		if (s.status === "ERROR") throw fail(400, "Threads couldn't take it: " + (s.error_message || "an error"));
+		if (!s.status || s.status === "FINISHED") break;
+		await new Promise((r) => setTimeout(r, 2000));
+	}
+	const { j: pub } = await socFetch(TH + c.uid + "/threads_publish", { method: "POST", headers: FORM, body: qs({ creation_id: cont.id, access_token: token }) }, "Threads");
+	const l = await socFetch(TH + pub.id + "?" + qs({ fields: "permalink", access_token: token }), {}, "Threads").then((x) => x.j).catch(() => ({}));
+	return { url: l.permalink || "", undo: { mid: pub.id } };
+}
+// LinkedIn: its versioned API (a version from a couple of months back, older ones tried if it's been retired); its
+// "little text" needs its special characters escaped, and a #word becomes a real hashtag
+const liVer = (back) => { const d = new Date(now() - back * 30 * 864e5); return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, "0"); };
+const liText = (t) => String(t).replace(/[\\|{}@[\]()<>#*_~]/g, "\\$&").replace(/\\#(\w+)/g, "{hashtag|\\#|$1}");
+async function liCall(c, method, path, body) {
+	let last = "", st = 0;
+	for (const back of [2, 5, 9]) {
+		const r = await fetch("https://api.linkedin.com/rest/" + path, { method, headers: { Authorization: "Bearer " + c.token, "LinkedIn-Version": liVer(back), "X-Restli-Protocol-Version": "2.0.0", ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) });
+		if (r.ok) return r;
+		const j = await r.json().catch(() => ({}));
+		last = j.message || String(r.status);
+		st = r.status;
+		if (!(st === 426 || (st === 400 && /version/i.test(last)))) break;
+	}
+	throw fail(400, "LinkedIn said: " + last + (st === 401 ? " (a LinkedIn token lasts 60 days: make a new one in OAuth Token Tools and connect LinkedIn again)" : ""));
+}
+// "Check it": the account answers, and where it is (nothing is posted)
+async function socCheck(env, row, kind, c) {
+	if (kind === "threads") { const { j } = await socFetch(TH + "me?" + qs({ fields: "username", access_token: await thToken(env, row, c) }), {}, "Threads"); return "https://www.threads.net/@" + encodeURIComponent(j.username || ""); }
+	if (kind === "facebook") { const { j } = await socFetch(FB + c.page + "?" + qs({ fields: "link", access_token: c.token }), {}, "Facebook"); return j.link || "https://www.facebook.com/" + c.page; }
+	if (kind === "linkedin") { await socFetch("https://api.linkedin.com/v2/userinfo", { headers: { Authorization: "Bearer " + c.token } }, "LinkedIn"); return "https://www.linkedin.com/in/me/"; }
+	const { j } = await socFetch(c.base + "/api/v1/accounts/verify_credentials", { headers: { Authorization: "Bearer " + c.token } }, "Mastodon");
+	return j.url || c.base;
+}
 // ---- Instagram: their own Professional account, through the official Instagram API with a token from their own Meta
 // app. Instagram only takes a post with a picture or a video, so what the team posts there by itself comes from its
 // queue: pictures and videos the owner put in (in Workers KV, in pieces of 20 MB, deleted once posted), each going out
@@ -6310,7 +6419,7 @@ async function deskCustomers(env, userId, botId) {
 	}
 	return [...by.values()];
 }
-const POST_LINK = { bluesky: (t) => "https://bsky.app/intent/compose?text=" + encodeURIComponent(t), telegram: (t) => "https://t.me/share/url?url=%20&text=" + encodeURIComponent(t), discord: () => "https://discord.com/app", x: (t) => "https://x.com/intent/post?text=" + encodeURIComponent(t), threads: (t) => "https://www.threads.net/intent/post?text=" + encodeURIComponent(t), linkedin: () => "https://www.linkedin.com/feed/?shareActive=true", facebook: () => "https://www.facebook.com/", instagram: () => "https://www.instagram.com/", tiktok: () => "https://www.tiktok.com/upload" };
+const POST_LINK = { mastodon: (t) => "https://mastodon.social/share?text=" + encodeURIComponent(t), bluesky: (t) => "https://bsky.app/intent/compose?text=" + encodeURIComponent(t), telegram: (t) => "https://t.me/share/url?url=%20&text=" + encodeURIComponent(t), discord: () => "https://discord.com/app", x: (t) => "https://x.com/intent/post?text=" + encodeURIComponent(t), threads: (t) => "https://www.threads.net/intent/post?text=" + encodeURIComponent(t), linkedin: () => "https://www.linkedin.com/feed/?shareActive=true", facebook: () => "https://www.facebook.com/", instagram: () => "https://www.instagram.com/", tiktok: () => "https://www.tiktok.com/upload" };
 // when people are on each platform, by the hour where the audience is (0 to 1; from the platforms' own published
 // engagement studies, rounded): the hours a post is most likely to be seen
 const ACTIVE = {
@@ -6320,6 +6429,8 @@ const ACTIVE = {
 	linkedin: [.05, .05, .05, .05, .05, .1, .3, .65, .95, 1, .85, .7, .8, .7, .6, .6, .65, .55, .35, .2, .15, .1, .05, .05],
 	facebook: [.15, .1, .05, .05, .05, .1, .25, .45, .6, .7, .75, .8, .85, .8, .7, .65, .65, .7, .8, .9, .95, .8, .55, .3],
 	threads: [.2, .1, .05, .05, .05, .1, .25, .45, .65, .8, .8, .75, .8, .75, .65, .6, .6, .7, .8, .95, 1, .85, .6, .3],
+	// (no published hours for Mastodon: X's, the nearest kind of crowd, until its own posts teach better)
+	mastodon: [.15, .1, .05, .05, .05, .1, .25, .45, .7, .9, .85, .75, .8, .75, .65, .6, .6, .65, .75, .9, 1, .85, .6, .3],
 };
 // (people on Bluesky keep X's hours; Telegram channels are read like Facebook; Discord comes alive in the evening)
 ACTIVE.bluesky = ACTIVE.x; ACTIVE.telegram = ACTIVE.facebook; ACTIVE.discord = ACTIVE.tiktok;
@@ -6459,7 +6570,7 @@ function bestAt(curve, tz, t0 = now()) {
 	}
 	return best;
 }
-const PLAT_LABEL = { x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", youtube: "YouTube" };
+const PLAT_LABEL = { mastodon: "Mastodon", x: "X", bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", youtube: "YouTube" };
 async function postTime(req, env, user) {
 	const b = await body(req), plat = String(b.to || "").toLowerCase() === "youtube" ? "tiktok" : String(b.to || "").toLowerCase();
 	if (!ACTIVE[plat]) throw fail(400, "Which platform?");
@@ -6472,7 +6583,7 @@ async function postTime(req, env, user) {
 // a post they approved, going out by itself at the time it's set for (stop it, change it or send it now from Needs you)
 async function postLater(req, env, user) {
 	const b = await body(req), to = String(b.to || "").toLowerCase(), text = String(b.text || "").trim(), at = Math.round(+b.at);
-	if (!CONN_KINDS.includes(to)) throw fail(400, "Only X, Bluesky, Telegram, Discord and Instagram posts can wait to go out by themselves.");
+	if (!CONN_KINDS.includes(to)) throw fail(400, "Only posts to a connected social account can wait to go out by themselves.");
 	if (to === "instagram" && !(await igNext(env, user.id))) throw fail(400, "Instagram only posts with a picture or a video: put one in its queue first.");
 	const most = POST_TO[to];
 	if (!text || text.length > most) throw fail(400, "It's " + text.length + " characters and that takes " + most + ".");
