@@ -26137,6 +26137,10 @@ const WHATS_NEW = { v: "2026-11-17b", items: [
 ] };
 function showWhatsNew(force) {
 	if (!force && store.get("seenNew", "") === WHATS_NEW.v) return;
+	if (!force && !store.get("seenNew", "")) {
+		if (!CHATS_READY) return;
+		if (!convos.some((c) => !c.temp && (c.msgs || []).length)) { store.set("seenNew", WHATS_NEW.v); return; }
+	}
 	store.set("seenNew", WHATS_NEW.v);
 	openModal('<div class="wn"><div class="wn-mark"><svg><use href="#logo"/></svg></div><h2>What\'s new in Celestin</h2><p class="sub">Everything the best assistants can do, and a few things they can\'t.</p><div class="wn-grid">' +
 		WHATS_NEW.items.map(([d, t, s], k) => '<div class="wn-it" style="animation-delay:' + (k * 0.04).toFixed(2) + 's">' + svgOf(d, 20) + "<div><b>" + esc(t) + "</b><span>" + esc(s) + "</span></div></div>").join("") +
