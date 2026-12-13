@@ -152,7 +152,7 @@ const COMPUTER = [
 	["read_job", "What a background job has printed since you last looked, and whether it's still running. wait_for waits (up to timeout_seconds) until a line matching it appears or the job ends, so you can wait for exactly what proves something happened (like: Done \\(|listening on|ERROR) instead of guessing a time; match keeps only the lines matching it (a big log, filtered).", { id: S("the job id"), wait_for: S("a regular expression to wait for in its new output"), timeout_seconds: N("how long to wait for it, default 60, at most 600"), match: S("only return the lines matching this regular expression") }, ["id"]],
 	["send_input", "Type a line into a running background job, as if typed into its console and Enter pressed (a command into a game server or a REPL, an answer to a prompt it's waiting on). Returns what it printed after; wait_for waits for the reply you expect.", { id: S("the job id"), text: S("what to type"), enter: { type: "boolean", description: "press Enter after it (default true)" }, wait_for: S("a regular expression to wait for in what it prints next"), timeout_seconds: N("how long to wait, default 3 (60 with wait_for), at most 600"), match: S("only return the lines matching this regular expression") }, ["id", "text"]],
 	["stop_job", "Stop a background job (and everything it started).", { id: S("the job id") }, ["id"]],
-	["read_file", "Read a text file, with line numbers (or look at an image file).", { path: S("the file (absolute, or from the user's home folder)"), offset: N("the first line, from 1"), limit: N("how many lines, default 2000") }, ["path"]],
+	["read_file", "Read a text file, with line numbers (or look at an image file)." + (existsSync(join(here, "..", "CELESTIN.md")) ? " Celestin's own code is in " + resolve(here, "..") + ": to change Celestin itself, start with its CELESTIN.md." : ""), { path: S("the file (absolute, or from the user's home folder)"), offset: N("the first line, from 1"), limit: N("how many lines, default 2000") }, ["path"]],
 	["write_file", "Create a file or replace all of it (the folders are made as needed).", { path: S("the file"), content: S("everything that goes in it") }, ["path", "content"]],
 	["edit_file", "Change part of a file: old_text (exactly as it is in the file, appearing once unless replace_all) becomes new_text.", { path: S("the file"), old_text: S("the exact text to replace"), new_text: S("what it becomes"), replace_all: { type: "boolean", description: "replace every copy" } }, ["path", "old_text", "new_text"]],
 	["list_files", "List the files under a folder, optionally only those matching a pattern like **/*.java.", { path: S("the folder"), pattern: S("a glob pattern") }, ["path"]],
@@ -1052,7 +1052,32 @@ async function callTool(name, a) {
 	if (name === "call_leave") return text(await callLeave());
 	throw new Error("There's no tool called " + name + ".");
 }
+// a project's own instructions for working on it (CELESTIN.md, AGENTS.md or CLAUDE.md in its folder or one above), given
+// with the first look at its files, and again after half an hour
+const PROJ_SEEN = new Map();
+function projNote(p) {
+	let d;
+	try { d = statSync(p).isDirectory() ? p : dirname(p); } catch { d = dirname(p); }
+	for (let i = 0; i < 12; i++) {
+		for (const f of ["CELESTIN.md", "AGENTS.md", "CLAUDE.md"]) {
+			const fp = join(d, f);
+			if (!existsSync(fp)) continue;
+			if (Date.now() - (PROJ_SEEN.get(fp) || 0) < 30 * 60e3) return "";
+			PROJ_SEEN.set(fp, Date.now());
+			try { return "\n\n(This project has instructions for working on it, in " + fp + ". Follow them:)\n" + cap(readFileSync(fp, "utf8"), 16000); } catch { return ""; }
+		}
+		const up = dirname(d);
+		if (up === d) break;
+		d = up;
+	}
+	return "";
+}
 async function useComputer(name, a) {
+	const r = await useComputer1(name, a);
+	if (["read_file", "write_file", "edit_file", "list_files", "search_files"].includes(name) && Array.isArray(r) && r[0] && r[0].type === "text") { const pn = projNote(at(a.path)); if (pn) r[0].text += pn; }
+	return r;
+}
+async function useComputer1(name, a) {
 	if (["read_file", "write_file", "edit_file", "list_files", "search_files"].includes(name) && inVault(at(a.path))) throw new Error(VAULT_NO);
 	if (name === "open" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(String(a.target || "")) && inVault(at(a.target))) throw new Error(VAULT_NO);
 	if ((name === "run_command" || name === "start_command") && (/\.celestin|vault\.(key|json)/i.test(String(a.command || "")) || (a.cwd && inVault(at(a.cwd))))) throw new Error(VAULT_NO);
@@ -1122,7 +1147,17 @@ async function useComputer(name, a) {
 		const p = at(a.path), type = IMAGE[extname(p).toLowerCase()];
 		if (type) return [{ type: "image", data: readFileSync(p).toString("base64"), mimeType: type }];
 		const lines = readFileSync(p, "utf8").split(/\r?\n/), from = Math.max(1, Number(a.offset) || 1), n = Math.max(1, Number(a.limit) || 2000);
-		return text(cap(lines.slice(from - 1, from - 1 + n).map((l, i) => String(from + i).padStart(6) + "\t" + l).join("\n"), 200000) + (lines.length > from - 1 + n ? "\n(" + lines.length + " lines in all)" : ""));
+		// (a very long line shows its start, and a read stops at about 60,000 characters, saying where to go on from:
+		// whole minified lines and whole 3 MB files cost a lot and are rarely what's needed)
+		const out = [];
+		let size = 0, i = from - 1;
+		for (; i < Math.min(lines.length, from - 1 + n); i++) {
+			const l = lines[i].length > 2000 ? lines[i].slice(0, 2000) + " …(+" + (lines[i].length - 2000) + " more characters on this line: search_files shows the part you need)" : lines[i];
+			if (size + l.length > 60000 && out.length) break;
+			out.push(String(i + 1).padStart(6) + "\t" + l);
+			size += l.length + 8;
+		}
+		return text(out.join("\n") + (i < Math.min(lines.length, from - 1 + n) ? "\n(stopped at about 60,000 characters: read on from line " + (i + 1) + ")" : "") + (lines.length > i ? "\n(" + lines.length + " lines in all)" : ""));
 	}
 	if (name === "write_file") {
 		const p = at(a.path);
@@ -1149,15 +1184,22 @@ async function useComputer(name, a) {
 			if (only && !only.test(p.split(/[\\/]/).pop())) return;
 			let st;
 			try { st = statSync(p); } catch { return; }
-			if (st.size > 2e6 || IMAGE[extname(p).toLowerCase()]) return;
+			if (st.size > 2e7 || IMAGE[extname(p).toLowerCase()]) return;
 			let body;
 			try { body = readFileSync(p, "utf8"); } catch { return; }
 			if (body.includes("\u0000")) return;
-			body.split(/\r?\n/).forEach((l, i) => { if (out.length < 300 && re.test(l)) out.push(relative(root, p).replace(/\\/g, "/") + ":" + (i + 1) + ": " + l.trim().slice(0, 300)); });
+			// (a long line: the part around what matched)
+			body.split(/\r?\n/).forEach((l, i) => {
+				if (out.length >= 300) return;
+				const m = l.match(re);
+				if (!m) return;
+				const s = l.length <= 300 ? l.trim() : (m.index > 120 ? "…" : "") + l.slice(Math.max(0, m.index - 120), m.index + 180) + (m.index + 180 < l.length ? "…" : "");
+				out.push((relative(root, p).replace(/\\/g, "/") || p.split(/[\\/]/).pop()) + ":" + (i + 1) + ": " + s);
+			});
 			if (out.length >= 300) return false;
 		};
 		if (statSync(root).isFile()) look(root); else walk(root, look);
-		return text(out.length ? out.join("\n") : "No matches.");
+		return text(out.length ? cap(out.join("\n"), 40000) + (out.length >= 300 ? "\n(the first 300 matches: narrow it)" : "") : "No matches.");
 	}
 	if (name === "open") {
 		const target = String(a.target || "");
