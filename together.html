@@ -13783,10 +13783,12 @@ function kitPlay(send, play) {
 			try { if (G.story && G.story.fail) { var sf = G.story.fail; G.story.fail = function (w) { if (G.story.current) R.fails.push({ why: String(w || "").slice(0, 80), alive: !!p.alive, car: !!p.car }); return sf.apply(this, arguments); }; } } catch (e) {}
 			// (what the game's code makes, seen at any moment of the play: people, cars, a gun in hand)
 			var mx = { people: 0, cars: 0, armed: false }, others = function () { return (G.people || []).filter(function (q) { return q !== p && !q.isPlayer && q.alive; }); };
-			var sample = setInterval(function () { try { mx.people = Math.max(mx.people, others().length); mx.cars = Math.max(mx.cars, (G.vehicles || []).filter(function (v) { return v !== p.car; }).length); mx.armed = mx.armed || !!p.armed; } catch (e) {} }, 250);
+			var sample = setInterval(function () { try { mx.people = Math.max(mx.people, others().length); mx.cars = Math.max(mx.cars, (G.vehicles || []).filter(function (v) { return v !== p.car; }).length); mx.armed = mx.armed || !!p.armed; if (mx.w && G.race) mx.wrong = Math.max(mx.wrong || 0, +G.race.wrong || 0); } catch (e) {} }, 250);
 			var at = function () { var q = p.car || p; return [q.x, q.z]; }, moved = 0, tries = [["KeyW", "w"], ["KeyS", "s"], ["KeyA", "a"]];
-			for (i = 0; i < tries.length && moved < 0.6; i++) { var a0 = at(); key(tries[i][0], tries[i][1], 1); await GW(1.3, 9000); key(tries[i][0], tries[i][1], 0); await GW(0.2, 2000); var a1 = at(); moved = Math.max(moved, Math.hypot(a1[0] - a0[0], a1[1] - a0[1])); }
-			R.moved = +moved.toFixed(2); R.fps0 = Math.round((frames - f0) / Math.max(0.001, (Date.now() - s0) / 1000)); send("part", R);
+			// (a race's countdown holds every car still: wait for GO, or the forward try is spent standing at the line)
+			try { if (G.race && G.race.state === "count") await GW((+G.race.t || 0) + 0.15, 8000); } catch (e) {}
+			for (i = 0; i < tries.length && moved < 0.6; i++) { var a0 = at(); mx.w = i === 0; key(tries[i][0], tries[i][1], 1); await GW(1.3, 9000); mx.w = false; key(tries[i][0], tries[i][1], 0); await GW(0.2, 2000); var a1 = at(); moved = Math.max(moved, Math.hypot(a1[0] - a0[0], a1[1] - a0[1])); }
+			R.moved = +moved.toFixed(2); R.wrong = (mx.wrong || 0) > 0.2; R.fps0 = Math.round((frames - f0) / Math.max(0.001, (Date.now() - s0) / 1000)); send("part", R);
 			var foes = others;
 			await GW(1.5, 9000);
 			var blips = 0; try { (G.mapBlips || []).forEach(function (f) { var b = f(); if (b) blips += b.length || 0; }); } catch (e) {}
@@ -13877,6 +13879,8 @@ function playVerdict(p) {
 	else {
 		if (!(p.moved >= 0.6)) why.push("Holding W, then S, then A didn't move the player (" + (p.moved || 0) + " m)");
 		if (!p.life) why.push("A few seconds into play there's nothing to do: no one else in the world, no marker on the map, no mission running");
+		// (Dec 13 paid game: the grid faced back along its own road, so the first thing a player saw was WRONG WAY)
+		if (p.wrong) why.push("Holding forward from the start drives the wrong way round the race (the game itself shows Wrong way): the start must face along the route, toward the first checkpoint");
 		// (the owner, Dec 13, of a racing game: no clue where to go. Map dots alone don't count: a player looks at the world)
 		else if (p.guide === false) why.push("A few seconds into play nothing in the world shows where to go or what to go for: no CK.goal marker, no CK.route arrows on the ground, no race or mission running. Show the next place, the way to follow or the nearest target the whole time, so a new player never wonders");
 		for (const a of p.acts || []) if (!a.ok) why.push(String(a.label).replace(/^\w/, (c) => c.toUpperCase()) + " did nothing: no sound, nothing new in the world, no change to the player or to the text on screen");
