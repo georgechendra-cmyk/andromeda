@@ -106,10 +106,9 @@ const DEFAULT_CONFIG = {
 // alone would let anyone who signs up with it in.
 const OWNER_IDS = new Set(["36c872cb39f4da74877b3207"]);
 const isOwner = (userId) => OWNER_IDS.has(String(userId || ""));
-// the most the owner's own use may really cost in 24 hours (about one full app build, or a hundred everyday answers)
-// (Dec 4, the owner: $2.50 has to last the week, so their own use is paced too: Rp3,200 a day, about $0.18; with free use's
-// 2,600 that's about $2.45 a week. Paying users aren't in it: what they bought pays for their use)
-const OWNER_DAY_IDR = 3200;
+// the owner's own use has no daily limit (Dec 13, the owner: "never put a cap or budget unless its for testing"; it was
+// Rp3,200 a day since Dec 4 and paused their promotion agent after 2-3 looks). A number above 0 turns a daily limit back on
+const OWNER_DAY_IDR = 0;
 // Unlimited only with the owner key too (the OWNER_KEY secret, sent as X-Owner-Key): it's kept only in the browser of the
 // owner's own computer, put there by the demo shortcut that lives on it. Someone who got into the owner's account any
 // other way (a stolen password, a stolen sign-in) gets the normal limits, so it can't run up the owner's bill. (No
