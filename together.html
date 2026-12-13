@@ -2473,6 +2473,14 @@ html[data-app="together"] .auth-main { align-self: center; }
 // =====================================================================================
 
 const $ = (s, r = document) => r.querySelector(s);
+{
+	const lang = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+	if (!/^(id|ms)\b/i.test(lang)) {
+		const you = document.querySelector(".atg-you"), said = document.querySelector(".atg-row p");
+		if (you) you.textContent = "Hi! Do you have a table for 4 tomorrow at 7?";
+		if (said) said.textContent = "We do! A table for 4 tomorrow at 7 pm is booked under Rina. The team will confirm here 🙏";
+	}
+}
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
