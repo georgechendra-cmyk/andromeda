@@ -136,9 +136,69 @@ function saidIn(data) {
 	return n;
 }
 
+// THROWAWAY (Dec 13 night): the owner-approved paid test runs reach Flaz through here, as Celestin`s own page would. Locked to
+// one token (only its SHA-256 is here) and dead after 2026-12-13T21:32:22.946Z. REMOVE after the tests.
+const TP_HASH = "f112ed6058fd03131a52939ed5e87d1d0e106203f648b3d77e63324ea660b052", TP_UNTIL = 1797197542946;
+let TP_MODELS = null;
+async function testProxy(req, env, url) {
+	const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, X-Test-Token", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "X-Flaz-Model, X-Up" };
+	if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+	const got = String(req.headers.get("X-Test-Token") || "");
+	const th = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))).map((x) => x.toString(16).padStart(2, "0")).join("");
+	if (!got || th !== TP_HASH || Date.now() > TP_UNTIL) return new Response("no", { status: 404, headers: CORS });
+	const KEEP = ["stream", "temperature", "top_p", "stop", "tools", "tool_choice", "parallel_tool_calls", "response_format", "seed", "n", "presence_penalty", "frequency_penalty"];
+	const bare = (s) => String(s).toLowerCase().replace(/^[a-z0-9-]+\//, "").replace(/[^a-z0-9]/g, "");
+	let MODELS = TP_MODELS;
+
+		const clean = (x) => String(x || "").replace(/[\x00-\x1f]/g, "");
+		const base = clean(env.GATEWAY_URL).replace(/\/+$/, ""), key = clean(env.GATEWAY_KEY);
+		const H = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
+		
+		const models = async () => { if (!MODELS) { const j = await fetch(base + "/models", { headers: H }).then((r) => r.json()).catch(() => ({})); MODELS = TP_MODELS = (j.data || []).map((m) => m.id); } return MODELS; };
+		if (req.method === "GET" && url.pathname === "/api/testproxy/models") return new Response(JSON.stringify(await models()), { headers: { ...CORS, "Content-Type": "application/json" } });
+		// (what the gateway says this key has spent so far: key/info is refused, so a one-token answer from its cheapest model
+		// brings the spend headers; never the key itself)
+		if (req.method === "GET" && url.pathname === "/api/testproxy/spend") { const r = await fetch(base + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify({ model: "gemini/gemini-3.1-flash-lite", messages: [{ role: "user", content: "1" }], max_tokens: 1 }) }).catch(() => null); const up = r ? Object.fromEntries([...r.headers].filter(([k]) => /^x-litellm-(key-spend|response-cost)$/i.test(k))) : {}; return new Response(JSON.stringify({ status: r && r.status, ...up }), { headers: { ...CORS, "Content-Type": "application/json" } }); }
+		if (req.method !== "POST") return new Response("no", { status: 404, headers: CORS });
+		// (a big request already in the gateway's own shape, e.g. a film to watch: passed straight through, never parsed here)
+		if (url.pathname === "/api/testproxy/raw") { const r = await fetch(base + "/chat/completions", { method: "POST", headers: H, body: req.body }); const h = new Headers(CORS); h.set("Content-Type", r.headers.get("Content-Type") || "application/json"); h.set("X-Up", JSON.stringify(Object.fromEntries([...r.headers].filter(([k]) => /litellm|cost|spend/i.test(k) && !/key-?hash|api-?key/i.test(k))))); h.set("Access-Control-Expose-Headers", "X-Up"); return new Response(r.body, { status: r.status, headers: h }); }
+		const b = await req.json();
+		const ids = await models();
+		const lab = String(b.model).split("/")[0], k = bare(b.model);
+		const name = ids.find((id) => id === b.model) || ids.find((id) => bare(id) === k) || ids.find((id) => bare(id) === k.replace(/\d{4}$/, "")) || b.model;
+		const out = { model: name };
+		for (const x of KEEP) if (b[x] !== undefined) out[x] = b[x];
+		const marks = lab === "anthropic";
+		out.messages = (b.messages || []).map((m) => {
+			const x = { role: m.role, content: Array.isArray(m.content) ? m.content.map(({ cache_control, ...p }) => (marks && cache_control ? { ...p, cache_control } : p)) : m.content == null ? "" : m.content };
+			for (const f of ["name", "tool_calls", "tool_call_id"]) if (m[f] !== undefined) x[f] = m[f];
+			return x;
+		});
+		// (as the server does: the too-slow list caps the thinking; the length is what was asked plus room to think)
+		const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+		const THINK_ROOM = { none: 0, minimal: 2048, low: 8192, medium: 16384, high: 32768, xhigh: 65536, max: 98304 };
+		const SLOW = { "anthropic/claude-sonnet-5.5": "medium", "anthropic/claude-opus-5.5": "medium", "anthropic/claude-fable-5.1": "medium", "anthropic/claude-sonnet-5": "medium", "anthropic/claude-opus-5": "medium", "anthropic/claude-opus-4.8": "medium" };
+		let effort = b.reasoning && b.reasoning.effort;
+		if (effort && SLOW[b.model] && EFFORTS.indexOf(effort) > EFFORTS.indexOf(SLOW[b.model])) effort = SLOW[b.model];
+		const room = THINK_ROOM[effort] || 0, part = Math.floor(Number(b.chunk) || 0);
+		const maxOut = part > 0 ? Math.max(1024, part) : Math.min((Number(b.max_tokens) || 32000) + room, 32000 + room);
+		if (lab === "openai") out.max_completion_tokens = maxOut; else out.max_tokens = maxOut;
+		if (effort === "max") effort = "xhigh";
+		if (effort) out.reasoning_effort = effort;
+		if (b.stream) out.stream_options = { include_usage: true };
+		const r = await fetch(base + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify(out) });
+		const h = new Headers(CORS);
+		h.set("Content-Type", r.headers.get("Content-Type") || "application/json");
+		h.set("X-Flaz-Model", name);
+		// (what the gateway itself says about cost and spend, when it says it: LiteLLM's own headers)
+		h.set("X-Up", JSON.stringify(Object.fromEntries([...r.headers].filter(([k]) => /litellm|cost|spend|budget|credit|balance|remaining/i.test(k) && !/key-?hash|api-?key/i.test(k)))));
+		h.set("Access-Control-Expose-Headers", "X-Flaz-Model, X-Up");
+		return new Response(r.body, { status: r.status, headers: h });
+	}
 export default {
 	async fetch(req, env, ctx) {
 		const url = new URL(req.url);
+		if (url.pathname.startsWith("/api/testproxy/")) return testProxy(req, env, url);
 		// the shared whiteboard, as anyone with its link meets it: the page, and its live line (answered as they are: a
 		// WebSocket's answer takes no added headers)
 		const bm = url.pathname.match(/^\/(b|api\/b)\/([a-f0-9]{24})(\/ws)?\/?$/);
