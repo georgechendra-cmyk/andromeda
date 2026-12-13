@@ -178,6 +178,8 @@ async function testProxy(req, env, url) {
 		const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 		const THINK_ROOM = { none: 0, minimal: 2048, low: 8192, medium: 16384, high: 32768, xhigh: 65536, max: 98304 };
 		const SLOW = { "anthropic/claude-sonnet-5.5": "medium", "anthropic/claude-opus-5.5": "medium", "anthropic/claude-fable-5.1": "medium", "anthropic/claude-sonnet-5": "medium", "anthropic/claude-opus-5": "medium", "anthropic/claude-opus-4.8": "medium" };
+		const LEARNED = await slowEfforts(env);
+		for (const m in LEARNED) SLOW[m] = LEARNED[m];
 		let effort = b.reasoning && b.reasoning.effort;
 		if (effort && SLOW[b.model] && EFFORTS.indexOf(effort) > EFFORTS.indexOf(SLOW[b.model])) effort = SLOW[b.model];
 		const room = THINK_ROOM[effort] || 0, part = Math.floor(Number(b.chunk) || 0);
@@ -186,7 +188,9 @@ async function testProxy(req, env, url) {
 		if (effort === "max") effort = "xhigh";
 		if (effort) out.reasoning_effort = effort;
 		if (b.stream) out.stream_options = { include_usage: true };
-		const r = await fetch(base + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify(out) });
+		const t0 = Date.now(), r = await fetch(base + "/chat/completions", { method: "POST", headers: H, body: JSON.stringify(out) });
+		// (as the server learns: nothing back for 80 s or the gateway giving up is a model too slow at that effort)
+		if (effort && (r.status === 524 || (!b.stream && Date.now() - t0 >= 80e3))) await tooSlow(env, b.model, effort);
 		const h = new Headers(CORS);
 		h.set("Content-Type", r.headers.get("Content-Type") || "application/json");
 		h.set("X-Flaz-Model", name);
