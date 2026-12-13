@@ -838,6 +838,8 @@ function columns(env) {
 		// (what an agent may do besides reporting: where it sends its reports, where it may post)
 		const acols = new Set(((await env.DB.prepare("PRAGMA table_info(agents)").all()).results || []).map((r) => r.name));
 		if (!acols.has("act")) { try { await env.DB.prepare("ALTER TABLE agents ADD COLUMN act TEXT").run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
+		// (made or changed by the owner on their own computer, the owner key with it: runs on the owner's own budget, like their jobs)
+		if (!acols.has("owner")) { try { await env.DB.prepare("ALTER TABLE agents ADD COLUMN owner INTEGER NOT NULL DEFAULT 0").run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, job_id TEXT, to_num TEXT NOT NULL, name TEXT, purpose TEXT NOT NULL, lang TEXT, models TEXT, turns TEXT, status TEXT NOT NULL DEFAULT 'calling', outcome TEXT, sid TEXT, created_at INTEGER NOT NULL, updated_at INTEGER)").run();
 		await env.DB.prepare("CREATE INDEX IF NOT EXISTS calls_user ON calls (user_id, created_at)").run();
 		await env.DB.prepare("CREATE TABLE IF NOT EXISTS prefs (user_id TEXT PRIMARY KEY, state TEXT, updated_at INTEGER)").run();
@@ -4557,14 +4559,14 @@ async function agentSave(req, env, user, ctx) {
 	if (every > 0 && every < 60 && !sources.length) every = 60;
 	const models = JSON.stringify({ quick: (Array.isArray(b.quick) ? b.quick : []).filter((x) => typeof x === "string" && x.length < 120).slice(0, 2), work: (Array.isArray(b.work) ? b.work : []).filter((x) => typeof x === "string" && x.length < 120).slice(0, 3), check: (Array.isArray(b.check) ? b.check : []).filter((x) => typeof x === "string" && x.length < 120).slice(0, 2) });
 	if (/^[a-f0-9]{24}$/.test(String(b.id || ""))) {
-		const r = await env.DB.prepare("UPDATE agents SET name = ?, goal = ?, every_min = ?, sources = ?, notify = ?, email = ?, models = ?, tz = ?, tzname = ?, act = ?, active = ? WHERE id = ? AND user_id = ?").bind(name, goal, every, JSON.stringify(sources), notify, email, models, tz, tzName(b.tzName), act, b.active === false ? 0 : 1, b.id, user.id).run();
+		const r = await env.DB.prepare("UPDATE agents SET name = ?, goal = ?, every_min = ?, sources = ?, notify = ?, email = ?, models = ?, tz = ?, tzname = ?, act = ?, active = ?, owner = CASE WHEN ? THEN 1 ELSE owner END WHERE id = ? AND user_id = ?").bind(name, goal, every, JSON.stringify(sources), notify, email, models, tz, tzName(b.tzName), act, b.active === false ? 0 : 1, user.owner ? 1 : 0, b.id, user.id).run();
 		if (r.meta && r.meta.changes) return json({ agent: agentOut(await env.DB.prepare("SELECT * FROM agents WHERE id = ?").bind(b.id).first()) });
 	}
 	const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM agents WHERE user_id = ?").bind(user.id).first();
 	if (n && n.n >= AGENT_MAX) throw fail(429, "You have " + AGENT_MAX + " agents already: delete one to add another.");
 	const aid = id(), t = now();
 	// (its first look: now; a one-off starts at once, in the background)
-	await env.DB.prepare("INSERT INTO agents (id, user_id, name, goal, every_min, sources, notify, email, models, tz, tzname, act, state, next_at, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 1, ?)").bind(aid, user.id, name, goal, every, JSON.stringify(sources), notify, email, models, tz, tzName(b.tzName), act, t, t).run();
+	await env.DB.prepare("INSERT INTO agents (id, user_id, name, goal, every_min, sources, notify, email, models, tz, tzname, act, state, next_at, active, created_at, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 1, ?, ?)").bind(aid, user.id, name, goal, every, JSON.stringify(sources), notify, email, models, tz, tzName(b.tzName), act, t, t, user.owner ? 1 : 0).run();
 	const made = await env.DB.prepare("SELECT * FROM agents WHERE id = ?").bind(aid).first();
 	if (every === 0 && ctx) ctx.waitUntil(runAgent(env, ctx, made, false).catch(() => {}));
 	return json({ agent: agentOut(made) });
@@ -4807,6 +4809,9 @@ async function runAgent(env, ctx, a, manual) {
 	if (!manual) await env.DB.prepare("UPDATE agents SET next_at = ?, last_at = ?" + (once ? ", active = 0" : "") + " WHERE id = ?").bind(t + (watches.length ? 10 : Math.max(10, a.every_min)) * 60e3, t, a.id).run();
 	const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(a.user_id).first();
 	if (!row) return null;
+	// (an agent the owner made on their own computer runs on the owner's own daily budget, like their jobs: as a Free
+	// account, Dec 13, its looks would have stopped after a few a week, and the owner's promotion with them)
+	row.owner = !!a.owner && isOwner(row.id);
 	const owner = await readyUser(env, row, await config(env), true);
 	const pfA = await prefsOf(env, a.user_id), spent = { mc: 0, broke: false }, logs = [], autoAll = !!pfA.auto;
 	// (what goes out by itself goes through the send guard: noted in its log, going out or held for the owner)
