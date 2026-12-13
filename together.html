@@ -14623,6 +14623,9 @@ function actionKeys(page) {
 	for (const m of src.matchAll(/\b(?:key|code)\w*(?:\.to(?:Lower|Upper)Case\(\))?\s*(?:===?|!==?)\s*["'`]([a-zA-Z\d ])["'`]|["'`]([a-zA-Z\d ])["'`]\s*(?:===?|!==?)\s*[\w.]*\b(?:key|code)\b|\bkeys?\w*\[\s*["'`]([a-zA-Z\d ])["'`]\s*\]|\bkeys?\w*\.([a-zA-Z])\b(?!\s*\()/gi)) { const c = one(m[1] ?? m[2] ?? m[3] ?? m[4]); if (c) codes.add(c); }
 	for (const sw of src.matchAll(/switch\s*\(\s*[\w.]*\b(?:key|code)\w*(?:\.to(?:Lower|Upper)Case\(\))?\s*\)\s*\{([\s\S]{0,1500}?)\n\s*\}/gi)) for (const m of sw[1].matchAll(/case\s*["'`]([^"'`]{1,12})["'`]\s*:/g)) { const c = m[1].length === 1 ? one(m[1]) : m[1]; if (/^(Key[A-Z]|Digit\d|Space|Enter|Shift|Control|Arrow)/.test(c)) codes.add(c); }
 	codes.delete("KeyP");
+	// (Enter starts, confirms and restarts: a menu's key, like P for pause. Held in the middle of a race it rightly does
+	// nothing, and the check told the builder so: Dec 13 MAGMA LAP, whose Enter restarts from the end screen)
+	codes.delete("Enter");
 	const keyOf = (c) => (c === "Space" ? " " : /^Key/.test(c) ? c.slice(3).toLowerCase() : /^Digit/.test(c) ? c.slice(5) : /^Shift/.test(c) ? "Shift" : /^Control/.test(c) ? "Control" : c);
 	const item = (c) => ({ code: c, key: keyOf(c), label: "holding " + (KEY_NAMES[c] || keyOf(c).toUpperCase()) });
 	const all = [...codes], acts = all.filter((c) => !MOVE_KEYS.test(c)).sort((a, b) => (b === "Space") - (a === "Space")).slice(0, 5).map(item);

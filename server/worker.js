@@ -5839,7 +5839,9 @@ async function outSend(env, r, byOwner) {
 		await env.DB.prepare("UPDATE outbox SET status = 'sent', send_at = ?, payload = ? WHERE id = ?").bind(now(), JSON.stringify({ ...p, url: url && url !== true ? String(url).slice(0, 400) : "", undo }), r.id).run();
 		const said = (r.kind === "tool" ? "Did " + String(p.tool).replace(/_/g, " ") + " in " + p.to + (url ? ": " + url : "") : r.kind === "post" ? "Posted to " + p.to + (url ? " (" + url + ")" : "") : "Emailed " + (p.to || "a reply in the thread") + (p.subject ? ": " + p.subject : "")) + (byOwner ? " (you sent it)" : " (by itself, after passing every check)");
 		if (src.type === "agent") await env.DB.prepare("INSERT INTO agent_log (id, agent_id, user_id, kind, text, created_at) VALUES (?, ?, ?, 'action', ?, ?)").bind(id(), src.id, r.user_id, said + "\n\n" + String(p.body || p.text || "").slice(0, 3000), now()).run();
-		if (src.type === "job" && src.item) await env.DB.prepare("UPDATE team_job_items SET status = 'done', text = ?, why = ? WHERE id = ? AND user_id = ?").bind(String(p.body || p.text || ""), (src.why ? src.why + " · " : "") + said, src.item, r.user_id).run();
+		// (one post out to several places: each place's line is added, and it links to the first post out, not to a window
+		// to write it again. Dec 13: the second place's line wrote over the first's)
+		if (src.type === "job" && src.item) { const u0 = typeof url === "string" ? url : ""; await env.DB.prepare("UPDATE team_job_items SET text = ?, why = CASE WHEN status = 'done' THEN COALESCE(why, '') || ' · ' || ? ELSE ? END, link = CASE WHEN status = 'done' THEN link WHEN ? != '' THEN ? ELSE link END, status = 'done' WHERE id = ? AND user_id = ?").bind(String(p.body || p.text || ""), said, (src.why ? src.why + " · " : "") + said, u0, u0, src.item, r.user_id).run(); }
 		return url || true;
 	} catch (e) {
 		await env.DB.prepare("UPDATE outbox SET status = 'held', why = ? WHERE id = ?").bind("It couldn't go out: " + String(e.message || e).slice(0, 200), r.id).run();
