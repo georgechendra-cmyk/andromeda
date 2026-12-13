@@ -13843,14 +13843,20 @@ function kitPlay(send, play) {
 			for (i = 0; i < 8 && !covered(); i++) await W(200);
 			var on = function (el) { return /^true$/i.test(el.getAttribute("aria-pressed") || el.getAttribute("aria-selected") || el.getAttribute("aria-checked") || "") || /(^|\s)(selected|active|chosen|checked|is-selected|is-active)(\s|$)/i.test(el.className && el.className.baseVal == null ? el.className : ""); };
 			var chosen = function (el) { var pe = el.parentElement; if (!pe) return false; var c0 = el.classList && el.classList[0] || "", like = [].slice.call(pe.children).filter(function (s) { return s.tagName === el.tagName && (s.classList && s.classList[0] || "") === c0; }); return like.length >= 2 && like.some(on); };
-			var tried = [];
+			var tried = [], waited = 0;
+			R.sweep = { covered: covered(), at: Math.round(performance.now() / 100) / 10 };
 			for (var lv = 0; lv < 3 && covered(); lv++) {
-				var mc = [].slice.call(document.querySelectorAll("body *")).filter(function (el) {
+				var big = function (a, b) { var x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return y.width * y.height - x.width * x.height; };
+				var all = [].slice.call(document.querySelectorAll("body *")).filter(function (el) {
 					if (tried.indexOf(el) >= 0 || el.tagName === "CANVAS" || inTitle(el) || chosen(el) || (el.tagName === "A" && /^(?!#|javascript:)/i.test(el.getAttribute("href") || "#"))) return false;
 					var pe = el.parentElement;
-					return (el.tagName === "BUTTON" || el.getAttribute("role") === "button" || typeof el.onclick === "function" || (getComputedStyle(el).cursor === "pointer" && !(pe && getComputedStyle(pe).cursor === "pointer"))) && vis(el);
-				}).sort(function (a, b) { var x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return y.width * y.height - x.width * x.height; })[0];
-				if (!mc) break;
+					return (el.tagName === "BUTTON" || el.getAttribute("role") === "button" || typeof el.onclick === "function" || (getComputedStyle(el).cursor === "pointer" && !(pe && getComputedStyle(pe).cursor === "pointer")));
+				});
+				var mc = all.filter(vis).sort(big)[0];
+				R.sweep.seen = all.slice(0, 4).map(function (el) { var r = el.getBoundingClientRect(); return (el.id || el.className || el.tagName) + ":" + String(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 16) + "@" + Math.round(r.top) + "/" + innerHeight + (vis(el) ? " vis" : ""); });
+				// (nothing to press on the screen, but something below its bottom edge: scrolled to, as a person would, and noted)
+				if (!mc) { var lo = all.filter(function (el) { var r = el.getBoundingClientRect(); return r.width >= 24 && r.height >= 16 && !el.disabled && r.top >= innerHeight - 4; }).sort(big)[0]; if (lo) { try { var sp = lo.parentElement; while (sp && !(sp.scrollHeight > sp.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(sp).overflowY))) sp = sp.parentElement; var r0 = lo.getBoundingClientRect(), dy = r0.top + r0.height / 2 - innerHeight / 2; if (sp) { sp.style.scrollBehavior = "auto"; sp.scrollTop += dy; } else { document.documentElement.style.scrollBehavior = "auto"; scrollBy(0, dy); } } catch (e) {} await W(350); var r1 = lo.getBoundingClientRect(), h1 = document.elementFromPoint(Math.max(0, Math.min(innerWidth - 1, r1.left + r1.width / 2)), Math.max(0, Math.min(innerHeight - 1, r1.top + r1.height / 2))); R.sweep.lo = Math.round(r1.top) + (vis(lo) ? " vis" : " hidden by " + (h1 ? h1.tagName + "." + String(h1.className).slice(0, 24) : "nothing")); R.fold = String(lo.textContent || lo.value || "").replace(/\s+/g, " ").trim().slice(0, 30); if (vis(lo)) mc = lo; } }
+				if (!mc) { if (waited < 6000) { waited += 500; await W(500); lv--; continue; } break; }
 				tried.push(mc); R.menu = (R.menu || []).concat(String(mc.innerText || mc.value || "").replace(/\s+/g, " ").trim().slice(0, 30));
 				try { mc.click(); } catch (e) {}
 				// (what it opened gets time to load: a stage can take seconds to build)
@@ -13966,8 +13972,10 @@ function kitPlay(send, play) {
 }
 // what the play check found, in words; ok only when every part of it passed
 function playVerdict(p) {
+	const fold = p && p.fold ? "The button that starts play (\u201c" + p.fold + "\u201d) is below the bottom of the screen, so a player has to scroll to find it before anything happens: fit the setup screen on one screen, or put that button where it's seen first" : "";
 	if (!p) return null;
 	const why = [];
+	if (fold) why.push(fold);
 	if (!p.started) why.push("After Play was pressed the game never started running (no player, the title stayed, or time stood still)");
 	else {
 		if (!(p.moved >= 0.6)) why.push("Holding W, then S, then A didn't move the player (" + (p.moved || 0) + " m)");
