@@ -15,7 +15,8 @@
 // pairing code it prints (paste it into Celestin once, under Connect apps).
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, appendFileSync } from "node:fs";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, dirname, resolve, extname, relative } from "node:path";
@@ -155,6 +156,8 @@ const COMPUTER = [
 	["read_file", "Read a text file, with line numbers (or look at an image file)." + (existsSync(join(here, "..", "CELESTIN.md")) ? " Celestin's own code is in " + resolve(here, "..") + ": to change Celestin itself, start with its CELESTIN.md." : ""), { path: S("the file (absolute, or from the user's home folder)"), offset: N("the first line, from 1"), limit: N("how many lines, default 2000") }, ["path"]],
 	["write_file", "Create a file or replace all of it (the folders are made as needed).", { path: S("the file"), content: S("everything that goes in it") }, ["path", "content"]],
 	["edit_file", "Change part of a file: old_text (exactly as it is in the file, appearing once unless replace_all) becomes new_text.", { path: S("the file"), old_text: S("the exact text to replace"), new_text: S("what it becomes"), replace_all: { type: "boolean", description: "replace every copy" } }, ["path", "old_text", "new_text"]],
+	["changes", "What Celestin has changed in files on this computer (with write_file and edit_file), newest first, each with an id: every one can be undone.", { path: S("only changes under this folder or file"), limit: N("how many, default 40") }, []],
+	["undo_changes", "Put files back exactly as they were before changes made with write_file or edit_file: the given change ids, every change since a change id (that one included), or the last N. A file that didn't exist before is removed. Undoing is kept too, so it can be undone the same way.", { ids: S("change ids, separated by commas"), since: S("a change id: it and everything after it"), last: N("the last this many changes"), path: S("with last: only changes under this folder or file") }, []],
 	["list_files", "List the files under a folder, optionally only those matching a pattern like **/*.java.", { path: S("the folder"), pattern: S("a glob pattern") }, ["path"]],
 	["search_files", "Search the files under a folder for a regular expression (like grep). Returns the matching lines with where they are.", { path: S("the folder (or one file)"), regex: S("the regular expression"), pattern: S("only files matching this glob, like *.ts") }, ["path", "regex"]],
 	["open", "Open a file, folder or web link in its usual app on the user's computer.", { target: S("the path or link") }, ["target"]],
@@ -215,6 +218,43 @@ function cardsSave(list) { vaultWrite({ ...vaultData(), cards: list }); }
 // (the vault's own folder, with its key, the saved logins and cards, and the browser's sign-ins: no tool the AI uses may
 // read, list, search, change, open or run anything in it)
 const inVault = (p) => { const a = resolve(String(p || "")).replace(/\\/g, "/").toLowerCase(), v = VDIR.replace(/\\/g, "/").toLowerCase(); return a === v || a.startsWith(v + "/"); };
+// ---- every change made to a file here, kept so it can be undone: a journal, oldest first, and each file as it was
+// before, compressed. In Celestin's own folder on this PC, where no AI's file tools or commands reach
+const HDIR = join(VDIR, "history"), HLOG = join(HDIR, "journal.jsonl");
+function remember(p, how) {
+	mkdirSync(HDIR, { recursive: true });
+	const had = existsSync(p), hid = Date.now().toString(36) + randomBytes(3).toString("hex");
+	if (had) writeFileSync(join(HDIR, hid + ".gz"), gzipSync(readFileSync(p)));
+	appendFileSync(HLOG, JSON.stringify({ id: hid, t: Date.now(), path: p, had, how }) + "\n");
+	return hid;
+}
+const journal = () => { try { return readFileSync(HLOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+const underPath = (e, a) => !a.path || resolve(e.path).toLowerCase().startsWith(at(a.path).toLowerCase());
+function changesList(a) {
+	const all = journal().filter((e) => underPath(e, a)).reverse().slice(0, Math.max(1, Number(a.limit) || 40));
+	return all.length ? all.map((e) => e.id + "  " + new Date(e.t).toLocaleString() + "  " + (e.how === "undo" ? "undone" : e.had ? "changed" : "created") + "  " + e.path).join("\n") + "\n(newest first; undo_changes puts any of them back)" : "No changes made here yet.";
+}
+// (newest first; undoing an earlier change of a file also takes back the later changes to that same file, so the file
+// is exactly as it was before it)
+function undoChanges(a) {
+	const all = journal(), ids = new Set(String(a.ids || "").split(/[\s,]+/).filter(Boolean));
+	let pick;
+	if (ids.size) pick = all.filter((e) => ids.has(e.id));
+	else if (a.since) { const i = all.findIndex((e) => e.id === String(a.since)); if (i < 0) throw new Error("No change " + a.since + ": see changes."); pick = all.slice(i); }
+	else if (Number(a.last) > 0) pick = all.filter((e) => underPath(e, a)).slice(-Number(a.last));
+	else throw new Error("Say which: ids, since (a change id) or last (how many).");
+	if (!pick.length) throw new Error("Nothing matches: see changes.");
+	const first = new Map();
+	for (const e of all) if (pick.some((x) => x.path === e.path && x.t <= e.t) && !first.has(e.path)) first.set(e.path, e);
+	const out = [];
+	for (const [p, e] of first) {
+		if (inVault(p)) continue;
+		remember(p, "undo");
+		if (e.had) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, gunzipSync(readFileSync(join(HDIR, e.id + ".gz")))); out.push("put back " + p); }
+		else if (existsSync(p)) { unlinkSync(p); out.push("removed " + p + " (it didn't exist before)"); }
+	}
+	return out.join("\n") + "\n(undoing is kept too: undo these the same way to have them back)";
+}
 const VAULT_NO = "That's Celestin's vault on this computer (the saved passwords and cards, and its browser's sign-ins): no AI reads, lists, changes or runs anything in it.";
 // a real card number (the Luhn check every card number passes), its brand, and how the AI sees it: the last 4 digits only
 const luhn = (n) => { let t = 0; for (let i = 0; i < n.length; i++) { let d = +n[n.length - 1 - i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } t += d; } return n.length >= 12 && n.length <= 19 && t % 10 === 0; };
@@ -1162,6 +1202,7 @@ async function useComputer1(name, a) {
 	if (name === "write_file") {
 		const p = at(a.path);
 		mkdirSync(dirname(p), { recursive: true });
+		remember(p, "write");
 		writeFileSync(p, String(a.content ?? ""));
 		return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines).");
 	}
@@ -1170,9 +1211,12 @@ async function useComputer1(name, a) {
 		const n = old ? was.split(old).length - 1 : 0;
 		if (!n) throw new Error("old_text isn't in " + p + " exactly as written. Read the file and copy it exactly.");
 		if (n > 1 && !a.replace_all) throw new Error("old_text appears " + n + " times in " + p + ": give more of the text around it, or set replace_all.");
+		remember(p, "edit");
 		writeFileSync(p, a.replace_all ? was.split(old).join(String(a.new_text ?? "")) : was.replace(old, () => String(a.new_text ?? "")));
 		return text("Changed " + p + (n > 1 ? " (" + n + " places)" : "") + ".");
 	}
+	if (name === "changes") return text(changesList(a));
+	if (name === "undo_changes") return text(undoChanges(a));
 	if (name === "list_files") {
 		const root = at(a.path), re = a.pattern ? globRe(a.pattern) : null, out = [];
 		walk(root, (p) => { const r = relative(root, p).replace(/\\/g, "/"); if (!re || re.test(r) || re.test(r.split("/").pop())) out.push(r); if (out.length >= 2000) return false; });
