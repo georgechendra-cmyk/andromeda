@@ -212,6 +212,7 @@ async function route(req, env, ctx, url) {
 	if ((cl = p.match(/^\/api\/mate\/slack\/([a-f0-9]{24})$/)) && m === "POST") return mateSlack(req, env, ctx, cl[1]);
 	if ((cl = p.match(/^\/api\/mate\/teams\/([a-f0-9]{24})$/)) && m === "POST") return mateTeams(req, env, ctx, cl[1]);
 	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/notify$/)) && m === "POST") return appNotify(req, env, cl[1]);
+	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/check-email$/)) && m === "GET") return appCheckEmail(env, cl[1], url.searchParams.get("e"), url.searchParams.get("n"));
 	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/([\w.-]{1,40})$/)) && (m === "POST" || m === "GET")) return appRows(req, env, cl[1], cl[2], m);
 	if (p === "/api/media/models" && m === "GET") return json(wsOn(env) ? await wsCatalog(env) : gwMediaCatalog(await gwMedia(env, ownerKeyOk(req, env) ? undefined : (await config(env)).publicGateways)));
 	// a shared chat: anyone with its link can read it; a picture shared with an app, anyone with its link can fetch
@@ -5793,6 +5794,47 @@ async function appRows(req, env, key, coll, m) {
 	const rid = id();
 	await env.DB.prepare("INSERT INTO app_rows (id, app, coll, data, ip, seen, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(rid, key, coll, raw, ip, pub ? 1 : 0, t).run();
 	return json({ id: rid });
+}
+// ---- is an email address real enough to write to. Its form; whether its domain exists and takes mail at all (its mail
+// servers, or an address record when it has none; "0 ." says it never takes any), from public DNS; whether it's a shared
+// inbox (the role names of RFC 2142) rather than a person; whether its domain has a website; and, given the person's
+// name, whether their own website names them. Whether one mailbox exists only its mail server knows, on port 25, which
+// this server can't reach: so a domain that takes mail is "can receive", never "certain"; a bounce after the first email
+// is the final word.
+const ROLE_MAIL = /^(info|sales|support|marketing|abuse|noc|security|postmaster|hostmaster|usenet|news|webmaster|www|uucp|ftp|no-?reply|admin|contact|hello|office|team|enquiries|inquiries)$/i;
+async function dohLook(name, type) {
+	const r = await fetch("https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(name) + "&type=" + type, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(6000) });
+	const j = await r.json().catch(() => ({}));
+	return { status: j.Status, data: (j.Answer || []).filter((x) => x.type === { MX: 15, A: 1 }[type]).map((x) => String(x.data)) };
+}
+async function emailCheck(raw, name) {
+	const email = String(raw || "").trim().toLowerCase().slice(0, 254);
+	const m = email.match(/^([a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64})@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/);
+	if (!m || /^\.|\.\.|\.$/.test(m[1])) return { email, ok: false, verdict: "not an email address", why: "It isn't written like an email address." };
+	const [, local, domain] = m;
+	const [mx, a] = await Promise.all([dohLook(domain, "MX"), dohLook(domain, "A")]);
+	if (mx.status === 3) return { email, ok: false, verdict: "no such domain", domain, why: domain + " doesn't exist, so nothing sent there arrives." };
+	const never = mx.data.some((x) => /^0\s+\.$/.test(x.trim())), servers = mx.data.map((x) => x.replace(/^\d+\s+/, "").replace(/\.$/, "")).filter(Boolean);
+	const takes = !never && (servers.length > 0 || a.data.length > 0), role = ROLE_MAIL.test(local.split("+")[0]), website = a.data.length > 0;
+	let named = null;
+	const who = String(name || "").trim().slice(0, 80);
+	if (who && website) {
+		// (their own site: its home page, then the usual pages that list people)
+		const words = who.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+		named = false;
+		for (const path of ["", "about", "team", "about-us", "contact"]) {
+			const t = await pageText("https://" + domain + "/" + path, 60000).catch(() => null);
+			const low = String((t && t.text) || "").toLowerCase();
+			if (low && words.length && words.every((w) => low.includes(w))) { named = "https://" + domain + "/" + path; break; }
+		}
+	}
+	const verdict = !takes ? "can't receive email" : role ? "can receive (a shared inbox, not a person)" : "can receive";
+	const why = !takes ? (never ? domain + " says it never takes email." : domain + " has no mail server.") : "Its domain takes email" + (servers.length ? " (" + servers[0] + ")" : "") + ". Whether this one mailbox exists, only a bounce after the first email shows." + (role ? " It's a shared inbox (" + local + "@), not a person." : "") + (named ? " " + who + " is named on " + named + "." : named === false ? " " + who + " isn't named on " + domain + "'s own pages." : "");
+	return { email, ok: takes, verdict, domain, mail_servers: servers.slice(0, 5), role, website, ...(who ? { named } : {}), mailbox: "unknown", why };
+}
+async function appCheckEmail(env, key, e, n) {
+	if (!(await env.DB.prepare("SELECT 1 AS x FROM app_keys WHERE key = ?").bind(key).first())) throw fail(404, "This app's backend isn't switched on.");
+	return json(await emailCheck(e, n));
 }
 async function appNotify(req, env, key) {
 	const app = await env.DB.prepare("SELECT * FROM app_keys WHERE key = ?").bind(key).first();
