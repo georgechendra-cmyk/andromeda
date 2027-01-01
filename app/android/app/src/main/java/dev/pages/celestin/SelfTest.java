@@ -13,10 +13,11 @@ class SelfTest {
 		h.bar(true, "Working", "Testing its hands", null);
 		new Handler(Looper.getMainLooper()).postDelayed(() -> step(h, 0), 4000);
 	}
+	// (not "Airplane mode": Android leaves that row out of what it tells a service like this one, though it is in the picture)
 	static final String[][] STEPS = {
 		{ "sees the screen", "screenshot", "{}", "x and y are pixels" },
 		{ "opens an app by its name, and proves it's there", "act", "{\"steps\":[{\"do\":\"open\",\"app\":\"settings\"},{\"do\":\"expect\",\"name\":\"Network & internet\",\"ms\":9000}]}", "Checked: \"Network & internet\" is there" },
-		{ "presses by name, and gets there", "act", "{\"steps\":[{\"do\":\"tap\",\"name\":\"Network & internet\"},{\"do\":\"expect\",\"name\":\"Airplane mode\",\"ms\":9000}]}", "Checked: \"Airplane mode\" is there" },
+		{ "presses by name, and gets there", "act", "{\"steps\":[{\"do\":\"tap\",\"name\":\"Network & internet\"},{\"do\":\"expect\",\"name\":\"Hotspot & tethering\",\"ms\":9000}]}", "Checked: \"Hotspot & tethering\" is there" },
 		{ "goes back", "act", "{\"steps\":[{\"do\":\"press\",\"key\":\"back\"},{\"do\":\"expect\",\"name\":\"Network & internet\",\"ms\":6000}]}", "Checked: \"Network & internet\"" },
 		{ "swipes and draws", "act", "{\"steps\":[{\"do\":\"swipe\",\"x\":250,\"y\":800,\"to_x\":250,\"to_y\":400,\"ms\":250},{\"do\":\"draw\",\"strokes\":[[100,300,200,420,300,300],[120,500,280,500]]}]}", "Drew 2 strokes" },
 		{ "says plainly what isn't there", "act", "{\"steps\":[{\"do\":\"tap\",\"name\":\"Nothing called this\"}]}", "There's nothing called" },
@@ -24,7 +25,7 @@ class SelfTest {
 	// (what Android says is on the screen, for finding out why something wasn't found)
 	static void seen(Hands h) {
 		StringBuilder b = new StringBuilder("tree:");
-		for (AccessibilityNodeInfo r : h.roots()) { int[] c = { 0, 0, 0 }; ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>(); q.add(r); while (!q.isEmpty() && c[0] < 3000) { AccessibilityNodeInfo n = q.poll(); c[0]++; if (n.isVisibleToUser()) c[1]++; if (n.getText() != null) c[2]++; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo k = n.getChild(i); if (k != null) q.add(k); else b.append(" (child ").append(i).append(" of ").append(n.getClassName()).append(" missing)"); } } b.append(" window ").append(r.getWindowId()).append(" ").append(r.getPackageName()).append(": ").append(c[0]).append(" things, ").append(c[1]).append(" visible, ").append(c[2]).append(" with words, 'Airplane' found by Android ").append(r.findAccessibilityNodeInfosByText("Airplane").size()).append("x;"); }
+		for (AccessibilityNodeInfo r : h.roots()) { int[] c = { 0, 0, 0 }; ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>(); q.add(r); while (!q.isEmpty() && c[0] < 3000) { AccessibilityNodeInfo n = q.poll(); c[0]++; if (n.isVisibleToUser()) c[1]++; if (n.getText() != null) c[2]++; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo k = n.getChild(i); if (k != null) q.add(k); else b.append(" (child ").append(i).append(" of ").append(n.getClassName()).append(" missing)"); } } b.append(" window ").append(r.getWindowId()).append(" ").append(r.getPackageName()).append(": ").append(c[0]).append(" things, ").append(c[1]).append(" visible, ").append(c[2]).append(" with words, 'Hotspot' found by Android ").append(r.findAccessibilityNodeInfosByText("Hotspot").size()).append("x;"); }
 		log(b.toString());
 	}
 	static void step(Hands h, int i) {

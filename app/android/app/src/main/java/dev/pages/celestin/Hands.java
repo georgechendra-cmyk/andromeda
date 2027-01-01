@@ -207,5 +207,5 @@ public class Hands extends AccessibilityService {
 	}
 	static String plain(String t) { return t.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s\\u00a0\\u2010-\\u2015-]+", " "); }
 	// what can be pressed or read there now, in its own words: said when something isn't found, so the next try isn't a guess
-	String there() { if (PRIVATE.matcher(frontApp()).find()) return ""; LinkedHashSet<String> l = new LinkedHashSet<>(); walk((n, t) -> { if (t.length() <= 60) l.add(t); return l.size() < 30; }); return l.isEmpty() ? " Nothing on this screen has a name: use the picture." : " What's there by name: " + String.join("; ", l) + "."; }
+	String there() { if (PRIVATE.matcher(frontApp()).find()) return ""; LinkedHashSet<String> l = new LinkedHashSet<>(); walk((n, t) -> { if (t.length() <= 60) l.add(t); return l.size() < 30; }); return l.isEmpty() ? " Nothing on this screen has a name: use the picture." : " What's there by name: " + String.join("; ", l) + ". (Not everything gives its name: the picture shows the rest.)"; }
 }
