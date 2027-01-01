@@ -1,0 +1,38 @@
+Celestin.shortcut: OK
+== Celestin
+didn't: 142
+== Binary
+didn't: 142
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+total 8
+drwxr-xr-x   3 runner  staff   96 Jan  1 17:09 .
+drwxr-xr-x  29 runner  staff  928 Jan  1 17:09 ..
+-rw-r--r--   1 runner  staff  134 Jan  1 17:11 RESULT.txt
+== what it was waiting for
+2027-01-01 17:09:16.612 Df siriactionsd[365:140b] [com.apple.shortcuts:VoiceShortcutClient] -[WFOutOfProcessWorkflowController runWorkflowWithDescriptor:request:error:] Getting runner to run workflow with request: (<WFSageWorkflowRunRequest: 0xaa8f22300, runSource: spotlight-tool, input: no, present
+2027-01-01 17:09:16.612 Df siriactionsd[365:140b] [com.apple.shortcuts:VoiceShortcutClient] -[WFOutOfProcessWorkflowController runnerWithError:synchronous:reason:] Creating new connection
+2027-01-01 17:09:32.781 Df siriactionsd[365:bd9] [com.apple.xpc:connection] [0xaa920d540] Re-initialization successful; calling out to event handler with XPC_ERROR_CONNECTION_INTERRUPTED
+2027-01-01 17:09:46.353 Df siriactionsd[365:bd9] (UserManagement) (501) Could not get launch persona Info for current pid:365 with error:No such process
+2027-01-01 17:09:46.353 Df siriactionsd[365:bd9] (UserManagement) (501) Could not get launch persona Info for current pid:365 with error:No such process
+2027-01-01 17:09:46.370 Df siriactionsd[365:bd9] [com.apple.shortcuts:CloudKitSync] +[WFCloudKitSyncSession fetchCloudKitSyncFlagsIfNecessaryWithCompletionHandler:]_block_invoke Finished fetching sync flags record from CloudKit, item.defaultShortcutsVersion = 0, item.migratedVoiceShortcuts = 0, erro
+2027-01-01 17:09:46.370 Df siriactionsd[365:1c53] [com.apple.shortcuts:Daemon] <Failed DaemonTask: VCDaemon.migrateFromCloudKit, reason: <CKError 0xaa93e5290: "Not Authenticated" (9/1002); "This request requires an authenticated account">, queue: (runningCount: 1, queuedTasks (6): [ShortcutSpotlight
+2027-01-01 17:09:46.371 Df siriactionsd[365:bd9] [com.apple.cloudkit:OP] Finished operation <CKFetchRecordsOperation: 0xaa91dcc00; operationGroup={ operationGroupID=A6FBC50710307F53, shortened-name=InitialSetup }, databaseScope=Private, operationID=D85A7211C50CCD78, resolvedConfig={ timeoutForReques
+2027-01-01 17:09:46.396 E  siriactionsd[365:1c53] [com.apple.appintents:General] Unable to create a bundle record for com.apple.ShortcutsActions.ShortcutsTopHitsExtension: Error Domain=NSOSStatusErrorDomain Code=-10814 "kLSApplicationNotFoundErr: E.g. no application claims the file" UserInfo={_LSLin
+2027-01-01 17:09:46.396 Df siriactionsd[365:1c53] [com.apple.shortcuts:Daemon] <Failed DaemonTask: WFTopHitsAppShortcutsUpdater.refresh-app-shortcut-parameters, reason: Error Domain=NSOSStatusErrorDomain Code=-10814 "kLSApplicationNotFoundErr: E.g. no application claims the file" UserInfo={_LSLine=1
+2027-01-01 17:09:46.398 A  siriactionsd[365:bd9] (CloudKit) client/account-status
+2027-01-01 17:09:46.398 A  siriactionsd[365:bd9] (CloudKit) client/account-info
+2027-01-01 17:09:46.404 A  siriactionsd[365:bd9] (CloudKit) client/account-info
+2027-01-01 17:09:46.411 Df siriactionsd[365:1c53] [com.apple.BoardServices:XPCErrors] [C:1] Alloc com.apple.donotdisturb.service.non-launching
+2027-01-01 17:09:46.417 E  siriactionsd[365:bd9] [com.apple.shortcuts:Walrus] -[VCCKShortcutSyncCoordinator updateAccountStatusAndMetadata] Could not determine walrus status, previous logs may contain the reason.
+2027-01-01 17:09:46.417 F  siriactionsd[365:2180] [com.apple.defaults:User Defaults] Couldn't read values in CFPrefsPlistSource<0xaaa4ee300> (Domain: com.apple.appleaccount, User: kCFPreferencesCurrentUser, ByHost: No, Container: (null), Contents Need Refresh: Yes): accessing these preferences requi
+2027-01-01 17:09:46.418 F  siriactionsd[365:bd9] [com.apple.defaults:User Defaults] Couldn't read values in CFPrefsPlistSource<0xaaa4ee300> (Domain: com.apple.appleaccount, User: kCFPreferencesCurrentUser, ByHost: No, Container: (null), Contents Need Refresh: Yes): accessing these preferences requir
+2027-01-01 17:09:46.418 A  siriactionsd[365:bd9] (CloudKit) client/account-info
+2027-01-01 17:09:46.418 E  siriactionsd[365:bd9] [com.apple.shortcuts:Walrus] -[VCCKShortcutSyncCoordinator updateAccountStatusAndMetadata] Could not determine walrus status, previous logs may contain the reason.
+2027-01-01 17:09:46.420 F  siriactionsd[365:bd9] [com.apple.defaults:User Defaults] Couldn't read values in CFPrefsPlistSource<0xaaa4ee300> (Domain: com.apple.appleaccount, User: kCFPreferencesCurrentUser, ByHost: No, Container: (null), Contents Need Refresh: Yes): accessing these preferences requir
+2027-01-01 17:10:27.480 A  shortcuts[2171:2969] (Security) SecKeyVerifySignature
+2027-01-01 17:10:27.559 Df shortcuts[2171:296c] (UserManagement) (501) Could not get launch persona Info for current pid:2171 with error:No such process
+2027-01-01 17:10:27.560 Df shortcuts[2171:296c] (UserManagement) (501) Could not get launch persona Info for current pid:2171 with error:No such process
+2027-01-01 17:10:27.815 E  shortcuts[2171:296b] [com.apple.shortcuts:Interchange] -[WFInterchangeAppRegistry _appsWithIdentifiers:] Failed to load a definition for com.apple.mobiletimer-framework.MobileTimerIntents
+2027-01-01 17:10:27.975 Df shortcuts[2171:296b] [com.apple.contacts:api-triage] 0001 Entry point: enumerateContactsWithFetchRequest:error:usingBlock:
