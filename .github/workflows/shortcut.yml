@@ -1,0 +1,27 @@
+name: The iPhone shortcut
+# Checks Celestin's iPhone shortcut and has it signed by a Mac (an iPhone opens only signed ones). What came of it goes to the
+# shortcut-signed branch.
+on:
+  push:
+    branches: [main]
+    paths: ["assets/celestin.plist", ".github/workflows/shortcut.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sign:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir out && cp assets/celestin.plist Celestin-plain.shortcut
+          plutil -lint Celestin-plain.shortcut | tee out/RESULT.txt
+          plutil -convert binary1 Celestin-plain.shortcut
+          for m in anyone people-who-know-me; do
+            echo "== $m" >> out/RESULT.txt
+            perl -e 'alarm 120; exec @ARGV' shortcuts sign --mode $m --input Celestin-plain.shortcut --output "out/Celestin-$m.shortcut" >> out/RESULT.txt 2>&1 || echo "didn't: $?" >> out/RESULT.txt
+          done
+          sw_vers >> out/RESULT.txt; ls -la out >> out/RESULT.txt
+          cd out && git init -q -b shortcut-signed && git add -A && git -c user.name=andromeda-bot -c user.email=andromeda-bot@users.noreply.github.com commit -qm "The iPhone shortcut, signed"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" shortcut-signed
