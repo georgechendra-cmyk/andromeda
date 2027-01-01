@@ -5634,6 +5634,44 @@ async function pRead(path) {
 	return text;
 }
 // a change: on disk straight away in a folder, waiting to be committed on GitHub. null deletes the file.
+// ---- told at once when a change broke the file: a missing bracket is found in the same step that made it, free, instead of
+// minutes and several paid turns later. Only what surely is broken is said: a file still being written in parts, one in a
+// language that isn't read here, and one that was already broken stay quiet
+let ACORN = null;
+const acornLib = () => (ACORN = ACORN || loadScript("https://cdn.jsdelivr.net/npm/acorn@8.15.0/dist/acorn.min.js").then(() => window.acorn, () => null));
+async function brokenAt(path, text) {
+	if (!text || text.length > 6e6) return null;
+	if (/\.json$/i.test(path)) {
+		try { JSON.parse(text); return null; } catch (e) {
+			if (/(^|\/)([tj]sconfig[^/]*|\.[^/]+)\.json$/i.test(path) || /^\s*\/[/*]/m.test(text)) return null;
+			const m = /position (\d+)/.exec(e.message), at = m ? +m[1] : text.length;
+			return { line: text.slice(0, at).split("\n").length, why: e.message.replace(/^JSON\.parse: /, "").slice(0, 140), end: at >= text.trimEnd().length };
+		}
+	}
+	const html = /\.html?$/i.test(path);
+	if (!html && !/\.[mc]?js$/i.test(path)) return null;
+	const A = await Promise.race([acornLib(), sleep(6000)]).catch(() => null);
+	if (!A) return null;
+	const parts = [];
+	if (html) { for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) if (!/\bsrc\s*=/i.test(m[1]) && /^(?:|module|text\/javascript|application\/javascript)$/i.test((/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(m[1]) || [, ""])[1])) parts.push({ code: m[2], at: m.index + m[0].indexOf(">") + 1, mod: /module/i.test(m[1]) }); }
+	else parts.push({ code: text, at: 0, mod: /\.mjs$/i.test(path) || /^\s*(import\b(?!\s*\()|export\b)/m.test(text) });
+	for (const p of parts) {
+		const read = (sourceType) => { try { A.parse(p.code, { ecmaVersion: "latest", sourceType, allowReturnOutsideFunction: !html, allowAwaitOutsideFunction: true, allowHashBang: true }); return null; } catch (e) { return e; } };
+		const e = read(p.mod ? "module" : "script");
+		if (!e || !(e instanceof SyntaxError) || (!html && !p.mod && !read("module"))) continue;
+		// (something newer than this reader knows, or JSX: the browser itself has the last word on plain code)
+		if (!p.mod) { try { new Function(p.code); continue; } catch (x) { if (!(x instanceof SyntaxError)) continue; } }
+		if (!html && /from\s*["'](?:react|preact)|React\.|return\s*\(?\s*<[A-Za-z>]/.test(p.code)) continue;
+		return { line: text.slice(0, p.at + (e.pos || 0)).split("\n").length, why: String(e.message).replace(/\s*\(\d+:\d+\)$/, ""), end: !html && (e.pos || 0) >= p.code.trimEnd().length };
+	}
+	return null;
+}
+async function brokenNote(path, text, was, whole) {
+	const b = await brokenAt(path, text).catch(() => null);
+	if (!b || (b.end && !whole) || (was && (await brokenAt(path, was).catch(() => null)))) return "";
+	const ls = text.split("\n"), from = Math.max(0, b.line - 4);
+	return "\n\nThis change BROKE the file: nothing in it can run now. Line " + b.line + ": " + b.why + (b.end ? " (something opened earlier is never closed)" : "") + ". Fix it before anything else:\n" + ls.slice(from, b.line + 2).map((l, i) => String(from + i + 1).padStart(6) + "\t" + l.slice(0, 200)).join("\n");
+}
 async function pWrite(path, text, run) {
 	path = normPath(path);
 	const before = projectHas(path) ? await pRead(path).catch(() => null) : null;
@@ -6724,14 +6762,15 @@ async function runTool(name, a, run, msg) {
 			await pWrite(p, out, run);
 			const d = lineDiff(t, out);
 			log("Edited " + p, "+" + d.add + " −" + d.del);
-			return "Edited " + p + " (+" + d.add + " −" + d.del + " lines, at line " + d.at + ").";
+			return "Edited " + p + " (+" + d.add + " −" + d.del + " lines, at line " + d.at + ")." + (await brokenNote(p, out, t, true));
 		}
 		if (name === "write_file") {
 			const p = normPath(a.path), had = projectHas(p), text = String(a.content ?? "");
 			if (!p) return "Give the file a path.";
 			await pWrite(p, text, run);
+			const hurt = await brokenNote(p, text, "", false);
 			log((had ? "Rewrote " : "Created ") + p, text.split("\n").length + " lines");
-			return (had ? "Rewrote " : "Created ") + p + ".";
+			return (had ? "Rewrote " : "Created ") + p + "." + hurt;
 		}
 		if (name === "append_file") {
 			const p = normPath(a.path), text = String(a.content ?? "");
@@ -6739,7 +6778,7 @@ async function runTool(name, a, run, msg) {
 			const had = projectHas(p), was = had ? await pRead(p) : "";
 			await pWrite(p, was + (was && !was.endsWith("\n") && !text.startsWith("\n") ? "\n" : "") + text, run);
 			log((had ? "Added to " : "Created ") + p, "+" + text.split("\n").length + " lines");
-			return (had ? "Added " + text.split("\n").length + " lines to " : "Created ") + p + ".";
+			return (had ? "Added " + text.split("\n").length + " lines to " : "Created ") + p + "." + (await brokenNote(p, was + (was && !was.endsWith("\n") && !text.startsWith("\n") ? "\n" : "") + text, "", false));
 		}
 		if (name === "delete_file") {
 			const p = normPath(a.path);

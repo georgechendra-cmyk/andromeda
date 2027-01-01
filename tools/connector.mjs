@@ -14,7 +14,8 @@
 // Only Celestin can use it: it listens on this computer alone, answers only Celestin's own pages, and wants the
 // pairing code it makes (its icon's Open Celestin pairs the browser by itself).
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import vm from "node:vm";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, appendFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -1109,6 +1110,44 @@ async function videoWatch(a) {
 		return { text, data: { title: info.title, seconds: Math.round(info.d), upTo: Math.round(dur), captions, frames: shots } };
 	} finally { await b.send("Target.closeTarget", { targetId: tid }).catch(() => {}); }
 }
+// ---- told at once when a change broke the file (JavaScript, a page's scripts, JSON, Python): read, never run. Only what
+// surely is broken is said: a file still being written in parts, or one that was already broken, stays quiet
+const checkedBy = (exe, args, input) => new Promise((done) => { const c = execFile(exe, args, { timeout: 6000, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }, (e, out, err) => done(String(err || ""))); c.on("error", () => done("")); try { c.stdin.on("error", () => {}); c.stdin.end(input); } catch {} });
+async function brokenAt(p, t) {
+	if (!t || t.length > 8e6) return null;
+	if (/\.json$/i.test(p)) {
+		try { JSON.parse(t); return null; } catch (e) {
+			if (/^([tj]sconfig.*|\..*|settings|launch|tasks|keybindings|extensions)\.json$/i.test(p.split(/[\\/]/).pop()) || /^\s*\/[/*]/m.test(t)) return null;
+			const m = /position (\d+)/.exec(e.message), i = m ? +m[1] : t.length;
+			return { line: t.slice(0, i).split("\n").length, why: e.message.slice(0, 140), end: i >= t.trimEnd().length };
+		}
+	}
+	const last = t.trimEnd().split("\n").length;
+	if (/\.py$/i.test(p)) {
+		const code = "import ast,sys\ntry:\n ast.parse(sys.stdin.buffer.read())\nexcept SyntaxError as e:\n sys.stderr.write('BROKEN %s %s' % (e.lineno or 0, e.msg))";
+		for (const exe of process.platform === "win32" ? ["python", "py"] : ["python3", "python"]) { const m = /BROKEN (\d+) (.*)/.exec(await checkedBy(exe, ["-I", "-c", code], t)); if (m) return { line: +m[1] || 1, why: m[2].slice(0, 140), end: +m[1] >= last }; }
+		return null;
+	}
+	const html = /\.html?$/i.test(p);
+	if (!html && !/\.[mc]?js$/i.test(p)) return null;
+	const parts = [];
+	if (html) { for (const m of t.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) if (!/\bsrc\s*=/i.test(m[1]) && /^(?:|module|text\/javascript|application\/javascript)$/i.test((/\btype\s*=\s*["']?([^"'\s>]*)/i.exec(m[1]) || [, ""])[1])) parts.push({ code: m[2], at: m.index + m[0].indexOf(">") + 1, mod: /module/i.test(m[1]) }); }
+	else parts.push({ code: t.replace(/^#!.*/, ""), at: 0, mod: /\.mjs$/i.test(p) || /^\s*(import\b(?!\s*\()|export\b)/m.test(t) });
+	for (const x of parts) {
+		let why = "", line = 0;
+		if (!x.mod) { try { new vm.Script(html ? x.code : "(async function (exports, require, module, __filename, __dirname) {" + x.code + "\n})", { filename: "f.js" }); continue; } catch (e) { if (!(e instanceof SyntaxError)) continue; why = e.message; line = Number((/^f\.js:(\d+)/.exec(e.stack || "") || [])[1]) || 1; } }
+		else { const err = await checkedBy(process.execPath, ["--check", "--input-type=module", "-"], x.code), m = /SyntaxError: (.*)/.exec(err); if (!m) continue; why = m[1]; line = Number((/^(?:\[stdin\]|file:[^\n]*?|[^\n]*?):(\d+)\s*$/m.exec(err) || [])[1]) || 1; }
+		if (!html && /from\s*["'](?:react|preact)|React\.|return\s*\(?\s*<[A-Za-z>]/.test(x.code)) continue;
+		return { line: t.slice(0, x.at).split("\n").length + line - 1, why: why.slice(0, 160), end: !html && (line >= x.code.trimEnd().split("\n").length || /end of input/i.test(why)) };
+	}
+	return null;
+}
+async function brokenNote(p, t, was, whole) {
+	const b = await brokenAt(p, t).catch(() => null);
+	if (!b || (b.end && !whole) || (was && (await brokenAt(p, was).catch(() => null)))) return "";
+	const ls = t.split("\n"), from = Math.max(0, b.line - 4);
+	return "\n\nThis change BROKE the file: nothing in it can run now. Line " + b.line + ": " + b.why + (b.end ? " (something opened earlier is never closed)" : "") + ". Fix it before anything else:\n" + ls.slice(from, b.line + 2).map((l, i) => String(from + i + 1).padStart(6) + "\t" + l.slice(0, 200)).join("\n");
+}
 async function callTool(name, a) {
 	if (name === "call_watch") { const r = await videoWatch(a); return { content: text(r.text), structured: r.data }; }
 	if (name === "call_join") return text(await callJoin(a));
@@ -1229,13 +1268,13 @@ async function useComputer1(name, a) {
 		return text(out.join("\n") + (i < Math.min(lines.length, from - 1 + n) ? "\n(stopped at about 60,000 characters: read on from line " + (i + 1) + ")" : "") + (lines.length > i ? "\n(" + lines.length + " lines in all)" : ""));
 	}
 	if (name === "write_file") {
-		const p = at(a.path);
+		const p = at(a.path), hurt = () => brokenNote(p, String(a.content ?? ""), "", false);
 		mkdirSync(dirname(p), { recursive: true });
 		remember(p, "write");
 		const shown = a.show ? await writeInFront(p, String(a.content ?? "")) : "";
 		writeFileSync(p, String(a.content ?? ""));
-		if (a.show) return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines)" + (shown ? ", in front of them in " + shown : " (there's no code editor here to show it in)") + ".");
-		return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines).");
+		if (a.show) return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines)" + (shown ? ", in front of them in " + shown : " (there's no code editor here to show it in)") + "." + (await hurt()));
+		return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines)." + (await hurt()));
 	}
 	if (name === "edit_file") {
 		const p = at(a.path), was = readFileSync(p, "utf8"), old = String(a.old_text ?? "");
@@ -1243,8 +1282,9 @@ async function useComputer1(name, a) {
 		if (!n) throw new Error("old_text isn't in " + p + " exactly as written. Read the file and copy it exactly.");
 		if (n > 1 && !a.replace_all) throw new Error("old_text appears " + n + " times in " + p + ": give more of the text around it, or set replace_all.");
 		remember(p, "edit");
-		writeFileSync(p, a.replace_all ? was.split(old).join(String(a.new_text ?? "")) : was.replace(old, () => String(a.new_text ?? "")));
-		return text("Changed " + p + (n > 1 ? " (" + n + " places)" : "") + ".");
+		const now = a.replace_all ? was.split(old).join(String(a.new_text ?? "")) : was.replace(old, () => String(a.new_text ?? ""));
+		writeFileSync(p, now);
+		return text("Changed " + p + (n > 1 ? " (" + n + " places)" : "") + "." + (await brokenNote(p, now, was, true)));
 	}
 	if (name === "changes") return text(changesList(a));
 	if (name === "undo_changes") return text(undoChanges(a));

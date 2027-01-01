@@ -23,6 +23,7 @@ public class Main extends Activity {
 	static final String SITE = "https://celestin.pages.dev";
 	static Main me;
 	WebView web;
+	FrameLayout box;
 	JavaScriptReplyProxy line;
 	SpeechRecognizer ears;
 	TextToSpeech voice;
@@ -37,7 +38,7 @@ public class Main extends Activity {
 		me = this;
 		web = new WebView(this);
 		web.setBackgroundColor(0xff0d0c14);
-		FrameLayout box = new FrameLayout(this);
+		box = new FrameLayout(this);
 		box.addView(web);
 		box.setOnApplyWindowInsetsListener((v, in) -> { android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(s.left, s.top, s.right, s.bottom); return WindowInsets.CONSUMED; });
 		box.setBackgroundColor(0xfff6f5fa);
@@ -60,7 +61,7 @@ public class Main extends Activity {
 			@Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
 				if (!r.isForMainFrame()) return;
 				v.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='margin:0;height:100vh;display:grid;place-content:center;gap:14px;text-align:center;font:17px sans-serif;background:#f6f5fa;color:#14121d'><b style='font-size:22px'>No internet</b><span>Celestin needs it to think. Trying again\u2026</span>", "text/html", "utf-8", null);
-				ui.postDelayed(() -> v.loadUrl(SITE + "/"), 5000);
+				ui.postDelayed(() -> v.loadUrl(SITE + "/#app"), 5000);
 			}
 			@Override public void onPageFinished(WebView v, String u) { if (BuildConfig.SELFTEST && u.startsWith(SITE)) SelfTest.page(Main.this); }
 		});
@@ -89,7 +90,7 @@ public class Main extends Activity {
 			@Override public void onError(String id) { over(id); }
 			void over(String id) { ui.post(() -> tell("spoken", "id", Integer.parseInt(id))); }
 		});
-		web.loadUrl(SITE + "/");
+		web.loadUrl(SITE + "/#app");
 	}
 	@Override protected void onResume() { super.onResume(); state(); }
 	@Override protected void onDestroy() { if (ears != null) ears.destroy(); voice.shutdown(); stopService(new Intent(this, Stay.class)); if (me == this) me = null; super.onDestroy(); }
@@ -110,6 +111,7 @@ public class Main extends Activity {
 	void take(JSONObject m) throws JSONException {
 		switch (m.getString("t")) {
 			case "hello": state(); break;
+			case "look": { int r = m.getInt("r"), g = m.getInt("g"), b = m.getInt("b"), on = r * 3 + g * 6 + b > 1280 ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0; box.setBackgroundColor(android.graphics.Color.rgb(r, g, b)); getWindow().getInsetsController().setSystemBarsAppearance(on, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS); break; }
 			case "enable": new AlertDialog.Builder(this).setTitle("Give Celestin hands on this phone").setMessage("1. Tap Open settings, find Celestin Hands Off and turn it on.\n\n2. If your phone says it's a restricted setting: come back, tap App info, then the three dots at the top, Allow restricted settings. Then do step 1 again.\n\nIt only acts while Hands Off is on and you've asked for something, and the X stops it at once.")
 				.setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNeutralButton("App info", (d, w) -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))).setNegativeButton("Not now", null).show(); break;
 			case "run": { String id = m.getString("id"); Hands h = Hands.me; if (h == null) { tell("phone", "id", id, "text", "Hands Off isn't turned on in this phone's Accessibility settings yet."); break; } h.run(m.getString("name"), new JSONObject(m.optString("args", "{}")), (text, pic) -> tell("phone", "id", id, "text", text, "pic", pic == null ? "" : pic)); break; }

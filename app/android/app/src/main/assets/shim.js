@@ -34,4 +34,8 @@
 	const S = { speaking: false, pending: false, paused: false, getVoices: () => state.voices || [], speak: (u) => { const id = ++n; says.set(id, u); S.speaking = true; send({ t: "say", id, text: u.text, lang: u.lang, rate: u.rate, pitch: u.pitch, voice: u.voice ? u.voice.name : "" }); }, cancel: () => { says.clear(); S.speaking = false; send({ t: "hush" }); }, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} };
 	Object.defineProperty(window, "speechSynthesis", { configurable: true, value: S });
 	send({ t: "hello" });
+	// the phone's own bars take the page's colour, whichever look it's in
+	let was = "";
+	const look = () => { const b = document.body && getComputedStyle(document.body).backgroundColor, m = /(\d+)\D+(\d+)\D+(\d+)(?:\D+([\d.]+))?/.exec(b || ""); if (!m || m[4] === "0" || b === was) return; was = b; send({ t: "look", r: +m[1], g: +m[2], b: +m[3] }); };
+	addEventListener("DOMContentLoaded", () => { look(); new MutationObserver(() => setTimeout(look, 60)).observe(document.documentElement, { attributes: true }); new MutationObserver(() => setTimeout(look, 60)).observe(document.body, { attributes: true }); setTimeout(look, 1500); });
 })();

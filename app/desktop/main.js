@@ -34,7 +34,7 @@ async function open(hash) {
 	win.webContents.on("did-create-window", (w, d) => { if (d.frameName !== "celestin-bar") return; w.setAlwaysOnTop(true, "screen-saver"); w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); w.webContents.insertCSS("#bar{-webkit-app-region:drag}#bar button,input{-webkit-app-region:no-drag}"); });
 	// (the app shows Celestin and nothing else: any other page opens in their own browser)
 	win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(HOME)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
-	await win.loadURL(HOME + "/" + (hash || "")).catch(() => {});
+	await win.loadURL(HOME + "/" + (hash || "#app")).catch(() => {});
 }
 app.whenReady().then(async () => {
 	const own = startHelper(), ours = (u) => { try { return new URL(u).origin === new URL(HOME).origin; } catch { return false; } };

@@ -27,7 +27,7 @@ public class Hands extends AccessibilityService {
 	final Handler ui = new Handler(Looper.getMainLooper());
 	LinearLayout bar; TextView head, text; View dot; WebView panel; Cursor arrow; WindowManager wm; WindowManager.LayoutParams barAt, arrowAt;
 
-	@Override protected void onServiceConnected() { me = this; wm = getSystemService(WindowManager.class); if (Main.me != null) Main.me.state(); if (BuildConfig.SELFTEST) SelfTest.hands(this); }
+	@Override protected void onServiceConnected() { me = this; wm = getSystemService(WindowManager.class); fresh(); if (Main.me != null) Main.me.state(); if (BuildConfig.SELFTEST) SelfTest.hands(this); }
 	@Override public boolean onUnbind(Intent i) { me = null; if (Main.me != null) Main.me.state(); return super.onUnbind(i); }
 	@Override public void onAccessibilityEvent(AccessibilityEvent e) { }
 	@Override public void onInterrupt() { stop = true; }
@@ -84,7 +84,11 @@ public class Hands extends AccessibilityService {
 	}
 	void nap(long ms) { long end = SystemClock.uptimeMillis() + ms; while (true) { if (stop) throw new Stopped(); long left = end - SystemClock.uptimeMillis(); if (left <= 0) return; SystemClock.sleep(Math.min(30, left)); } }
 	static final java.util.regex.Pattern PRIVATE = java.util.regex.Pattern.compile("camera|gallery|photos|\\.photo|authenticator|password|keepass|bitwarden", java.util.regex.Pattern.CASE_INSENSITIVE);
-	String frontApp() { AccessibilityNodeInfo r = getRootInActiveWindow(); return r == null || r.getPackageName() == null ? "" : r.getPackageName().toString(); }
+	// what's on the screen NOW: Android keeps a copy, and only renews it for changes it tells this service about, so a page that
+	// opened inside the same app looked like the old one
+	AccessibilityNodeInfo root() { if (Build.VERSION.SDK_INT >= 33) clearCache(); return getRootInActiveWindow(); }
+	void fresh() { if (Build.VERSION.SDK_INT >= 33) return; AccessibilityServiceInfo i = getServiceInfo(); if (i == null) return; i.eventTypes |= AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED | AccessibilityEvent.TYPE_VIEW_SCROLLED | AccessibilityEvent.TYPE_WINDOWS_CHANGED; setServiceInfo(i); }
+	String frontApp() { AccessibilityNodeInfo r = root(); return r == null || r.getPackageName() == null ? "" : r.getPackageName().toString(); }
 	static class Shot { Bitmap b; int err; }
 	String shot(StringBuilder said) throws Exception {
 		if (PRIVATE.matcher(frontApp()).find()) { said.append("(No picture: their camera, photos or passwords are open. Leave them alone unless they ask for them by name.)"); return null; }
@@ -146,7 +150,7 @@ public class Hands extends AccessibilityService {
 				said.append("Drew ").append(st.length()).append(" strokes.\n"); return;
 			}
 			case "type": {
-				AccessibilityNodeInfo r = getRootInActiveWindow(), f = r == null ? null : r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+				AccessibilityNodeInfo r = root(), f = r == null ? null : r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
 				if (f == null && r != null) f = firstField(r); if (f == null) throw new Exception("No text field is open: tap it first.");
 				if (f.isPassword()) throw new Exception("NOT DONE: that's a password field. They type it themselves.");
 				CharSequence was = f.isShowingHintText() || f.getText() == null ? "" : f.getText(); Bundle b = new Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, was + s.optString("text"));
@@ -154,7 +158,7 @@ public class Hands extends AccessibilityService {
 			}
 			case "press": {
 				String k = s.optString("key").toLowerCase(Locale.ROOT);
-				if (k.equals("enter")) { AccessibilityNodeInfo r = getRootInActiveWindow(), f = r == null ? null : r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT); if (f == null || !f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) throw new Exception("There's nothing to press enter in."); return; }
+				if (k.equals("enter")) { AccessibilityNodeInfo r = root(), f = r == null ? null : r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT); if (f == null || !f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId())) throw new Exception("There's nothing to press enter in."); return; }
 				int g = k.equals("back") ? GLOBAL_ACTION_BACK : k.equals("home") ? GLOBAL_ACTION_HOME : k.equals("recents") ? GLOBAL_ACTION_RECENTS : k.equals("notifications") ? GLOBAL_ACTION_NOTIFICATIONS : -1;
 				if (g < 0) throw new Exception("There's no key called \"" + k + "\" on a phone (back, home, recents, notifications, enter)."); performGlobalAction(g); return;
 			}
@@ -179,7 +183,7 @@ public class Hands extends AccessibilityService {
 	static String label(AccessibilityNodeInfo n) { CharSequence t = n.getText() != null && n.getText().length() > 0 ? n.getText() : n.getContentDescription(); return t == null ? "" : t.toString(); }
 	AccessibilityNodeInfo firstField(AccessibilityNodeInfo n) { if (n.isEditable() && n.isVisibleToUser()) return n; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo c = n.getChild(i); if (c == null) continue; AccessibilityNodeInfo f = firstField(c); if (f != null) return f; } return null; }
 	AccessibilityNodeInfo find(String q) {
-		String w = q.trim().toLowerCase(Locale.ROOT); if (w.isEmpty()) return null; AccessibilityNodeInfo best = null; int top = 0; ArrayDeque<AccessibilityNodeInfo> todo = new ArrayDeque<>(); AccessibilityNodeInfo r = getRootInActiveWindow(); if (r != null) todo.add(r);
+		String w = q.trim().toLowerCase(Locale.ROOT); if (w.isEmpty()) return null; AccessibilityNodeInfo best = null; int top = 0; ArrayDeque<AccessibilityNodeInfo> todo = new ArrayDeque<>(); AccessibilityNodeInfo r = root(); if (r != null) todo.add(r);
 		for (int seen = 0; !todo.isEmpty() && seen < 6000; seen++) { AccessibilityNodeInfo n = todo.poll(); if (n.isVisibleToUser()) for (CharSequence c : new CharSequence[] { n.getText(), n.getContentDescription() }) { if (c == null) continue; String l = c.toString().trim().toLowerCase(Locale.ROOT); int v = l.equals(w) ? 4 : l.startsWith(w) ? 2 : l.contains(w) ? 1 : 0; if (v > 0 && n.isClickable()) v++; if (v > top) { top = v; best = n; } } for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo c = n.getChild(i); if (c != null) todo.add(c); } }
 		return best;
 	}
