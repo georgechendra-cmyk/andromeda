@@ -23355,6 +23355,39 @@ const creditUsd = () => (pricing && pricing.creditUsd) || 0.01;
 // the owner's own view, in Your account: what Celestin is doing and costing right now
 // automatic QRIS payments, for the owner: the key their phone sends with each "money received" notification, the steps
 // to set it up, and what came in lately (matched, or kept for a look)
+// (something the server keeps, at its full address)
+const serverUrl = (u) => (/^\//.test(String(u || "")) ? SERVER + u : String(u || ""));
+// taking payments, for the owner: a picture of their QRIS, read and checked here, and a switch. Nothing to edit anywhere
+async function drawShop() {
+	const box = $("#ownerShop");
+	if (!box) return;
+	let j;
+	try { j = await api("/api/owner/shop"); } catch (e) { box.textContent = "Couldn't load: " + (e.message || e); return; }
+	box.innerHTML = '<b>Take payments</b><div class="help" style="margin:4px 0 8px">' + (j.image ? "People pay <b>" + esc(j.name || "you") + "</b> with any e-wallet or bank app: OVO, GoPay, DANA, ShopeePay." : "Choose a screenshot or photo of your QRIS (in OVO: the one people scan to pay you). It's read and checked here first.") + (j.answers ? "" : ' <b>Celestin can\'t answer right now</b>, so the shop stays closed until it can: nobody should pay for nothing.') + "</div>" +
+		(j.image ? '<img alt="Your QRIS" src="' + esc(serverUrl(j.image)) + '" style="width:120px;border-radius:12px;border:1px solid var(--line2);background:#fff;display:block;margin:0 0 10px">' : "") +
+		'<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn' + (j.image ? "" : " dark") + '" id="shPick">' + (j.image ? "Change the QRIS" : "Choose your QRIS picture") + "</button>" + (j.image ? '<button class="btn" id="shDel">Remove</button>' : "") + "</div>" +
+		(j.image ? '<div class="toggle" style="margin-top:8px"><div><div class="tl">Shop open</div><div class="td">' + (j.open ? "Plans and credits are on sale." : "Closed: nobody can buy yet.") + '</div></div><button class="sw' + (j.open ? " on" : "") + '" id="shOpen" aria-label="Shop open"></button></div>' : "") + '<p class="err" id="shErr" hidden></p>';
+	const err = (m) => { $("#shErr").hidden = false; $("#shErr").textContent = m; };
+	const save = async (b) => { try { await api("/api/owner/shop", { method: "POST", body: JSON.stringify(b) }); await drawShop(); loadPricing?.(); } catch (e) { err(String(e.message || e)); } };
+	$("#shPick").onclick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => { const r = new FileReader(); r.onload = async () => { try { const q = await shopPic(r.result); save({ image: q.image, name: q.name }); } catch (e) { err(String(e.message || e)); } }; if (i.files[0]) r.readAsDataURL(i.files[0]); }; i.click(); };
+	if ($("#shDel")) $("#shDel").onclick = (e) => twice(e.currentTarget, () => save({ remove: true }));
+	if ($("#shOpen")) $("#shOpen").onclick = () => save({ open: !j.open });
+}
+// (the picture is read as a QRIS: a photo of anything else, or a damaged code, would take people's money nowhere)
+async function shopPic(dataUrl) {
+	const raw = await qrOf(dataUrl).catch(() => null), q = raw ? qrisOf(raw) : null;
+	if (!q) throw new Error(raw ? "That's a QR code, but not a QRIS people can pay." : "No QR code could be read in that picture. A sharper, straight-on screenshot works best.");
+	if (!q.ok) throw new Error("That QRIS is damaged: its built-in check doesn't match. Take a fresh screenshot of it.");
+	if (!q.qris) throw new Error("That's a payment code, but not an Indonesian QRIS.");
+	if (q.amount) throw new Error("That QRIS has a fixed amount in it (Rp" + Number(q.amount).toLocaleString("id-ID") + "). Use your general one, where the payer types the amount.");
+	const im = new Image(); im.src = dataUrl; await im.decode();
+	const k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+	const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+	const image = c.toDataURL("image/jpeg", .9);
+	// (and it still reads, as people will scan it)
+	if ((await qrOf(image).catch(() => null)) !== raw) throw new Error("That picture is too blurry to scan. Take a fresh screenshot of your QRIS.");
+	return { image, name: q.merchant };
+}
 async function drawPayNotify(rotate) {
 	const box = $("#ownerPay");
 	if (!box) return;
@@ -23383,7 +23416,8 @@ async function drawOwnerStats() {
 		j.top.length ? "<b>Where the money went (24 h):</b> " + j.top.map((x) => esc(x.model.replace(/^[^/]+\//, "")) + " " + rp(x.idr) + " (" + x.n + ")").join(" · ") : "",
 		j.search && j.search.why && j.search.why.length ? "<b>Web search last failed</b> " + esc(new Date(j.search.at).toLocaleString()) + ": " + esc(String(j.search.why[0]).slice(0, 140)) : "",
 	].filter(Boolean).join("<br>");
-	if (!$("#ownerPay")) box.insertAdjacentHTML("afterend", '<div id="ownerPay" style="margin-top:12px"></div>');
+	if (!$("#ownerPay")) box.insertAdjacentHTML("afterend", '<div id="ownerShop" style="margin-top:16px"></div><div id="ownerPay" style="margin-top:16px"></div>');
+	drawShop();
 	drawPayNotify();
 }
 function creditsText(n) {
@@ -24031,7 +24065,7 @@ async function openQris(pack, P, plan) {
 	const box = $("#qrBox");
 	if (!box) return;
 	const full = money(pay.amount, "IDR"), code = String(pay.amount).slice(-3);
-	box.innerHTML = '<div class="qris">' + (P.qris.image ? '<img src="' + esc(P.qris.image) + '" alt="QRIS code">' : "") + '<div><div class="help" style="font-size:12.5px;color:var(--faint)">Pay exactly</div><div class="amt">' + esc(full.slice(0, -3)) + '<span style="color:var(--brand)">' + esc(full.slice(-3)) + "</span></div>" +
+	box.innerHTML = '<div class="qris">' + (P.qris.image ? '<img src="' + esc(serverUrl(P.qris.image)) + '" alt="QRIS code">' : "") + '<div><div class="help" style="font-size:12.5px;color:var(--faint)">Pay exactly</div><div class="amt">' + esc(full.slice(0, -3)) + '<span style="color:var(--brand)">' + esc(full.slice(-3)) + "</span></div>" +
 		'<p class="help" style="margin:4px 0 10px">The last 3 digits (' + esc(code) + ") say it's you, so your " + (plan ? "month starts" : "credits arrive") + " by themselves the moment it's paid.</p>" +
 		(P.qris.name ? '<p style="font-size:13.5px;color:var(--muted);margin:0 0 12px">to <b style="color:var(--text)">' + esc(P.qris.name) + "</b></p>" : "") +
 		'<ol style="font-size:13.5px;color:var(--muted);padding-left:18px;line-height:1.6;margin:0 0 12px"><li>Open any e-wallet or bank app and scan the code.</li><li>Pay exactly ' + esc(full) + ".</li><li>That's it: this page updates by itself.</li></ol>" +
