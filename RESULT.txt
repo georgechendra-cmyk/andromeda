@@ -1,0 +1,12 @@
+Celestin-plain.shortcut: OK
+== anyone
+didn't: 142
+== people-who-know-me
+didn't: 142
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+total 8
+drwxr-xr-x   3 runner  staff   96 Jan  1 17:03 .
+drwxr-xr-x  28 runner  staff  896 Jan  1 17:03 ..
+-rw-r--r--   1 runner  staff  150 Jan  1 17:07 RESULT.txt
