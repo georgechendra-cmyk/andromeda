@@ -233,3 +233,9 @@ CREATE TABLE IF NOT EXISTS mate_log (id TEXT PRIMARY KEY, mate_id TEXT NOT NULL,
 CREATE INDEX IF NOT EXISTS mate_log_place ON mate_log (mate_id, place, created_at);
 CREATE TABLE IF NOT EXISTS ig_media (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, parts INTEGER NOT NULL, note TEXT, why TEXT, created_at INTEGER NOT NULL, sent_at INTEGER NOT NULL DEFAULT 0, sending_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ig_wait (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_id TEXT, created_at INTEGER NOT NULL);
+-- a computer its owner directs from their own phone or tablet: what passes between them is scrambled with a key only those
+-- two have (it travels in the code they scan, never through here), and is swept away minutes later
+CREATE TABLE IF NOT EXISTS pcs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tok TEXT NOT NULL, name TEXT, win INTEGER NOT NULL DEFAULT 1, turn TEXT, seen_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pcs_user ON pcs (user_id);
+CREATE TABLE IF NOT EXISTS pc_calls (id TEXT PRIMARY KEY, pc_id TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, body TEXT, answer TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pc_calls_pc ON pc_calls (pc_id, state, created_at);
