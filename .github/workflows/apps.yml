@@ -65,13 +65,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "results-${{ matrix.os }}", path: out }
-      - uses: actions/upload-artifact@v7
-        with: { name: "app-${{ matrix.os }}", path: "app/desktop/dist/${{ matrix.file }}", if-no-files-found: error }
       - name: Passed?
         shell: bash
         run: |
           node app/tests/say.mjs out
           [ "${{ steps.hands.outcome }}${{ steps.app.outcome }}" = successsuccess ]
+      # (only what passed is kept to be put up: the steps above stop here when it didn't)
+      - uses: actions/upload-artifact@v7
+        with: { name: "app-${{ matrix.os }}", path: "app/desktop/dist/${{ matrix.file }}", if-no-files-found: error }
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -89,8 +90,6 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Celestin-Android.apk"
           gradle --no-daemon -q :app:assembleDebug -Pselftest 2>&1 | tail -40
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/test.apk"
-      - uses: actions/upload-artifact@v7
-        with: { name: app-android, path: Celestin-Android.apk, if-no-files-found: error }
       - name: Let the pretend phone run at full speed
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -98,6 +97,8 @@ jobs:
       - name: A pretend phone uses it
         uses: reactivecircus/android-emulator-runner@v2
         with: { api-level: 35, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: true, emulator-options: "-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -dns-server 8.8.8.8,1.1.1.1", script: bash app/tests/android.sh out test.apk }
+      - uses: actions/upload-artifact@v7
+        with: { name: app-android, path: Celestin-Android.apk, if-no-files-found: error }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: results-android, path: out }
@@ -118,8 +119,10 @@ jobs:
           echo "desktop: ${{ needs.desktop.result }}, android: ${{ needs.android.result }}, commit ${GITHUB_SHA}, run ${{ github.run_id }}" > RESULT.txt
           git add -A && git -c user.name=andromeda-bot -c user.email=andromeda-bot@users.noreply.github.com commit -qm "Hands Off apps: what their tests did"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-results
+  # Each system's app goes up when its own test passed; one that didn't pass this time keeps the last one that did
   release:
     needs: [desktop, android]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -129,5 +132,7 @@ jobs:
       - name: Put them up for download
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          ls -la apps
+          mkdir -p apps && ls -la apps
+          [ -n "$(ls apps)" ] || { echo "nothing passed this time"; exit 0; }
+          for f in Celestin-Windows.exe Celestin-Mac.dmg Celestin-Linux.AppImage Celestin-Android.apk; do [ -f "apps/$f" ] || gh release download --pattern "$f" --dir apps || echo "$f: none that passed yet"; done
           gh release create "hands-off-${{ github.run_number }}" apps/* --latest --target "$GITHUB_SHA" --title "Celestin Hands Off" --notes "Talk, and Celestin works with you on your screen. Windows, Mac, Linux and Android. Each of these was tried with a real screen, mouse and keyboard before it was put here."

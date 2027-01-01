@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, appendFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { randomBytes, createCipheriv, createDecipheriv, createHash } from "node:crypto";
-import { homedir, tmpdir, hostname } from "node:os";
+import { homedir, tmpdir, hostname, loadavg, cpus } from "node:os";
 import { join, dirname, resolve, extname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1812,13 +1812,16 @@ async function drawing(st, px) {
 		const [x0, y0] = px(Math.min(num("x"), num("to_x")), Math.min(num("y"), num("to_y"))), [x1, y1] = px(Math.max(num("x"), num("to_x")), Math.max(num("y"), num("to_y"))), k = Math.min((x1 - x0) / b[2], (y1 - y0) / b[3]), ox = x0 + (x1 - x0 - b[2] * k) / 2, oy = y0 + (y1 - y0 - b[3] * k) / 2;
 		map = ([x, y]) => [Math.max(x0, Math.min(x1, ox + (x - b[0]) * k)), Math.max(y0, Math.min(y1, oy + (y - b[1]) * k))];
 	}
+	// (a Mac puts mouse moves together while an app is slow to read them, and the pieces between are lost: Jan 1 a circle on a busy
+	// Mac came out with a 295 px gap. So a Mac with a lot to do is drawn on at a calmer pace, up to four times)
+	const pace = process.platform === "darwin" ? " " + (.008 * Math.max(1, Math.min(4, (loadavg()[0] / Math.max(1, cpus().length)) * 4))).toFixed(3) : "";
 	const speed = Math.max(3, Math.min(60, Number(st.speed) || 14)), end = Date.now() + 110000;
 	let n = 0;
 	for (const s of strokes) {
 		if (halted()) throw stopErr();
 		if (Date.now() > end) return "Drew " + n + " of " + strokes.length + " strokes in the time there was: carry on with the rest in a new act.";
 		const pts = s.map(map).map((p) => p.map((v) => Math.round(v * 10) / 10));
-		for (let i = 0; i < pts.length; i += 120) if ((await hand("stroke " + b64(pts.slice(i ? i - 1 : 0, i + 120).map((p) => p.join(",")).join(" ")) + " " + speed + " " + (/^(right|middle)$/.test(st.button || "") ? st.button : "left"))) === "halted") throw stopErr();
+		for (let i = 0; i < pts.length; i += 120) if ((await hand("stroke " + b64(pts.slice(i ? i - 1 : 0, i + 120).map((p) => p.join(",")).join(" ")) + " " + speed + " " + (/^(right|middle)$/.test(st.button || "") ? st.button : "left") + pace)) === "halted") throw stopErr();
 		n++;
 		await sleep(12);
 	}
