@@ -92,6 +92,10 @@ async function relay(s, req, body) {
 	return { status: r.status, type: r.headers.get("content-type") || "application/json", session: r.headers.get("mcp-session-id"), text: await r.text() };
 }
 
+// (one thing going wrong never turns it off: said in its window, and it carries on)
+const oops = (e) => { if (e && e.code === "EADDRINUSE" && e.syscall === "listen") { console.log("\n  Celestin Connector is already on, in another window. This one can be closed.\n"); process.exit(0); } console.log("  (something went wrong, and it carries on: " + String((e && e.message) || e).slice(0, 200) + ")"); };
+process.on("uncaughtException", oops);
+process.on("unhandledRejection", oops);
 http.createServer(async (req, res) => {
 	const origin = req.headers.origin || "";
 	const allowed = !origin || ORIGINS.some((re) => re.test(origin));
