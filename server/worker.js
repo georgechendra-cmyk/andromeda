@@ -193,7 +193,7 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/pricing" && m === "GET") {
 		const c0 = await config(env);
 		// (the public is shown only what its gateways reach; the demo, with the owner key, everything)
-		return json({ ...publicConfig(c0), reach: await reachOf(env, ownerKeyOk(req, env) ? undefined : c0.publicGateways), google: env.GOOGLE_CLIENT_ID || "", emailCodes: mailOn(env), cantFinish: await cantFinishList(env), down: await downList(env), dead: await deadList(env), speed: await speedList(env), cached: await cachedModels(env) });
+		return json({ ...publicConfig(c0), gwAt: gwSince(), reach: await reachOf(env, ownerKeyOk(req, env) ? undefined : c0.publicGateways), google: env.GOOGLE_CLIENT_ID || "", emailCodes: mailOn(env), cantFinish: await cantFinishList(env), down: await downList(env), dead: await deadList(env), speed: await speedList(env), cached: await cachedModels(env) });
 	}
 	if (p === "/api/signup" && m === "POST") return signup(req, env);
 	if (p === "/api/login/verify" && m === "POST") return loginVerify(req, env);
@@ -461,13 +461,18 @@ async function config(env) {
 }
 // The owner's own gateway: an address and a key, tried for real (its list read, one tiny answer asked for) before it's kept.
 // It's asked first from then on, by everyone, with what was there before behind it
+const gwSince = () => (OWN_GW ? Number(OWN_GW.at) || 0 : 0);
+async function forgetTroubles(env) {
+	await env.DB.prepare("DELETE FROM config WHERE k IN ('cant-finish', 'health', 'slow-efforts')").run();
+	CANT = { at: 0, map: {} }; HEALTH = { at: 0, map: {} }; SLOW = { at: 0, map: {} }; DEAD = { at: 0, list: [] }; SPEEDS = { at: 0, map: {} }; CACHED = { at: 0, list: [] };
+}
 const gwBase = (u) => { const x = new URL(/^https?:/i.test(u) ? u : "https://" + u); if (x.protocol !== "https:" || /^(localhost|\d+\.|\[)/.test(x.hostname)) throw new Error("bad"); return (x.origin + x.pathname).replace(/\/+$/, "").replace(/\/(chat\/completions|models|messages)$/, ""); };
 async function ownerGateway(req, env, user) {
 	if (!user.owner) throw fail(403, "Only the owner sees this.");
 	const say = async (extra) => { SHOP_AT = 0; await config(env); return json({ url: OWN_GW ? OWN_GW.base : "", at: OWN_GW ? OWN_GW.at : 0, ...extra }); };
 	if (req.method !== "POST") return say({});
 	const b = await body(req);
-	if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k = 'own-gateway'").run(); return say({}); }
+	if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k = 'own-gateway'").run(); await forgetTroubles(env); return say({}); }
 	let base; try { base = gwBase(String(b.url || "").trim()); } catch { throw fail(400, "That address doesn't look right. It starts with https:// and usually ends with /v1."); }
 	const key = String(b.key || "").replace(/[\x00-\x20\x7f]/g, "");
 	if (key.length < 8) throw fail(400, "Paste the whole key.");
@@ -482,7 +487,9 @@ async function ownerGateway(req, env, user) {
 		works = r.ok && /choices/.test(t); why = works ? "" : errorText(t, r.statusText || String(r.status)).slice(0, 200);
 		if (r.status === 401) throw fail(400, "It turned the key down: " + why);
 	} catch (e) { if (e.status) throw e; why = "it didn't answer in time"; }
-	await env.DB.prepare("INSERT INTO config (k, v) VALUES ('own-gateway', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(await seal(env, { base: g.base, key, at: now() })).run();
+	await env.DB.prepare("INSERT INTO config (k, v) VALUES ('own-gateway', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(await seal(env, { base: g.base, key, at: OWN_GW && OWN_GW.base === g.base ? OWN_GW.at : now() })).run();
+	// (what was learned about each model through the old gateway, which ones failed or were slow there, says nothing about this one)
+	if (!OWN_GW || OWN_GW.base !== g.base) await forgetTroubles(env);
 	if (works) await env.DB.prepare("INSERT INTO config (k, v) VALUES ('gateway-ok', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(now())).run();
 	GW_DOWN.delete("own"); FRESH = { at: 0, list: [] };
 	const kind = (k) => (c.media || []).filter((m) => m.type === k).length;
@@ -2213,7 +2220,7 @@ let DEAD = { at: 0, list: [] };
 async function deadList(env) {
 	if (now() - DEAD.at < 10 * 60e3) return DEAD.list;
 	try {
-		const r = await env.DB.prepare("SELECT model, COUNT(*) AS n, SUM(CASE WHEN in_tok > 0 OR out_tok > 0 OR charged_mc > 0 THEN 1 ELSE 0 END) AS ok FROM usage WHERE created_at > ? AND model LIKE '%/%' AND model NOT LIKE 'web-search%' GROUP BY model").bind(now() - 14 * 86400e3).all();
+		const r = await env.DB.prepare("SELECT model, COUNT(*) AS n, SUM(CASE WHEN in_tok > 0 OR out_tok > 0 OR charged_mc > 0 THEN 1 ELSE 0 END) AS ok FROM usage WHERE created_at > ? AND model LIKE '%/%' AND model NOT LIKE 'web-search%' GROUP BY model").bind(Math.max(now() - 14 * 86400e3, gwSince())).all();
 		DEAD = { at: now(), list: (r.results || []).filter((x) => x.n >= 3 && !x.ok).map((x) => x.model) };
 	} catch { DEAD = { at: now(), list: [] }; }
 	return DEAD.list;
@@ -2224,7 +2231,7 @@ async function speedList(env) {
 	if (Date.now() - SPEEDS.at < 600e3 && Date.now() >= SPEEDS.at) return SPEEDS.map;
 	const map = {};
 	try {
-		const rows = (await env.DB.prepare("SELECT model, COUNT(*) AS n, AVG(CASE WHEN first_ms > 0 THEN first_ms END) AS first, SUM(CASE WHEN ms > first_ms AND first_ms > 0 THEN out_tok END) AS out, SUM(CASE WHEN ms > first_ms AND first_ms > 0 THEN ms - first_ms END) AS rest FROM usage WHERE created_at > ? AND ms > 0 AND out_tok > 0 GROUP BY model").bind(now() - 7 * 864e5).all()).results || [];
+		const rows = (await env.DB.prepare("SELECT model, COUNT(*) AS n, AVG(CASE WHEN first_ms > 0 THEN first_ms END) AS first, SUM(CASE WHEN ms > first_ms AND first_ms > 0 THEN out_tok END) AS out, SUM(CASE WHEN ms > first_ms AND first_ms > 0 THEN ms - first_ms END) AS rest FROM usage WHERE created_at > ? AND ms > 0 AND out_tok > 0 GROUP BY model").bind(Math.max(now() - 7 * 864e5, gwSince())).all()).results || [];
 		for (const r of rows) if (r.n >= 3 && r.first > 0 && r.out > 0 && r.rest > 0) map[r.model] = { first: Math.round(r.first), tps: Math.round((r.out * 1000) / r.rest), n: r.n };
 	} catch {}
 	SPEEDS = { at: Date.now(), map };
@@ -2235,7 +2242,7 @@ async function speedList(env) {
 let CACHED = { at: 0, list: [] };
 async function cachedModels(env) {
 	if (Date.now() - CACHED.at < 600e3) return CACHED.list;
-	try { CACHED = { at: Date.now(), list: ((await env.DB.prepare("SELECT DISTINCT model FROM usage WHERE cached_tok > 0 AND created_at > ?").bind(now() - 30 * 864e5).all()).results || []).map((r) => r.model) }; }
+	try { CACHED = { at: Date.now(), list: ((await env.DB.prepare("SELECT DISTINCT model FROM usage WHERE cached_tok > 0 AND created_at > ?").bind(Math.max(now() - 30 * 864e5, gwSince())).all()).results || []).map((r) => r.model) }; }
 	catch { CACHED = { at: Date.now(), list: CACHED.list || [] }; }
 	return CACHED.list;
 }

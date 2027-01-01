@@ -23513,6 +23513,8 @@ async function loadPricing() {
 	try { pricing = await api("/api/pricing"); } catch {}
 	// the models the gateway can't finish long work with: builds go to another first, and their thinking isn't held down
 	// here for it (that wasn't what was slow)
+	// (a new gateway: what was slow or couldn't finish through the old one is forgotten here too)
+	if (pricing && (pricing.gwAt || 0) !== store.get("gwAt", 0)) { store.set("gwAt", pricing.gwAt || 0); for (const k of Object.keys(SLOW)) delete SLOW[k]; store.set("slowEffort", SLOW); CANT_FINISH.clear(); }
 	if (pricing && Array.isArray(pricing.cantFinish)) for (const id of pricing.cantFinish) { CANT_FINISH.add(id); if (SLOW[id]) { delete SLOW[id]; store.set("slowEffort", SLOW); } }
 	// the models failing right now for everyone (left out for a quarter of an hour, or until the next look), and how fast
 	// each really is here
