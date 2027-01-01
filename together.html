@@ -24280,16 +24280,21 @@ async function drawOwnGateway(said) {
 	let j;
 	try { j = said || (await api("/api/owner/gateway")); } catch (e) { box.textContent = "Couldn't load: " + (e.message || e); return; }
 	const has = (n, w) => (n ? n + " " + w + (n > 1 ? "s" : "") : ""), what = [has(j.text, "text model"), has(j.image, "picture model"), has(j.video, "video model"), has(j.voice, "voice model")].filter(Boolean).join(", ");
-	box.innerHTML = '<b>AI gateway</b><div class="help" style="margin:4px 0 8px">' + (j.url ? "Everyone's answers go through <b>" + esc(j.url.replace(/^https:\/\//, "")) + "</b> first. The one from before stays behind it, for when it's busy." : "Where Celestin gets its models. To switch, paste the new gateway's address and your key: it's tried before anything changes.") + "</div>" +
+	box.innerHTML = '<b>AI gateway</b><div class="help" style="margin:4px 0 8px">' + (j.url ? (j.open ? "Everyone's" : "Your") + " answers go through <b>" + esc(j.url.replace(/^https:\/\//, "")) + "</b> first. The one from before stays behind it, for when it's busy." : "Where Celestin gets its models. To switch, paste the new gateway's address and your key: it's tried before anything changes.") + "</div>" +
 		(j.text ? '<div class="status' + (j.works ? "" : " bad") + '" style="margin-bottom:10px">' + (j.works ? "It works: it answered in " + (Math.round(j.ms / 100) / 10) + " s, and has " + esc(what) + "." : "The address is right (" + esc(what) + "), but it didn't answer: " + esc(j.why || "no reason given") + ". If that's the balance, it starts working by itself once there's some.") + "</div>" : "") +
+		(j.url ? '<div class="toggle" style="display:block;margin-bottom:12px"><div class="tl">' + (j.open ? "Open to everyone" : "Only you, for now") + '</div><div class="td">' + (j.open ? "Anyone can use Celestin, on this balance." : "Nobody else can spend this balance while you try it. Everyone else sees the opening list" + (j.waiting ? ": " + has(j.waiting, "person").replace("persons", "people") + " waiting." : ".")) + '</div><button class="btn' + (j.open ? "" : " dark") + '" style="width:100%;height:auto;min-height:40px;margin-top:10px;white-space:normal" id="' + (j.open ? 'gwShut">Only me again' : 'gwOpen">Open to everyone') + '</button></div>' : "") +
 		'<div class="field"><label for="gwUrl">Address</label><input class="inp" id="gwUrl" placeholder="https://…/v1" autocomplete="off" value="' + esc(j.url || "") + '"></div><div class="field"><label for="gwKey">Key</label><input class="inp" id="gwKey" type="password" placeholder="' + (j.url ? "Saved. Paste a new one to change it" : "Paste it here") + '" autocomplete="off"></div>' +
 		'<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" id="gwGo">Check and use it</button>' + (j.url ? '<button class="btn" id="gwDel">Remove</button>' : "") + '</div><p class="err" id="gwErr" hidden></p>';
 	$("#gwGo").onclick = async () => {
 		const b = $("#gwGo"), was = b.textContent; b.disabled = true; b.textContent = "Trying it…"; $("#gwErr").hidden = true;
-		try { const r = await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ url: $("#gwUrl").value.trim(), key: $("#gwKey").value }) }); await drawOwnGateway(r); drawShop(); loadPricing?.(); }
+		try { const r = await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ url: $("#gwUrl").value.trim(), key: $("#gwKey").value }) }); await drawOwnGateway(r); drawShop(); loadPricing(true); }
 		catch (e) { b.disabled = false; b.textContent = was; $("#gwErr").hidden = false; $("#gwErr").textContent = String(e.message || e); }
 	};
-	if ($("#gwDel")) $("#gwDel").onclick = (e) => twice(e.currentTarget, async () => { try { await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ remove: true }) }); } catch {} drawOwnGateway(); loadPricing?.(); });
+	if ($("#gwDel")) $("#gwDel").onclick = (e) => twice(e.currentTarget, async () => { try { await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ remove: true }) }); } catch {} drawOwnGateway(); loadPricing(true); });
+	// (opening it sends real emails to real people: two clicks, and it says how many)
+	const open = async (on) => { try { await drawOwnGateway(await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ open: on }) })); drawShop(); loadPricing(true); } catch (e) { $("#gwErr").hidden = false; $("#gwErr").textContent = String(e.message || e); } };
+	if ($("#gwOpen")) $("#gwOpen").onclick = (e) => twice(e.currentTarget, () => open(true), j.waiting ? "open it and email " + has(j.waiting, "person").replace("persons", "people") : "open it");
+	if ($("#gwShut")) $("#gwShut").onclick = () => open(false);
 }
 // taking payments, for the owner: a picture of their QRIS, read and checked here, and a switch. Nothing to edit anywhere
 async function drawShop() {
@@ -24302,7 +24307,7 @@ async function drawShop() {
 		'<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn' + (j.image ? "" : " dark") + '" id="shPick">' + (j.image ? "Change the QRIS" : "Choose your QRIS picture") + "</button>" + (j.image ? '<button class="btn" id="shDel">Remove</button>' : "") + "</div>" +
 		(j.image ? '<div class="toggle" style="margin-top:8px"><div><div class="tl">Shop open</div><div class="td">' + (j.open ? "Plans and credits are on sale." : "Closed: nobody can buy yet.") + '</div></div><button class="sw' + (j.open ? " on" : "") + '" id="shOpen" aria-label="Shop open"></button></div>' : "") + '<p class="err" id="shErr" hidden></p>';
 	const err = (m) => { $("#shErr").hidden = false; $("#shErr").textContent = m; };
-	const save = async (b) => { try { await api("/api/owner/shop", { method: "POST", body: JSON.stringify(b) }); await drawShop(); loadPricing?.(); } catch (e) { err(String(e.message || e)); } };
+	const save = async (b) => { try { await api("/api/owner/shop", { method: "POST", body: JSON.stringify(b) }); await drawShop(); loadPricing(true); } catch (e) { err(String(e.message || e)); } };
 	$("#shPick").onclick = () => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => { const r = new FileReader(); r.onload = async () => { try { const q = await shopPic(r.result); save({ image: q.image, name: q.name }); } catch (e) { err(String(e.message || e)); } }; if (i.files[0]) r.readAsDataURL(i.files[0]); }; i.click(); };
 	if ($("#shDel")) $("#shDel").onclick = (e) => twice(e.currentTarget, () => save({ remove: true }));
 	if ($("#shOpen")) $("#shOpen").onclick = () => save({ open: !j.open });
@@ -24385,8 +24390,8 @@ async function refreshMe() {
 	updateRoute();
 	return me;
 }
-async function loadPricing() {
-	if (pricing || !SERVER) return pricing;
+async function loadPricing(fresh) {
+	if ((pricing && !fresh) || !SERVER) return pricing;
 	try { pricing = await api("/api/pricing"); } catch {}
 	// the models the gateway can't finish long work with: builds go to another first, and their thinking isn't held down
 	// here for it (that wasn't what was slow)
@@ -24532,6 +24537,8 @@ function learnNote(tries = 0) {
 function signedIn(j, made) {
 	account = { token: j.token, email: j.me.email, ...(j.name ? { name: String(j.name).slice(0, 40) } : {}) };
 	store.set("account", account);
+	// (while a new gateway is only the owner's, what can be reached depends on who's signed in)
+	if (pricing && pricing.reach && pricing.reach.closed) loadPricing(true);
 	vault.set("account", account);
 	store.set("hadAccount", true);
 	me = j.me;

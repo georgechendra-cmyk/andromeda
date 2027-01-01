@@ -194,7 +194,7 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/pricing" && m === "GET") {
 		const c0 = await config(env);
 		// (the public is shown only what its gateways reach; the demo, with the owner key, everything)
-		return json({ ...publicConfig(c0), gwAt: gwSince(), reach: await reachOf(env, ownerKeyOk(req, env) ? undefined : c0.publicGateways), google: env.GOOGLE_CLIENT_ID || "", emailCodes: mailOn(env), cantFinish: await cantFinishList(env), down: await downList(env), dead: await deadList(env), speed: await speedList(env), cached: await cachedModels(env) });
+		return json({ ...publicConfig(c0), gwAt: gwSince(), reach: await reachOf(env, ownerKeyOk(req, env) || (ownShut() && theOwner(await optionalUser(req, env))) ? undefined : c0.publicGateways || ["1"]), google: env.GOOGLE_CLIENT_ID || "", emailCodes: mailOn(env), cantFinish: await cantFinishList(env), down: await downList(env), dead: await deadList(env), speed: await speedList(env), cached: await cachedModels(env) });
 	}
 	if (p === "/api/phone" && m === "POST") return phoneTurn(req, env, ctx);
 	if (p === "/api/waitlist" && m === "POST") return waitJoin(req, env);
@@ -221,7 +221,7 @@ async function route(req, env, ctx, url) {
 	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/notify$/)) && m === "POST") return appNotify(req, env, cl[1]);
 	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/check-email$/)) && m === "GET") return appCheckEmail(env, cl[1], url.searchParams.get("e"), url.searchParams.get("n"));
 	if ((cl = p.match(/^\/api\/app\/([a-f0-9]{24})\/([\w.-]{1,40})$/)) && (m === "POST" || m === "GET")) return appRows(req, env, cl[1], cl[2], m);
-	if (p === "/api/media/models" && m === "GET") return json(wsOn(env) ? await wsCatalog(env) : gwMediaCatalog(await gwMedia(env, ownerKeyOk(req, env) ? undefined : (await config(env)).publicGateways)));
+	if (p === "/api/media/models" && m === "GET") return json(wsOn(env) ? await wsCatalog(env) : gwMediaCatalog(await gwMedia(env, ownerKeyOk(req, env) || (ownShut() && theOwner(await optionalUser(req, env))) ? undefined : (await config(env)).publicGateways)));
 	// a shared chat: anyone with its link can read it; a picture shared with an app, anyone with its link can fetch
 	let sh, up;
 	if ((sh = p.match(/^\/api\/shares\/([a-f0-9]{24})$/)) && m === "GET") return shareGet(env, sh[1]);
@@ -451,15 +451,24 @@ let CONFIG = null;
 let SHOP_AT = 0;
 // (the AI gateway the owner added themselves: its address and its key, which is kept locked and never shown again)
 let OWN_GW = null, OWN_GW_RAW = "";
+// (Jan 2 2027: a new gateway is the owner's alone until they open it to everyone. Before, the moment its key went in, the whole
+// opening list got its email and could spend the owner's first small top-up before they had tried anything)
+let OWN_OPEN = false;
+// (the owner by their account, on any device: "unlimited" still needs the owner key as well)
+const ownShut = () => !!OWN_GW && !OWN_OPEN, theOwner = (u) => !!(u && !u.shared && isOwner(u.id)), onlyFor = (u, c) => (u.owner || (ownShut() && theOwner(u)) ? undefined : c.publicGateways);
+const NOT_OPEN = "Celestin isn't open yet. Leave your email on the front page and you'll hear the day it is.";
 async function config(env) {
 	const c = baseConfig();
 	if (!env || !env.DB || now() - SHOP_AT < 30e3) return c;
 	SHOP_AT = now();
 	try {
-		const rows = (await env.DB.prepare("SELECT k, v FROM config WHERE k IN ('shop', 'own-gateway')").all()).results || [], of = (k) => (rows.find((r) => r.k === k) || {}).v;
+		const rows = (await env.DB.prepare("SELECT k, v FROM config WHERE k IN ('shop', 'own-gateway', 'own-open')").all()).results || [], of = (k) => (rows.find((r) => r.k === k) || {}).v;
 		const j = of("shop") ? JSON.parse(of("shop")) : null, raw = of("own-gateway") || "";
 		if (j) { c.qris = { image: j.v ? "/api/shop/qris?v=" + j.v : "", name: j.name || "" }; c.open = !!j.open && !!j.v; }
 		if (raw !== OWN_GW_RAW) { OWN_GW = raw ? await unseal(env, raw) : null; OWN_GW_RAW = raw; }
+		OWN_OPEN = of("own-open") === "1";
+		// (nobody buys what they can't use yet)
+		if (ownShut()) c.open = false;
 	} catch {}
 	return c;
 }
@@ -473,10 +482,16 @@ async function forgetTroubles(env) {
 const gwBase = (u) => { const x = new URL(/^https?:/i.test(u) ? u : "https://" + u); if (x.protocol !== "https:" || /^(localhost|\d+\.|\[)/.test(x.hostname)) throw new Error("bad"); return (x.origin + x.pathname).replace(/\/+$/, "").replace(/\/(chat\/completions|models|messages)$/, ""); };
 async function ownerGateway(req, env, user) {
 	if (!user.owner) throw fail(403, "Only the owner sees this.");
-	const say = async (extra) => { SHOP_AT = 0; await config(env); return json({ url: OWN_GW ? OWN_GW.base : "", at: OWN_GW ? OWN_GW.at : 0, ...extra }); };
+	const say = async (extra) => { SHOP_AT = 0; await config(env); return json({ url: OWN_GW ? OWN_GW.base : "", at: OWN_GW ? OWN_GW.at : 0, open: !!OWN_GW && OWN_OPEN, waiting: ((await env.DB.prepare("SELECT COUNT(*) AS n FROM waitlist WHERE told = 0").first().catch(() => null)) || {}).n || 0, ...extra }); };
 	if (req.method !== "POST") return say({});
 	const b = await body(req);
-	if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k = 'own-gateway'").run(); await forgetTroubles(env); return say({}); }
+	if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k IN ('own-gateway', 'own-open')").run(); await forgetTroubles(env); return say({}); }
+	if (b.open !== undefined) {
+		if (!OWN_GW) throw fail(400, "Add the gateway's address and key first.");
+		if (b.open && !(await answersNow(env)).answers) throw fail(400, "It can't answer right now, so people would come for nothing. Once it answers you, this opens.");
+		await env.DB.prepare(b.open ? "INSERT INTO config (k, v) VALUES ('own-open', '1') ON CONFLICT(k) DO UPDATE SET v = '1'" : "DELETE FROM config WHERE k = 'own-open'").run();
+		return say({});
+	}
 	let base; try { base = gwBase(String(b.url || "").trim()); } catch { throw fail(400, "That address doesn't look right. It starts with https:// and usually ends with /v1."); }
 	const key = String(b.key || "").replace(/[\x00-\x20\x7f]/g, "");
 	if (key.length < 8) throw fail(400, "Paste the whole key.");
@@ -501,11 +516,16 @@ async function ownerGateway(req, env, user) {
 }
 // what the owner sees of it, and what they change: the picture of their QRIS, its name, open or closed. It opens only when
 // there's a QRIS to pay and Celestin can answer, so nobody ever pays for something that doesn't work
+// (whether Celestin can answer: its last answer, or the last time a gateway was tried and worked, is later than the last refusal)
+async function answersNow(env) {
+	const good = await env.DB.prepare("SELECT MAX(created_at) AS at FROM usage WHERE out_tok > 0").first(), no = await env.DB.prepare("SELECT v FROM config WHERE k = 'alert-gateway'").first();
+	const back = await env.DB.prepare("SELECT v FROM config WHERE k = 'gateway-ok'").first(), answered = Math.max(Number(good && good.at) || 0, Number(back && back.v) || 0);
+	return { answered, answers: answered > 0 && answered >= (Number(no && no.v) || 0) };
+}
 async function ownerShop(req, env, user) {
 	if (!user.owner) throw fail(403, "Only the owner sees this.");
 	const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop'").first(), j = row ? JSON.parse(row.v) : { name: "", v: 0, open: false };
-	const good = await env.DB.prepare("SELECT MAX(created_at) AS at FROM usage WHERE out_tok > 0").first(), no = await env.DB.prepare("SELECT v FROM config WHERE k = 'alert-gateway'").first();
-	const back = await env.DB.prepare("SELECT v FROM config WHERE k = 'gateway-ok'").first(), answered = Math.max(Number(good && good.at) || 0, Number(back && back.v) || 0), answers = answered > 0 && answered >= (Number(no && no.v) || 0);
+	const { answered, answers } = await answersNow(env);
 	if (req.method === "POST") {
 		const b = await body(req);
 		if (b.image !== undefined) {
@@ -517,12 +537,13 @@ async function ownerShop(req, env, user) {
 		if (b.open !== undefined) {
 			if (b.open && !j.v) throw fail(400, "Add your QRIS first.");
 			if (b.open && !answers) throw fail(400, "Celestin can't answer right now" + (answered ? " (its last answer was " + new Date(answered).toISOString().slice(0, 10) + ")" : "") + ", so people would pay for nothing. Once it answers again, this opens.");
+			if (b.open && ownShut()) throw fail(400, "Only you can use Celestin so far. Open it to everyone first (AI gateway, above), so nobody pays for something they can't use yet.");
 			j.open = !!b.open;
 		}
 		await env.DB.prepare("INSERT INTO config (k, v) VALUES ('shop', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(j)).run();
 		SHOP_AT = 0;
 	}
-	return json({ name: j.name || "", image: j.v ? "/api/shop/qris?v=" + j.v : "", open: !!j.open && !!j.v, answers, answered });
+	return json({ name: j.name || "", image: j.v ? "/api/shop/qris?v=" + j.v : "", open: !!j.open && !!j.v && !ownShut(), answers, answered });
 }
 async function shopQris(env) {
 	const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop-qris'").first(), m = row && /^data:(image\/\w+);base64,(.+)$/.exec(row.v);
@@ -1260,6 +1281,8 @@ const NAMES = new Map();
 // (only: the gateway numbers to use, for the owner's demo; none of them set up: every gateway)
 function gateways(env, only) {
 	const out = [];
+	// (asked for everyone, while it's still only the owner's: nothing)
+	if (only && ownShut()) return out;
 	if (OWN_GW) out.push({ n: "own", base: OWN_GW.base, key: OWN_GW.key, fee: 1, aliases: {}, prices: "", idr: Number(env.IDR_PER_USD) || 0 });
 	if (env.WAVESPEED_KEY) out.push({ n: "ws", base: "https://llm.wavespeed.ai/v1", key: String(env.WAVESPEED_KEY).trim(), fee: Number(env.WAVESPEED_FEE) || 1, aliases: {} });
 	for (const n of ["", "2", "3"]) {
@@ -1462,6 +1485,7 @@ async function orFunded(env) {
 // OpenRouter; the four labs Cloudflare bills (only what the labs serve themselves: OpenAI's open-weight, -pro and
 // Codex models aren't on its chat endpoint); and every model the gateway lists, by exact name
 async function reachOf(env, only) {
+	if (only && ownShut()) return { all: false, only: "^$", skip: "", media: false, mediaFrom: "", models: [], closed: true };
 	const cf = !!(env.CF_ACCOUNT_ID && env.CF_API_TOKEN), gws = gateways(env, only);
 	const or = !!env.OPENROUTER_KEY && (!(gws.length || cf) || (await orFunded(env)));
 	// where the studio's models come from: this server (WaveSpeed) or OpenRouter's own list
@@ -2095,7 +2119,7 @@ async function searchFor(env, user, q, n) {
 	const held = await take(env, user.id, mt.toMc(0.06), c, !!user.owner, !!user.bg);
 	if (!held) return [];
 	let got = { results: [], usd: 0 };
-	try { got = await modelSearch(env, q, n, orderFor(c, user.owner && !user.shared)); }
+	try { if (!ownShut() || theOwner(user)) got = await modelSearch(env, q, n, orderFor(c, user.owner && !user.shared)); }
 	finally { await charge(env, user.id, "web-search" + (got.model ? ": " + got.model : ""), held, got.usd, mt); }
 	// (nothing could search the web: the news (GDELT, open and free) and Wikipedia, rather than nothing)
 	if (got.results.length) return got.results;
@@ -2263,6 +2287,7 @@ async function cantFinishList(env) { const map = await cantMap(env); return Obje
 
 async function chat(req, env, ctx, user) {
 	const c = await config(env);
+	if (ownShut() && !theOwner(user)) throw fail(503, NOT_OPEN);
 	const b = await body(req);
 	if (typeof b.model !== "string" || b.model.startsWith("openrouter/")) throw fail(400, "Pick a specific model.");
 	// a reply written in parts (a model the gateway cuts off after about two minutes): this part's whole length, thinking
@@ -2871,7 +2896,7 @@ async function videoSubmit(req, env, user) {
 	await studioOpen(env);
 	const c = await config(env), mt = media(c);
 	const b = await body(req);
-	const gv = await gwMediaHas(env, b.model, "video", user.owner ? undefined : c.publicGateways);
+	const gv = await gwMediaHas(env, b.model, "video", onlyFor(user, c));
 	// (one made while the request waits, as MarkasAI does; or one started as a job, as LiteLLM's /videos does)
 	if (gv) return /\/videos\/generations/.test(gv.endpoint) || gv.pricing.resolutions ? gwVideo(env, user, gv, b, c, mt) : gwVideoJob(env, user, gv, b, c, mt);
 	const wf = await wsHas(env, b.model, "video");
@@ -2966,7 +2991,7 @@ async function imageGen(req, env, user) {
 	const c = await config(env), mt = media(c);
 	const b = await body(req);
 	if (typeof b.model !== "string") throw fail(400, "Pick an image model.");
-	const gm = await gwMediaHas(env, b.model, "image", user.owner ? undefined : c.publicGateways);
+	const gm = await gwMediaHas(env, b.model, "image", onlyFor(user, c));
 	if (gm) return gwImage(env, user, gm, b, c, mt);
 	const wf = await wsHas(env, b.model, "image");
 	if (wf) return wsImage(env, user, wf, b, c, mt);
@@ -3000,7 +3025,7 @@ async function speech(req, env, user) {
 	const b = await body(req);
 	const text = Array.isArray(b.input) ? b.input.map((x) => x.text || "").join(" ") : String(b.input || "");
 	if (!text.trim() || text.length > 10000) throw fail(400, "Give the voice between 1 and 10,000 characters.");
-	const gs = await gwMediaHas(env, b.model, "tts", user.owner ? undefined : c.publicGateways);
+	const gs = await gwMediaHas(env, b.model, "tts", onlyFor(user, c));
 	if (gs) return gwSpeech(env, user, gs, text, b, c, mt);
 	const wf = await wsHas(env, b.model, "speech");
 	if (wf) return wsAudio(env, user, wf, { prompt: text, voice: b.voice, format: "mp3" }, b.model, c, mt);
