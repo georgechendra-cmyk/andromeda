@@ -130,7 +130,7 @@ public class Hands extends AccessibilityService {
 			case "tap": case "hold": {
 				String name = s.optString("name"); long ms = d.equals("hold") ? Math.max(500, Math.min(10000, s.optLong("ms", 800))) : 60;
 				if (!name.isEmpty()) {
-					AccessibilityNodeInfo f = find(name); if (f == null) throw new Exception("There's nothing called \"" + name + "\" on the screen: look at the picture, or scroll to it.");
+					AccessibilityNodeInfo f = find(name); if (f == null) throw new Exception("There's nothing called \"" + name + "\" on the screen: look at the picture, or scroll to it." + there());
 					Rect r = new Rect(); f.getBoundsInScreen(r); pointAt(r.centerX(), r.centerY()); nap(90);
 					AccessibilityNodeInfo c = f; while (c != null && !c.isClickable()) c = c.getParent();
 					if (d.equals("tap") && c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { said.append("Pressed \"").append(label(f)).append("\".\n"); return; }
@@ -169,7 +169,7 @@ public class Hands extends AccessibilityService {
 				if (PRIVATE.matcher(best.activityInfo.packageName).find() && !q.matches(".*(camera|photo|gallery|password|authenticator).*")) throw new Exception("NOT DONE: that's their camera, photos or passwords.");
 				startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(best.activityInfo.packageName, best.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)); said.append("Opened ").append(best.loadLabel(pm)).append(".\n"); return;
 			}
-			case "expect": { String q = s.optString("name"); long end = SystemClock.uptimeMillis() + Math.min(15000, s.optLong("ms", 3000)); while (find(q) == null) { if (SystemClock.uptimeMillis() > end) { said.append("NOT THERE YET: nothing called \"").append(q).append("\" appeared. Look, and fix it before saying it's done.\n"); return; } nap(200); } said.append("Checked: \"").append(q).append("\" is there.\n"); return; }
+			case "expect": { String q = s.optString("name"); long end = SystemClock.uptimeMillis() + Math.min(15000, s.optLong("ms", 3000)); while (find(q) == null) { if (SystemClock.uptimeMillis() > end) { said.append("NOT THERE YET: nothing called \"").append(q).append("\" appeared. Look, and fix it before saying it's done.").append(there()).append("\n"); return; } nap(200); } said.append("Checked: \"").append(q).append("\" is there.\n"); return; }
 			case "wait": nap(Math.max(0, Math.min(15000, s.optLong("ms", 500)))); return;
 		}
 		throw new Exception("There's no step called \"" + d + "\".");
@@ -182,9 +182,30 @@ public class Hands extends AccessibilityService {
 	}
 	static String label(AccessibilityNodeInfo n) { CharSequence t = n.getText() != null && n.getText().length() > 0 ? n.getText() : n.getContentDescription(); return t == null ? "" : t.toString(); }
 	AccessibilityNodeInfo firstField(AccessibilityNodeInfo n) { if (n.isEditable() && n.isVisibleToUser()) return n; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo c = n.getChild(i); if (c == null) continue; AccessibilityNodeInfo f = firstField(c); if (f != null) return f; } return null; }
-	AccessibilityNodeInfo find(String q) {
-		String w = q.trim().toLowerCase(Locale.ROOT); if (w.isEmpty()) return null; AccessibilityNodeInfo best = null; int top = 0; ArrayDeque<AccessibilityNodeInfo> todo = new ArrayDeque<>(); AccessibilityNodeInfo r = root(); if (r != null) todo.add(r);
-		for (int seen = 0; !todo.isEmpty() && seen < 6000; seen++) { AccessibilityNodeInfo n = todo.poll(); if (n.isVisibleToUser()) for (CharSequence c : new CharSequence[] { n.getText(), n.getContentDescription() }) { if (c == null) continue; String l = c.toString().trim().toLowerCase(Locale.ROOT); int v = l.equals(w) ? 4 : l.startsWith(w) ? 2 : l.contains(w) ? 1 : 0; if (v > 0 && n.isClickable()) v++; if (v > top) { top = v; best = n; } } for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo c = n.getChild(i); if (c != null) todo.add(c); } }
-		return best;
+	// every window there is to use, the one in front first (a dialog, a keyboard or a half of a split screen is its own); never
+	// Celestin's own bar and arrow
+	List<AccessibilityNodeInfo> roots() {
+		List<AccessibilityNodeInfo> out = new ArrayList<>(); AccessibilityNodeInfo front = root(); if (front != null) out.add(front);
+		try { for (AccessibilityWindowInfo w : getWindows()) { if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) continue; AccessibilityNodeInfo r = w.getRoot(); if (r != null && (front == null || r.getWindowId() != front.getWindowId())) out.add(r); } } catch (Exception e) { }
+		return out;
 	}
+	interface Each { boolean node(AccessibilityNodeInfo n, String label); }
+	void walk(Each each) {
+		ArrayDeque<AccessibilityNodeInfo> todo = new ArrayDeque<>(roots());
+		for (int seen = 0; !todo.isEmpty() && seen < 6000; seen++) {
+			AccessibilityNodeInfo n = todo.poll(); Rect b = new Rect(); n.getBoundsInScreen(b);
+			// (some apps say a thing isn't visible while it plainly is: on the screen and with a size counts too)
+			if (n.isVisibleToUser() || (b.width() > 1 && b.height() > 1 && b.bottom > 0 && b.right > 0 && b.top < getResources().getDisplayMetrics().heightPixels && b.left < getResources().getDisplayMetrics().widthPixels))
+				for (CharSequence c : new CharSequence[] { n.getText(), n.getContentDescription() }) if (c != null && c.toString().trim().length() > 0 && !each.node(n, c.toString().trim())) return;
+			for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo c = n.getChild(i); if (c != null) todo.add(c); }
+		}
+	}
+	AccessibilityNodeInfo find(String q) {
+		String w = plain(q); if (w.isEmpty()) return null; AccessibilityNodeInfo[] best = { null }; int[] top = { 0 };
+		walk((n, label) -> { String l = plain(label); int v = l.equals(w) ? 6 : l.startsWith(w) ? 4 : l.contains(w) ? 2 : 0; if (v > 0 && n.isVisibleToUser()) v++; if (v > top[0]) { top[0] = v; best[0] = n; } return true; });
+		return best[0];
+	}
+	static String plain(String t) { return t.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s\\u00a0\\u2010-\\u2015-]+", " "); }
+	// what can be pressed or read there now, in its own words: said when something isn't found, so the next try isn't a guess
+	String there() { if (PRIVATE.matcher(frontApp()).find()) return ""; LinkedHashSet<String> l = new LinkedHashSet<>(); walk((n, t) -> { if (t.length() <= 60) l.add(t); return l.size() < 30; }); return l.isEmpty() ? " Nothing on this screen has a name: use the picture." : " What's there by name: " + String.join("; ", l) + "."; }
 }

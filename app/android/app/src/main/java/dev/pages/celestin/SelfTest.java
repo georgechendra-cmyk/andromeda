@@ -2,7 +2,7 @@ package dev.pages.celestin;
 
 import android.os.*;
 import android.util.Log;
-import org.json.*;
+import android.view.accessibility.*; import org.json.*; import java.util.*;
 
 /** Only in the copy GitHub tests on a pretend phone (BuildConfig.SELFTEST), never in the one people install. */
 class SelfTest {
@@ -21,10 +21,16 @@ class SelfTest {
 		{ "swipes and draws", "act", "{\"steps\":[{\"do\":\"swipe\",\"x\":250,\"y\":800,\"to_x\":250,\"to_y\":400,\"ms\":250},{\"do\":\"draw\",\"strokes\":[[100,300,200,420,300,300],[120,500,280,500]]}]}", "Drew 2 strokes" },
 		{ "says plainly what isn't there", "act", "{\"steps\":[{\"do\":\"tap\",\"name\":\"Nothing called this\"}]}", "There's nothing called" },
 	};
+	// (what Android says is on the screen, for finding out why something wasn't found)
+	static void seen(Hands h) {
+		StringBuilder b = new StringBuilder("tree:");
+		for (AccessibilityNodeInfo r : h.roots()) { int[] c = { 0, 0, 0 }; ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>(); q.add(r); while (!q.isEmpty() && c[0] < 3000) { AccessibilityNodeInfo n = q.poll(); c[0]++; if (n.isVisibleToUser()) c[1]++; if (n.getText() != null) c[2]++; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo k = n.getChild(i); if (k != null) q.add(k); else b.append(" (child ").append(i).append(" of ").append(n.getClassName()).append(" missing)"); } } b.append(" window ").append(r.getWindowId()).append(" ").append(r.getPackageName()).append(": ").append(c[0]).append(" things, ").append(c[1]).append(" visible, ").append(c[2]).append(" with words, 'Airplane' found by Android ").append(r.findAccessibilityNodeInfosByText("Airplane").size()).append("x;"); }
+		log(b.toString());
+	}
 	static void step(Hands h, int i) {
 		if (i >= STEPS.length) { stop(h); return; }
 		long t = SystemClock.uptimeMillis();
-		try { h.run(STEPS[i][1], new JSONObject(STEPS[i][2]), (text, pic) -> { log((text.contains(STEPS[i][3]) && (pic != null) ? "ok   " : "FAIL ") + STEPS[i][0] + " (" + (SystemClock.uptimeMillis() - t) + " ms, picture " + (pic == null ? 0 : pic.length() / 1000) + "k) " + text.replace("\n", " | ")); new Handler(Looper.getMainLooper()).postDelayed(() -> step(h, i + 1), 900); }); } catch (JSONException e) { log("FAIL " + e); }
+		try { h.run(STEPS[i][1], new JSONObject(STEPS[i][2]), (text, pic) -> { log((text.contains(STEPS[i][3]) && (pic != null) ? "ok   " : "FAIL ") + STEPS[i][0] + " (" + (SystemClock.uptimeMillis() - t) + " ms, picture " + (pic == null ? 0 : pic.length() / 1000) + "k) " + text.replace("\n", " | ")); if (!text.contains(STEPS[i][3])) seen(h); new Handler(Looper.getMainLooper()).postDelayed(() -> step(h, i + 1), 900); }); } catch (JSONException e) { log("FAIL " + e); }
 	}
 	static void stop(Hands h) {
 		try { long[] t = { 0 }; h.run("act", new JSONObject("{\"steps\":[{\"do\":\"wait\",\"ms\":9000}]}"), (text, pic) -> { log((text.startsWith("STOPPED") && SystemClock.uptimeMillis() - t[0] < 300 ? "ok   " : "FAIL ") + "the X stops it at once (" + (SystemClock.uptimeMillis() - t[0]) + " ms)"); log("HANDS DONE"); }); new Handler(Looper.getMainLooper()).postDelayed(() -> { t[0] = SystemClock.uptimeMillis(); h.stop = true; }, 1000); } catch (JSONException e) { log("FAIL " + e); }
