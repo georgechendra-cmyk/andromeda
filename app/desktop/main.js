@@ -1,6 +1,6 @@
 // Celestin Hands Off as an app for Windows, Mac and Linux: Celestin in its own window, its bar floating over everything,
 // and its hands on this computer (the same helper the site talks to), with nothing else to install or keep open
-const { app, BrowserWindow, Tray, Menu, shell, session, desktopCapturer, globalShortcut, nativeImage, screen, systemPreferences } = require("electron");
+const { app, BrowserWindow, Tray, Menu, shell, session, desktopCapturer, globalShortcut, nativeImage, screen, systemPreferences, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path"), fs = require("node:fs");
 const SITE = "https://celestin.pages.dev", HOME = process.env.CELESTIN_SITE || SITE;
@@ -40,10 +40,15 @@ app.whenReady().then(async () => {
 	const own = startHelper(), ours = (u) => { try { return new URL(u).origin === new URL(HOME).origin; } catch { return false; } };
 	session.defaultSession.setPermissionRequestHandler((wc, what, ok, d) => ok(ours(d.requestingUrl || wc.getURL()) && ["media", "display-capture", "notifications", "clipboard-sanitized-write", "fullscreen", "speaker-selection", "window-management", "screen-wake-lock"].includes(what)));
 	session.defaultSession.setPermissionCheckHandler((wc, what, origin) => ours(origin));
-	// sharing the screen: the whole screen it's on, with what the computer plays
+	// sharing the screen: the whole screen it's on, with what the computer plays; with more than one screen, its page asks for
+	// each in turn (the one it's on first), so it sees them all
+	let want = 0;
+	const mine = (e) => ours(e.senderFrame ? e.senderFrame.url : "");
+	ipcMain.on("screens", (e) => { e.returnValue = mine(e) ? screen.getAllDisplays().length : 1; });
+	ipcMain.on("pick", (e, i) => { if (mine(e)) want = Math.max(0, Number(i) || 0); e.returnValue = true; });
 	session.defaultSession.setDisplayMediaRequestHandler(async (q, done) => {
 		if (!ours(q.securityOrigin || (q.frame && q.frame.url))) return done({});
-		try { const s = await Promise.race([desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }), new Promise((r, no) => setTimeout(no, 12000, new Error("the system didn't answer")))]), here = String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id); done({ video: s.find((x) => x.display_id === here) || s[0], ...(process.platform !== "linux" ? { audio: "loopback" } : {}) }); } catch { done({}); }
+		try { const s = await Promise.race([desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }), new Promise((r, no) => setTimeout(no, 12000, new Error("the system didn't answer")))]), here = String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id); const first = s.find((x) => x.display_id === here) || s[0], list = [first, ...s.filter((x) => x !== first)], at = Math.min(want, list.length - 1); want = 0; done({ video: list[at], ...(process.platform !== "linux" && q.audioRequested !== false ? { audio: "loopback" } : {}) }); } catch { done({}); }
 	});
 	if (process.platform === "darwin") { systemPreferences.askForMediaAccess("microphone").catch(() => {}); systemPreferences.isTrustedAccessibilityClient(true); }
 	const pic = nativeImage.createFromPath(path.join(hands, "..", "icons", "icon-192.png")).resize({ width: process.platform === "darwin" ? 18 : 24 });
