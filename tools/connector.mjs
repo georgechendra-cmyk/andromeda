@@ -1816,16 +1816,16 @@ async function drawing(st, px) {
 	// Mac came out with a 295 px gap. So a Mac with a lot to do is drawn on at a calmer pace, up to four times)
 	const pace = process.platform === "darwin" ? " " + (.008 * Math.max(1, Math.min(4, (loadavg()[0] / Math.max(1, cpus().length)) * 4))).toFixed(3) : "";
 	const speed = Math.max(3, Math.min(60, Number(st.speed) || 14)), end = Date.now() + 110000;
-	let n = 0;
+	let n = 0, kept = "";
 	for (const s of strokes) {
 		if (halted()) throw stopErr();
 		if (Date.now() > end) return "Drew " + n + " of " + strokes.length + " strokes in the time there was: carry on with the rest in a new act.";
 		const pts = s.map(map).map((p) => p.map((v) => Math.round(v * 10) / 10));
-		for (let i = 0; i < pts.length; i += 120) if ((await hand("stroke " + b64(pts.slice(i ? i - 1 : 0, i + 120).map((p) => p.join(",")).join(" ")) + " " + speed + " " + (/^(right|middle)$/.test(st.button || "") ? st.button : "left") + pace)) === "halted") throw stopErr();
+		for (let i = 0; i < pts.length; i += 120) if ((kept = await hand("stroke " + b64(pts.slice(i ? i - 1 : 0, i + 120).map((p) => p.join(",")).join(" ")) + " " + speed + " " + (/^(right|middle)$/.test(st.button || "") ? st.button : "left") + pace)) === "halted") throw stopErr();
 		n++;
 		await sleep(12);
 	}
-	return "Drew " + n + " stroke" + (n === 1 ? "" : "s") + ".";
+	return "Drew " + n + " stroke" + (n === 1 ? "" : "s") + "." + (process.env.CI === "true" && kept ? " [" + kept + "]" : "");
 }
 async function act(a) {
 	const steps = Array.isArray(a.steps) ? a.steps.slice(0, 80) : [];

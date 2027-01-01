@@ -2759,8 +2759,14 @@ function readReach(r) {
 	// models: the exact ones a gateway the server pays in rupiah has (by their names here)
 	return { only: re(r.only || "^$"), skip: re(r.skip), models: Array.isArray(r.models) ? new Set(r.models) : null };
 }
+// Models their own lab has taken away, and the one that answers in their place: Google's deprecations page, read Jan 1 2027:
+// from Dec 15 a request for Gemini 4 Argon is answered by Gemini 4 Carbon, at Carbon's price, and a new project can't ask for
+// it at all. So its old ratings no longer say who answers: the stand-in is ranked on its own, wherever it can be reached
+const RETIRED = { "google/gemini-4-argon": "google/gemini-4-carbon" };
+const stoodInBy = (id) => { const to = RETIRED[id] && catalog.find((x) => x.id === RETIRED[id]); return to && usable(to) ? to : null; };
 function usable(m, task) {
 	if (DEAD.has(m.id)) return false;
+	if (RETIRED[m.id] && stoodInBy(m.id)) return false;
 	if (DOWN.size && (DOWN.get(m.id) || 0) > Date.now() && downNow() <= 5) return false;
 	if (REACH) {
 		const byLab = REACH.only && REACH.only.test(m.id) && !(REACH.skip && REACH.skip.test(m.id));
@@ -3256,7 +3262,9 @@ function bestFor(feature, cap) {
 	// (code work is the exception, by the owner's word, Nov 21: the very best for it, not a cheaper one nearly as good)
 	// (a role the owner measured themselves gets the very best by that evidence, never a cheaper one nearly as good: Nov 23,
 	// "give the best ai at doing that part")
-	data = BEST_ONLY.has(feature) ? codeFirst(data) : OWNER_VERDICTS[feature] ? data : bestFirst(quarkFirst(data, undefined, undefined, (x, c) => callCost(x, c, f.out || 800, f.in)));
+	// (each model once, at the thought it scored best at. Jan 1: a film's lead wasn't given its own, so it thought as hard as
+	// whatever it had last been asked for elsewhere)
+	data = BEST_ONLY.has(feature) ? codeFirst(data) : OWNER_VERDICTS[feature] ? bestFirst(data) : bestFirst(quarkFirst(data, undefined, undefined, (x, c) => callCost(x, c, f.out || 800, f.in)));
 	data = ownerVerdict(feature, data);
 	return data.length ? (f.fast ? data.map((x) => x.m) : pinFirst(diversify(data), f.task)) : f.fast ? [flagship("google", "quick", true) || flagship("openai", "quick", true) || flagship("anthropic", "quick", true)].filter(Boolean) : rank(f.task);
 }
@@ -15767,7 +15775,8 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		const crit = critP ? await critP : null, ups = crit && crit.upgrades ? crit.upgrades : [];
 		if (crit) msg.deepMerged = true;
 		if (!bugs.length && !problems.length && !ups.length) return { changed: false, files, logic: 0, polished: 0 };
-		const fixers = bestFor("app"), fixer = (by && fixers.find((m) => m.id === by.id)) || fixers[0];
+		// (upgrades to build are the builder's own work; named problems go to the one the rule picks for code)
+		const makers = bestFor("app"), fixers = ups.length ? makers : fixersFor(files, by), fixer = ups.length ? (by && makers.find((m) => m.id === by.id)) || makers[0] : fixers[0];
 		// (named problems with the code in front of it: low thought. Dec 11 this fix at high thought 16,500 tokens, $0.33,
 		// and at medium still about 20,000, $0.28: as much as building the whole game)
 		const room = await roundCap(fixer, files, "low");
@@ -15776,7 +15785,7 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		updateLast();
 		const code = Object.entries(files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n");
 		msg.cut = false;
-		const ask = [sys(rules), { role: "user", content: "The request was: " + request + "\n\nThe project:\n\n" + code.slice(0, 80000) +
+		const ask = [sys(ups.length ? rules : fixRules(rules, files, fixer, by)), { role: "user", content: "The request was: " + request + "\n\nThe project:\n\n" + code.slice(0, 80000) +
 			(bugs.length ? "\n\nA tester from another lab played it through and found these bugs (fix every one that's real; one that isn't: leave it, and say why in NOTES):\n- " + bugs.join("\n- ") : "") +
 			(problems.length ? "\n\nIt runs without errors. Looking at it in a browser (as it opens, and after its main button and keys were pressed), and through its code for the generic AI look, a lead designer found:\n- " + problems.join("\n- ") : "") +
 			(ups.length ? "\n\nThe lead of a top studio played it and says these would make it much better (build each one fully and well):\n- " + ups.join("\n- ") : "") +
@@ -15788,7 +15797,7 @@ async function reviewBoth(files, request, msg, rules, by, look) {
 		const next = await applyChange(files, p, r.model, ask, r.out, msg);
 		if (problems.length && !msg.used.some((u) => u.name === shortName(r.model) && /^Polish/.test(u.desc))) msg.used.push({ name: shortName(r.model), desc: "Polish: fixed what the designer saw" });
 		if (ups.length) msg.deepUps = ups.length;
-		return { changed: true, files: next, logic: bugs.length, polished: problems.length };
+		return { changed: true, files: next, logic: bugs.length, polished: problems.length, by: r.model };
 	} catch (e) {
 		delete msg.cut;
 		if (e.name === "AbortError" || e.status === 401) throw e;
@@ -15946,8 +15955,42 @@ function missingFiles(files) {
 	}
 	return out;
 }
+// Who fixes named problems in a finished build: that's code work, not designing it again, so it's picked by the owner's own
+// 54/46 and 1.8x rule for code, at the little thought a named problem needs and at this project's size. The builder is next in
+// line: it takes over when that fix doesn't hold (everything is run again after every fix), or can't be made. (Jan 1, a build
+// replayed with today's prices: every fix went to the model that built it, GPT-6.3 Astra, $0.25 to change a few lines)
+function fixersFor(files, by) {
+	const makers = bestFor("app"), size = Math.round(Object.values(files).reduce((n, c) => n + String(c).length, 0) / 3.6) + 5000;
+	const low = arenaRank("code").filter((x) => !x.effort || LEVELS.indexOf(x.effort) <= LEVELS.indexOf("low"));
+	const pick = low.length && bestFirst(quarkFirst(low, "low", undefined, (x, c) => callCost(x, c, 2500, size)))[0];
+	const builder = (by && makers.find((m) => m.id === by.id)) || makers[0];
+	return [pick && pick.m, builder, ...makers].filter((m, i, a) => m && a.findIndex((x) => x && x.id === m.id) === i);
+}
+// The rules a fix carries: the art kit's manual is more than half of them (24,000 characters), and a fix needs only the parts
+// this project uses, and the names of the rest. (The builder asked again where caching works re-reads the whole of it for next
+// to nothing, so its rules stay word for word as they were)
+function fixRules(rules, files, m, by) {
+	const s = String(rules), at = s.indexOf(ART_NOTE);
+	if (at < 0 || (m && by && m.id === by.id && cacheWorks(m.id))) return rules;
+	const code = Object.values(files).join("\n"), kit = /\/lib\/ck\.js/.test(code), CKS = /\bCK\.[a-zA-Z]+(?:\.[a-zA-Z]+)?/g, used = new Set(code.match(CKS) || []), left = new Set();
+	const has = { "3D models": /\/3d\//.test(code), "Real surface textures": /\/tex\//.test(code), "360-degree photos": /\/env\//.test(code) };
+	const lines = ART_NOTE.split("\n").filter((l, i) => {
+		if (!l.trim()) return false;
+		if (/^- Celestin's art kit/.test(l)) return true;
+		const part = Object.keys(has).find((k) => l.startsWith("  \u2022 " + k));
+		if (part) return has[part];
+		if (/^  \u2022 Use them properly/.test(l)) return Object.values(has).some(Boolean);
+		if (!kit) return false;
+		const names = l.match(CKS) || [];
+		if (!names.length || /^  \u2022 Celestin Kit 3D/.test(l) || names.some((n) => used.has(n))) return true;
+		for (const n of names) left.add(n);
+		return false;
+	});
+	const note = lines.length > 1 ? "\n" + lines.join("\n") + (left.size ? "\n  \u2022 The kit also has " + [...left].slice(0, 60).join(", ") + ": this project doesn't use them, so a fix doesn't start to." : "") + "\n" : "";
+	return s.slice(0, at) + note + s.slice(at + ART_NOTE.length);
+}
 async function heal(files, request, msg, rules, look = true, by = null) {
-	const fixers = bestFor("app");
+	const fixers = fixersFor(files, by);
 	// (a change the person asked for (look false) is played through too (Dec 7: a change went out unplayed, so one that
 	// broke what worked was handed over "Done"), and its controls checked; only the designer's taste isn't asked again)
 	let fixed = 0, lastModel = null, reviewed = false, logic = 0, polished = 0;
@@ -15976,7 +16019,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 				if (pv) { msg.playWhy = pv.why; learnEv(msg, "Playing it found: " + pv.why.slice(0, 4).join("; ")); }
 				reviewed = true;
 				const rb = await reviewBoth(files, request, msg, rules, by, look);
-				if (rb && rb.changed) { files = rb.files; logic = rb.logic; polished = rb.polished; continue; }
+				if (rb && rb.changed) { files = rb.files; logic = rb.logic; polished = rb.polished; lastModel = rb.by || lastModel; continue; }
 				if (rb && rb.unfixed && rb.unfixed.length) { learnEv(msg, "The fix for what the tester found didn't finish"); msg.tested = { ok: false, unfixed: true, fixed, rounds: round - 1, problems: rb.unfixed.map((x) => String(x).slice(0, 220)) }; return files; }
 			}
 			msg.tested = { ok: true, fixed, rounds: round - 1, polished, logic };
@@ -15988,7 +16031,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 			msg.tested = { ok: false, fixed, rounds: 2, problems };
 			return files;
 		}
-		const pick = round === 1 ? fixers[0] : fixers.find((m) => lastModel && provider(m.id) !== provider(lastModel.id)) || fixers[0];
+		const pick = (round === 1 && !reviewed) || !lastModel ? fixers[0] : fixers.find((m) => provider(m.id) !== provider(lastModel.id)) || fixers[0];
 		if (!pick) { msg.tested = { ok: false, fixed, rounds: round - 1, problems }; return files; }
 		// what this round costs against what's left: a light app finishes lighter, a big one stops and says what it needs
 		// (an error the browser named, with its line: little thought. Dec 11 one such fix thought 13,500 tokens, $0.22)
@@ -15999,7 +16042,7 @@ async function heal(files, request, msg, rules, look = true, by = null) {
 		const have = Object.entries(files).map(([p, c]) => "=== FILE: " + p + " ===\n" + c).join("\n\n").slice(0, 80000);
 		try {
 			msg.cut = false;
-			const ask = [sys(rules), { role: "user", content: "The request was: " + request + "\n\nThe project:\n\n" + have +
+			const ask = [sys(fixRules(rules, files, pick, by)), { role: "user", content: "The request was: " + request + "\n\nThe project:\n\n" + have +
 				"\n\nIt was loaded in a browser and used (every button clicked, arrow keys and space pressed, every input changed). These problems came up:\n- " + problems.join("\n- ") +
 				"\n\nFind the cause of each one and fix it properly, without removing features. " + CHANGE_FORMAT + " (In NOTES, one line on what was wrong.)" }];
 			// (the errors are named: finding their cause takes careful thought, not the build's most)
@@ -16447,20 +16490,20 @@ async function teamBuild(text, ask, rules, msg, cands, effOf) {
 	let left = parts.length;
 	msg.status = "The team is building " + parts.length + " parts at the same time";
 	updateLast();
-	const done = await Promise.all(parts.map(async (p) => {
+	const done = await headStart(parts.length, (cands[0] || {}).id, (i, spoke) => (async (p) => {
 		const job = [sys(rules), { role: "user", content: ask + "\n\nYou're one of " + parts.length + " engineers writing parts of it AT THE SAME TIME. The lead wrote the page and the shared core:\n\n" + base + "\n\nThe whole split:\n" + split +
 			"\n\nYour part: " + p.file + ": " + p.task + "\n\nWrite ONLY " + p.file + ", whole and working: every feature of your part done fully and well, no placeholders, no TODOs. Use the core's API exactly as it's written above; never redefine or rewrite what the core or another part owns; use another part only through what the split says it adds. Reply with exactly:\n=== FILE: " + p.file + " ===\n(the whole file)\n=== NOTES ===\n(one line)" }];
 		// (each part by the best builder; one that fails or is cut off goes to the next)
 		for (const m of cands.slice(0, 3)) {
 			try {
 				// (finished = it reached its NOTES: a reply cut off part way is never used; parts run at once, so no shared flag)
-				const said = await watchedStream(m.id, job, () => {}, busy.signal, effOf(m), msg);
+				const said = await watchedStream(m.id, job, spoke || (() => {}), busy.signal, effOf(m), msg);
 				const code = /^===\s*NOTES\s*===/m.test(said) && (parseFiles(said).files || {})[p.file];
 				if (code) return { ...p, code, model: m };
 			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
 		}
 		return { ...p, code: null, model: null };
-	}).map((pr) => pr.then((r) => { msg.status = "The team is building it (" + (parts.length - --left) + " of " + parts.length + " parts written)"; updateLast(); return r; })));
+	})(parts[i]).then((r) => { msg.status = "The team is building it (" + (parts.length - --left) + " of " + parts.length + " parts written)"; updateLast(); return r; }));
 	const ok = done.filter((d) => d.code);
 	if (ok.length < Math.ceil(parts.length / 2)) return null;
 	msg.used = [...msg.used, ...ok.map((d) => ({ name: shortName(d.model), desc: "Engineer: built " + d.file }))];
@@ -20563,7 +20606,7 @@ async function umpireRef(aspect) {
 // the umpire is the owner's pick, Gemini 4 Argon (its scores matched theirs; under a cent a check)
 const UMPIRE_MODEL = "google/gemini-4-argon";
 async function watchFilm(d, signal) {
-	const w = catalog.find((x) => x.id === UMPIRE_MODEL) || videoWatcher();
+	const w = stoodInBy(UMPIRE_MODEL) || catalog.find((x) => x.id === UMPIRE_MODEL) || videoWatcher();
 	if (!w) return null;
 	const blob = await cut({ ...takeView(d), tier: "watch" }, () => {});
 	if (!blob || blob.size > 6e6) return null;
@@ -21109,7 +21152,26 @@ async function filmLeadDesign(plan, brief, cands, msg, signal, best, onStatus) {
 }
 // the animators measured to keep their thinking short at low effort on a film scene (a lead that doesn't hands its
 // scenes to the best-ranked of these; none reachable: the lead does them)
+// (and, Jan 1, every model the benchmarks count as thinking no more than the usual: Argon was the only name here, and it was
+// retired, so every scene of a film would have gone to the lead, the dearest model, at its full thought. Claude stays out: it
+// thought thousands of tokens a scene whatever it was asked; so do previews, one wrote 18,777 tokens at "low")
 const HOLDS_LOW = new Set(["google/gemini-4-argon"]);
+const thinksLittle = (id) => { verbosity(id); return !!VERB && VERB.has(id) && VERB.get(id) <= 1.05 && provider(id) !== "anthropic" && !UNPROVEN.test(id); };
+// Calls that open with the same long text (the rules, the kit, the core they all build on), made at the same time: where
+// caching works the first starts a moment ahead, and the rest wait until it speaks (8 s at most), so they read that text
+// back from the cache at a twentieth of its price instead of each paying for all of it. go(i, spoke) makes call i
+function headStart(n, id, go) {
+	if (n < 3 || !cacheWorks(id)) return Promise.all(Array.from({ length: n }, (_, i) => go(i, null)));
+	let spoke = null;
+	const warm = new Promise((r) => { spoke = r; setTimeout(r, 8000); }), first = go(0, () => spoke());
+	first.then(() => spoke(), () => spoke());
+	return Promise.all(Array.from({ length: n }, (_, i) => (i ? warm.then(() => go(i, null)) : first)));
+}
+function sceneHand(holdsLow) {
+	const F = FEATURE_W.animation, low = arenaRank(F.task, F.w, F.bench).filter((x) => x.effort === "low" && holdsLow(x.m));
+	const x = low.length ? quarkFirst(low, undefined, undefined, (y, c) => callCost(y, c, 2500, 9000))[0] : null;
+	return x ? x.m : null;
+}
 async function teamFilm(plan, brief, cands, msg, signal, W, H, onStatus, runs, best, early, sketchNow) {
 	const sk = sketchNow && sketchNow.sk, total = plan.scenes.reduce((n, x) => n + x.seconds, 0);
 	if (!sk || !Array.isArray(sk.scenes) || sk.scenes.length < 2) return null;
@@ -21121,7 +21183,7 @@ async function teamFilm(plan, brief, cands, msg, signal, W, H, onStatus, runs, b
 	const times = S.map((x, i) => ({ from: i ? 0 : 0, to: 0, x }));
 	let at = 0;
 	S.forEach((x, i) => { const len = Math.max(1, ((x.to - x.from) / span) * total || total / S.length); times[i].from = +at.toFixed(2); at += len; times[i].to = +(i === S.length - 1 ? total : at).toFixed(2); });
-	const say = (m, sys, text) => stream(m.id, [{ role: "system", content: sys }, { role: "user", content: text }], () => {}, signal, best(m), msg);
+	const say = (m, sys, text, spoke) => stream(m.id, [{ role: "system", content: sys }, { role: "user", content: text }], spoke || (() => {}), signal, best(m), msg);
 	// (code that doesn't even compile, a reply cut off part way say: found before the film is put together)
 	const compiles = (code) => { try { new Function(code); return true; } catch { return false; } };
 	const kit = MOTION_KIT_DOC;
@@ -21146,13 +21208,14 @@ async function teamFilm(plan, brief, cands, msg, signal, W, H, onStatus, runs, b
 	// the next. The owner's choice, Nov 22: "Sonnet leads, Argon animates")
 	// (measured on the same scene-sized task through Flaz, Nov 22: Gemini 4 Argon at low wrote 1,414 tokens in 17 s; Gemini
 	// 3.1 Pro Preview at low wrote 18,777 in 120 s and was cut; every Claude thought 1 to 15 thousand whatever it was asked)
-	const holdsLow = (m) => HOLDS_LOW.has(m.id);
-	const worker = holdsLow(lead) ? lead : cands.find((m) => m.id !== lead.id && holdsLow(m)) || lead;
-	const sayAs = (m, sys, text) => (m.id === worker.id && worker.id !== lead.id ? stream(m.id, [{ role: "system", content: sys }, { role: "user", content: text }], () => {}, signal, { ...best(m), ...effortFor(m.id, "low") }, msg) : say(m, sys, text));
-	const writeScene = async (i, m, err, code) => codeOf(await sayAs(m, FILM_SCENE + "\n\n" + kit, sceneAsk(i) + (err ? "\n\nThis version failed when it ran:\n" + err + "\n\nThe code:\n" + String(code).slice(0, 20000) + "\n\nFind the cause and send it again, whole." : "")));
+	const holdsLow = (m) => HOLDS_LOW.has(m.id) || thinksLittle(m.id);
+	// (which of them: the owner's 54/46 and 1.8x rule for animation, among them at low thought, at a scene's size)
+	const hand = sceneHand(holdsLow), worker = hand || lead;
+	const sayAs = (m, sys, text, spoke) => (m.id === worker.id && hand ? stream(m.id, [{ role: "system", content: sys }, { role: "user", content: text }], spoke || (() => {}), signal, { ...best(m), ...effortFor(m.id, "low") }, msg) : say(m, sys, text, spoke));
+	const writeScene = async (i, m, err, code, spoke) => codeOf(await sayAs(m, FILM_SCENE + "\n\n" + kit, sceneAsk(i) + (err ? "\n\nThis version failed when it ran:\n" + err + "\n\nThe code:\n" + String(code).slice(0, 20000) + "\n\nFind the cause and send it again, whole." : ""), spoke));
 	// (everyone at once)
 	if (worker.id !== lead.id) onStatus(shortName(lead) + " set the look; " + S.length + " scenes are animated by " + shortName(worker) + " at the same time");
-	const parts = await Promise.all(S.map((_, i) => writeScene(i, worker).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; })));
+	const parts = await headStart(S.length, worker.id, (i, spoke) => writeScene(i, worker, "", "", spoke).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return ""; }));
 	const fonts = [...new Set([(plan.type || {}).title, (plan.type || {}).text].filter(Boolean))].map((f) => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;500;600;700;800").join("&");
 	const build = () => "<!doctype html><html><head><meta charset=\"utf-8\">" + (/MO3D\./.test(design) ? "<script src=\"" + THREE_SRC + "\"><\/script>" : "") + (fonts ? "<link href=\"https://fonts.googleapis.com/css2?" + fonts + "&display=swap\" rel=\"stylesheet\">" : "") + "<style>html,body{margin:0;background:#000}canvas{display:block}</style></head><body><canvas id=\"c\"></canvas>\n<script>\nconst c = document.getElementById(\"c\"); c.width = W; c.height = H; const ctx = c.getContext(\"2d\");\nwindow.DURATION = " + total + ";\n" + design + "\nconst SCENES = " + JSON.stringify(times.map((x) => ({ from: x.from, to: x.to }))) + ";\n" +
 			parts.map((p, i) => "// scene " + (i + 1) + "\ntry {\n" + (p || "SCENES[" + i + "].draw = function () {};") + "\n} catch (e) { SCENES[" + i + "].broken = e; }").join("\n") + "\n" + TEAM_FRAME + "\n<\/script></body></html>";
