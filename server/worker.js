@@ -161,6 +161,7 @@ export default {
 	},
 	// every few minutes: the scheduled tasks that are due run (see "tasks"), and pictures shared with apps a day ago go
 	async scheduled(event, env, ctx) {
+		await config(env);
 		ctx.waitUntil(runDueTasks(env, ctx));
 		// (one after another: the jobs, the front desks' reminders, then the clean-up; one failing never stops the next)
 		ctx.waitUntil(columns(env)
@@ -185,6 +186,7 @@ async function route(req, env, ctx, url) {
 	const p = url.pathname.replace(/\/+$/, "");
 	const m = req.method;
 	await columns(env);
+	await config(env);
 	{ const ip = url.pathname.match(/^\/i\/([a-f0-9]{24})(?:\/(app|manifest\.webmanifest|icon\.png|sw\.js|tools|tool))?\/?$/); if (ip) return installServe(req, env, ip[1], ip[2] || "", m); }
 	if (p.startsWith("/ig/m/") && m === "GET") return igServe(env, p.slice(6).replace(/\.\w+$/, ""));
 	if (p === "/api/shop/qris" && m === "GET") return shopQris(env);
@@ -338,6 +340,7 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/tools/wikis" && m === "POST") return toolWikis(req);
 	if (p === "/api/payments/qris" && m === "POST") return qrisPayment(req, env, user);
 	if ((tk = p.match(/^\/api\/payments\/([a-f0-9]{24})$/)) && m === "GET") return paymentState(env, user, tk[1]);
+	if (p === "/api/owner/gateway" && (m === "GET" || m === "POST")) return ownerGateway(req, env, user);
 	if (p === "/api/owner/shop" && (m === "GET" || m === "POST")) return ownerShop(req, env, user);
 	if (p === "/api/owner/paynotify" && m === "GET") return payNotifySetup(env, user, false);
 	if (p === "/api/owner/paynotify" && m === "POST") return payNotifySetup(env, user, true);
@@ -442,12 +445,48 @@ let CONFIG = null;
 // (the owner's own QRIS and whether the shop is open, set from their account with a picture and a switch: kept in the
 // database, read at most twice a minute)
 let SHOP_AT = 0;
+// (the AI gateway the owner added themselves: its address and its key, which is kept locked and never shown again)
+let OWN_GW = null, OWN_GW_RAW = "";
 async function config(env) {
 	const c = baseConfig();
 	if (!env || !env.DB || now() - SHOP_AT < 30e3) return c;
 	SHOP_AT = now();
-	try { const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop'").first(), j = row ? JSON.parse(row.v) : null; if (j) { c.qris = { image: j.v ? "/api/shop/qris?v=" + j.v : "", name: j.name || "" }; c.open = !!j.open && !!j.v; } } catch {}
+	try {
+		const rows = (await env.DB.prepare("SELECT k, v FROM config WHERE k IN ('shop', 'own-gateway')").all()).results || [], of = (k) => (rows.find((r) => r.k === k) || {}).v;
+		const j = of("shop") ? JSON.parse(of("shop")) : null, raw = of("own-gateway") || "";
+		if (j) { c.qris = { image: j.v ? "/api/shop/qris?v=" + j.v : "", name: j.name || "" }; c.open = !!j.open && !!j.v; }
+		if (raw !== OWN_GW_RAW) { OWN_GW = raw ? await unseal(env, raw) : null; OWN_GW_RAW = raw; }
+	} catch {}
 	return c;
+}
+// The owner's own gateway: an address and a key, tried for real (its list read, one tiny answer asked for) before it's kept.
+// It's asked first from then on, by everyone, with what was there before behind it
+const gwBase = (u) => { const x = new URL(/^https?:/i.test(u) ? u : "https://" + u); if (x.protocol !== "https:" || /^(localhost|\d+\.|\[)/.test(x.hostname)) throw new Error("bad"); return (x.origin + x.pathname).replace(/\/+$/, "").replace(/\/(chat\/completions|models|messages)$/, ""); };
+async function ownerGateway(req, env, user) {
+	if (!user.owner) throw fail(403, "Only the owner sees this.");
+	const say = async (extra) => { SHOP_AT = 0; await config(env); return json({ url: OWN_GW ? OWN_GW.base : "", at: OWN_GW ? OWN_GW.at : 0, ...extra }); };
+	if (req.method !== "POST") return say({});
+	const b = await body(req);
+	if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k = 'own-gateway'").run(); return say({}); }
+	let base; try { base = gwBase(String(b.url || "").trim()); } catch { throw fail(400, "That address doesn't look right. It starts with https:// and usually ends with /v1."); }
+	const key = String(b.key || "").replace(/[\x00-\x20\x7f]/g, "");
+	if (key.length < 8) throw fail(400, "Paste the whole key.");
+	let g = null, c = null;
+	// (people paste the site's address or the one ending /v1: whichever lists its models is used)
+	for (const at of [...new Set([base, /\/v\d+$/.test(base) ? "" : base + "/v1", /\/v\d+$/.test(base) ? "" : base + "/gateway/v1"])].filter(Boolean)) { g = { n: "own", base: at, key, fee: 1, aliases: {}, prices: "", idr: 0 }; GWS.delete(at); c = await gatewayCatalog(g); if (c.ids.length) break; }
+	if (!c.ids.length) throw fail(400, "No list of models at that address" + (c.error ? " (it said: " + c.error.slice(0, 120) + ")" : "") + ". Copy the \"base URL\" from the gateway's own docs.");
+	const text = c.ids.filter((id) => !NOT_TEXT.test(id) && !(c.media || []).some((m) => m.id === id) && !(c.other || []).includes(id)), cheap = text.slice().sort((x, y) => ((c.prices.get(x) || {}).pout ?? 9) - ((c.prices.get(y) || {}).pout ?? 9))[0], t0 = Date.now();
+	let works = false, why = "";
+	try {
+		const r = await fetch(g.base + "/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" }, body: JSON.stringify({ model: cheap, messages: [{ role: "user", content: "Say hi." }], max_tokens: 64 }), signal: AbortSignal.timeout(40e3) }), t = await r.text();
+		works = r.ok && /choices/.test(t); why = works ? "" : errorText(t, r.statusText || String(r.status)).slice(0, 200);
+		if (r.status === 401) throw fail(400, "It turned the key down: " + why);
+	} catch (e) { if (e.status) throw e; why = "it didn't answer in time"; }
+	await env.DB.prepare("INSERT INTO config (k, v) VALUES ('own-gateway', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(await seal(env, { base: g.base, key, at: now() })).run();
+	if (works) await env.DB.prepare("INSERT INTO config (k, v) VALUES ('gateway-ok', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(now())).run();
+	GW_DOWN.delete("own"); FRESH = { at: 0, list: [] };
+	const kind = (k) => (c.media || []).filter((m) => m.type === k).length;
+	return say({ works, why, ms: Date.now() - t0, text: text.length, image: kind("image"), video: kind("video"), voice: kind("tts") });
 }
 // what the owner sees of it, and what they change: the picture of their QRIS, its name, open or closed. It opens only when
 // there's a QRIS to pay and Celestin can answer, so nobody ever pays for something that doesn't work
@@ -455,7 +494,7 @@ async function ownerShop(req, env, user) {
 	if (!user.owner) throw fail(403, "Only the owner sees this.");
 	const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop'").first(), j = row ? JSON.parse(row.v) : { name: "", v: 0, open: false };
 	const good = await env.DB.prepare("SELECT MAX(created_at) AS at FROM usage WHERE out_tok > 0").first(), no = await env.DB.prepare("SELECT v FROM config WHERE k = 'alert-gateway'").first();
-	const answered = Number(good && good.at) || 0, answers = answered > 0 && answered >= (Number(no && no.v) || 0);
+	const back = await env.DB.prepare("SELECT v FROM config WHERE k = 'gateway-ok'").first(), answered = Math.max(Number(good && good.at) || 0, Number(back && back.v) || 0), answers = answered > 0 && answered >= (Number(no && no.v) || 0);
 	if (req.method === "POST") {
 		const b = await body(req);
 		if (b.image !== undefined) {
@@ -1210,6 +1249,7 @@ const NAMES = new Map();
 // (only: the gateway numbers to use, for the owner's demo; none of them set up: every gateway)
 function gateways(env, only) {
 	const out = [];
+	if (OWN_GW) out.push({ n: "own", base: OWN_GW.base, key: OWN_GW.key, fee: 1, aliases: {}, prices: "", idr: Number(env.IDR_PER_USD) || 0 });
 	if (env.WAVESPEED_KEY) out.push({ n: "ws", base: "https://llm.wavespeed.ai/v1", key: String(env.WAVESPEED_KEY).trim(), fee: Number(env.WAVESPEED_FEE) || 1, aliases: {} });
 	for (const n of ["", "2", "3"]) {
 		const url = env["GATEWAY" + n + "_URL"], key = env["GATEWAY" + n + "_KEY"];
@@ -1219,14 +1259,14 @@ function gateways(env, only) {
 		// (a key never holds control characters: Ctrl+V in a Windows prompt types one instead of pasting)
 		out.push({ n: n || "1", base: String(url).trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, ""), key: String(key).replace(/[\x00-\x1f\x7f]/g, "").trim(), fee: Number(env["GATEWAY" + n + "_FEE"]) || 1, aliases, prices: String(env["GATEWAY" + n + "_PRICES"] || "").trim(), idr: Number(env.IDR_PER_USD) || 0 });
 	}
-	if (only && only.length) { const some = out.filter((g) => only.includes(g.n)); if (some.length) return some; }
+	if (only && only.length) { const some = out.filter((g) => g.n === "own" || only.includes(g.n)); if (some.length) return some; }
 	return out;
 }
 // the owner's demo: only the gateways it's set to use
 // the order the gateways are asked in: the demo's own (MarkasAI first) or everyone's (Flaz first); where a gateway sits in it
 const orderFor = (c, owner) => { const o = c && (owner ? c.ownerGatewayOrder : c.gatewayOrder); return Array.isArray(o) && o.length ? o.map(String) : null; };
 // (WaveSpeed, when it's set up, stays first, as it always was; a gateway the order doesn't name comes after the ones it does)
-const rankIn = (order, n) => { if (n === "ws") return -1; const k = order ? order.indexOf(String(n)) : -1; return k < 0 ? 99 : k; };
+const rankIn = (order, n) => { if (n === "ws" || n === "own") return -1; const k = order ? order.indexOf(String(n)) : -1; return k < 0 ? 99 : k; };
 // what a gateway's own short names are, when its list doesn't say (by its address)
 const KNOWN_ALIASES = {
 	routerku: {
@@ -1258,6 +1298,8 @@ function itemPrice(m, idr) {
 	let pin = NaN, pout = NaN;
 	if (Number.isFinite(n(p.inputIdrPerMTok))) { pin = n(p.inputIdrPerMTok) / idr / 1e6; pout = n(p.outputIdrPerMTok) / idr / 1e6; }
 	else if (Number.isFinite(n(p.input_idr_per_m))) { pin = n(p.input_idr_per_m) / idr / 1e6; pout = n(p.output_idr_per_m) / idr / 1e6; }
+	// (dollars per million, with today's own price when it changes by the hour)
+	else if (Number.isFinite(n(p.promptPer1M))) { const q = m.effectivePricing && Number.isFinite(n(m.effectivePricing.promptPer1M)) ? m.effectivePricing : p; pin = n(q.promptPer1M) / 1e6; pout = n(q.completionPer1M) / 1e6; }
 	else if (Number.isFinite(n(p.prompt)) && Number.isFinite(n(p.completion))) { pin = n(p.prompt); pout = n(p.completion); }
 	// (MarkasAI's own list, read with its key: {currency: "IDR", per_tokens: 1000000, input, output})
 	else if (Number.isFinite(n(p.input)) && Number.isFinite(n(p.output)) && Number(p.per_tokens) > 0) { const per = Number(p.per_tokens) * (String(p.currency || "USD").toUpperCase() === "IDR" ? idr : 1); pin = n(p.input) / per; pout = n(p.output) / per; }
@@ -1308,8 +1350,10 @@ async function gatewayCatalog(g) {
 		// its picture and video models (a gateway that lists them with type: image or video, as MarkasAI does)
 		const objs = raw.map((m) => (typeof m === "string" ? { id: m } : m)).filter((m) => m && m.id);
 		const typed = objs.some((m) => m.type);
-		const media = objs.map((m) => ({ m, kind: mediaKindOf(m, typed) })).filter((x) => x.kind).map(({ m, kind }) => ({ id: String(m.id), type: kind, endpoint: String(m.endpoint || ""), pricing: m.pricing && typeof m.pricing === "object" ? m.pricing : {}, maxN: Number(m.max_images_per_request || m.max_videos_per_request) || 1, maxSecs: Number(m.max_duration_seconds) || (kind === "video" && !typed ? 12 : 15), voices: Array.isArray(m.voices) ? m.voices.map(String) : null }));
-		c = { at: Date.now(), ids: items.map((m) => m.id), byKey, failed: 0, prices, media };
+		const media = objs.map((m) => ({ m, kind: mediaKindOf(m, typed) })).filter((x) => x.kind).map(({ m, kind }) => ({ id: String(m.id), type: kind, endpoint: String(m.endpoint || ""), pricing: m.pricing && typeof m.pricing === "object" ? m.pricing : {}, maxN: Number(m.max_images_per_request || m.max_videos_per_request) || 1, maxSecs: Number(m.max_duration_seconds) || (kind === "video" && !typed ? 12 : 15), voices: Array.isArray(m.voices) ? m.voices.map(String) : null, ...saysOf(m) }));
+		// (what it has that neither chats nor makes pictures, videos or voices: speech to text, say)
+		const other = objs.filter((m) => m.output_modality && m.output_modality !== "text" && !media.some((x) => x.id === String(m.id))).map((m) => String(m.id));
+		c = { at: Date.now(), ids: items.map((m) => m.id), byKey, failed: 0, prices, media, other };
 		// everything it lists, as it names them (the server's log: what the gateway has, media models included)
 		console.log("gateway " + g.n + " lists " + items.length + ": " + items.map((m) => m.id).join(", "));
 	} catch (e) {
@@ -1372,6 +1416,19 @@ function routes(env, model, web, tools, price, order) {
 	if (env.OPENROUTER_KEY) out.push({ kind: "openrouter", lab, url: orBase(env) + "/chat/completions", headers: { Authorization: "Bearer " + env.OPENROUTER_KEY, "HTTP-Referer": env.SITE_URL || "https://andromeda.app", "X-Title": "Celestin" }, names: [model], fee: 1, native: true });
 	// a live question goes first to a way where the model searches the web itself, the way its search was rated
 	return web ? [...out.filter((w) => w.native), ...out.filter((w) => !w.native)] : out;
+}
+// Work nobody is waiting for (agents, team jobs and what's scheduled, running by themselves; never a call, a front desk or a
+// "run it now") takes a gateway's slower lane for the very same model when
+// it has one and it's cheaper ("gemini-4-argon:flex" at a quarter of the price); the usual lane is right behind it if that's full
+function slowLanes(ways, price) {
+	const out = [], weigh = (p) => 3 * p.pin + p.pout;
+	for (const w of ways) {
+		const g = w.kind === "gw" && [...GWS.entries()].find(([base]) => w.url === base + "/chat/completions"), c = g && g[1];
+		const name = c && w.names.map((n) => n + ":flex").find((n) => c.ids.includes(n)), own = name && c.prices.get(name);
+		if (own && price && weigh(price) > 0 && weigh(own) / weigh(price) < w.fee) out.push({ ...w, names: [name], fee: weigh(own) / weigh(price), lane: "flex" });
+		out.push(w);
+	}
+	return out;
 }
 // Is there money on the OpenRouter account? (an empty one turns every request away: "can only afford 0 tokens"). Asked
 // every ten minutes; if OpenRouter doesn't say, it's taken as yes
@@ -1452,7 +1509,7 @@ async function freshModels(env) {
 			const keys = known.map(bareKey);
 			for (const gid of cats[i].ids) {
 				// (a model its own list calls a picture or video model is never a chat model)
-				if (taken.has(gid) || NOT_TEXT.test(gid) || (cats[i].media || []).some((x) => x.id === gid) || /-(openrouter(-backup)?|or|backup)$/i.test(gid)) continue;
+				if (taken.has(gid) || NOT_TEXT.test(gid) || (cats[i].media || []).some((x) => x.id === gid) || (cats[i].other || []).includes(gid) || /-(openrouter(-backup)?|or|backup)$/i.test(gid)) continue;
 				const bare = gid.toLowerCase().replace(/^.*\//, "");
 				const lab = gid.includes("/") ? gid.split("/")[0].toLowerCase().replace(/^xai$/, "x-ai") : (LAB_BY_NAME.find(([re]) => re.test(bare)) || [])[1];
 				if (!lab) continue;
@@ -2208,8 +2265,9 @@ async function chat(req, env, ctx, user) {
 	let ways = routes(env, b.model, !!web, Array.isArray(b.tools) && b.tools.length > 0, price, orderFor(c, user.owner && !user.shared));
 	// (the public only through the gateways set for it; the owner's demo through all of them; what the owner pays for that
 	// everyone gets, such as research, the public way)
-	if ((!user.owner || user.shared) && Array.isArray(c.publicGateways) && c.publicGateways.length) ways = ways.filter((w) => w.kind !== "gw" || c.publicGateways.includes(String(w.gw)));
+	if ((!user.owner || user.shared) && Array.isArray(c.publicGateways) && c.publicGateways.length) ways = ways.filter((w) => w.kind !== "gw" || String(w.gw) === "own" || c.publicGateways.includes(String(w.gw)));
 	if (deep && c.deepGateway) ways = ways.filter((w) => w.kind === "gw" && w.gw === String(c.deepGateway));
+	if (user.patient) ways = slowLanes(ways, price);
 	if (!ways.length) throw fail(503, deep ? "Deep work's models are busy right now." : "This server can't reach that model. Pick another, or try again later.");
 
 	const mult = multiplier(price, c);
@@ -2287,7 +2345,7 @@ async function chat(req, env, ctx, user) {
 	let r = null, way = null, last = null, dry = false;
 	ask: for (const w of ways) {
 		// (each gateway remembers its own spelling)
-		const known = NAMES.get(w.kind + (w.gw || "") + " " + b.model);
+		const known = NAMES.get(w.kind + (w.gw || "") + (w.lane || "") + " " + b.model);
 		const names = known ? [known, ...w.names.filter((n) => n !== known)] : w.names;
 		for (let k = 0; k < names.length; k++) {
 			// a thinking level a lab won't take this way is asked again once without it, before the next way is tried
@@ -2297,7 +2355,7 @@ async function chat(req, env, ctx, user) {
 				// wants the answer's length given the other way (max_tokens / max_completion_tokens)
 				for (let again = 0; again < 3; again++) {
 					try {
-						res = await fetch(w.url, { method: "POST", headers: { ...w.headers, "Content-Type": "application/json" }, body: JSON.stringify(await build(w, names[k], plain)) });
+						res = await fetch(w.url, { method: "POST", headers: { ...w.headers, "Content-Type": "application/json" }, body: JSON.stringify(await build(w, names[k], plain)), ...(w.lane ? { signal: AbortSignal.timeout(170e3) } : {}) });
 					} catch {
 						last = { status: 502, message: "Couldn't reach the AI provider. Try again." };
 						continue ask;
@@ -2306,7 +2364,7 @@ async function chat(req, env, ctx, user) {
 						if (w.kind === "gw") GW_DOWN.delete(w.gw);
 						r = res;
 						way = w;
-						NAMES.set(w.kind + (w.gw || "") + " " + b.model, names[k]);
+						NAMES.set(w.kind + (w.gw || "") + (w.lane || "") + " " + b.model, names[k]);
 						break ask;
 					}
 					const t = await res.text().catch(() => "");
@@ -2529,7 +2587,8 @@ const GW_MEDIA = {
 // what a gateway's model makes: its list's own type (MarkasAI's: image, video, tts), or, when the list gives no types
 // (LiteLLM's), what its name says; speech-to-text, embeddings and the like are none of these
 function mediaKindOf(m, typed) {
-	const t = String(m.type || "").toLowerCase();
+	const t = String(m.type || "").toLowerCase(), o = String(m.output_modality || "").toLowerCase();
+	if (o) return { image: "image", video: "video", speech: "tts", audio: "tts" }[o] || null;
 	if (typed) return t === "image" ? "image" : t === "video" ? "video" : /^(tts|speech|audio_speech|voice)$/.test(t) ? "tts" : null;
 	const id = String(m.id || "").toLowerCase();
 	if (/whisper|transcri|(^|[-_/])stt([-_/]|$)|embed|moderation|realtime/.test(id)) return null;
@@ -2537,6 +2596,13 @@ function mediaKindOf(m, typed) {
 	if (/gpt-image|imagen|nano-banana|flux|seedream|dall-?e|grok-imagine|recraft|ideogram|(^|[-_/])image([-_/]|$)/.test(id)) return "image";
 	if (/veo|sora|kling|seedance|(^|[-_/])wan-?\d|hailuo|minimax-h\d|gemini-omni|runway|(^|[-_/])video([-_/]|$)/.test(id)) return "video";
 	return null;
+}
+// what a list that describes its studio models says of one: its price a picture, a second or a thousand letters, in dollars, and
+// the shapes, lengths, sizes, voices and starting pictures it takes
+function saysOf(m) {
+	if (!m.output_modality || !m.pricing_unit) return {};
+	const k = m.media_capabilities || {}, usd = Number(m.unit_price_usd) || 0, arr = (x) => (Array.isArray(x) ? x : []), secs = arr(k.supportedDurations).map(Number).filter((x) => x > 0);
+	return { says: { unit: String(m.pricing_unit), usd, ar: arr(k.supportedAspectRatios).map(String).filter((x) => /^\d+:\d+$/.test(x)), res: arr(k.supportedResolutions).map(String), secs, frames: arr(k.supportedFrameImages).map(String), sound: !!k.generateAudio, refs: arr(m.input_modalities).includes("image") ? 4 : 0 }, ...(secs.length ? { maxSecs: Math.max(...secs) } : {}), ...(m.output_modality === "image" ? { maxN: 4 } : {}), ...(arr(k.supportedVoices).length ? { voices: k.supportedVoices.map(String) } : {}) };
 }
 // a model's name the way the site's lists name it ("eleven_v4" → "elevenlabs/eleven-v4", "sora-2" → "openai/sora-2")
 const GW_LAB = [[/eleven/, "elevenlabs"], [/^(gemini|imagen|veo|lyria|nano-banana)/, "google"], [/^(gpt|sora|dall|tts-1|o\d)/, "openai"], [/^grok/, "x-ai"], [/^(seedance|seedream)/, "bytedance"], [/^kling/, "kwaivgi"], [/^wan/, "alibaba"], [/^(minimax|hailuo|speech-)/, "minimax"], [/^flux/, "black-forest-labs"], [/^recraft/, "recraft"], [/^ideogram/, "ideogram"], [/^runway/, "runway"]];
@@ -2571,20 +2637,26 @@ async function gwMediaHas(env, model, kind, only) { return (await gwMedia(env, o
 // what a picture costs there, in dollars: its unit price, or the image tokens a picture of that quality takes
 function gwImageUsd(m, quality) {
 	const p = m.pricing;
+	if (m.says) return m.says.usd || guessImageUsd(m.id);
 	if (p.per_unit === "image" || p.unit === "image") return Number(p.unit_price || p.pricePerImage || 0) / m.idr || guessImageUsd(m.id);
 	const per = (v) => Number(v || 0) / m.idr / (Number(p.per_tokens) || 1e6);
 	const tokens = /gpt/i.test(m.id) ? { low: 272, medium: 1056, high: 4160 }[quality] || 1056 : 1290;
 	return per(p.image_output || p.output) * tokens + per(p.input) * 300 || guessImageUsd(m.id);
 }
-const gwVideoUsdPerSec = (m, res) => { const r = m.pricing.resolutions || {}; return Number(r[res] || r["720P"] || Object.values(r)[0] || 0) / m.idr || guessVideoUsdPerSec(m.id); };
-const gwTtsUsdPerChar = (m) => { const p = m.pricing; return (p.per_unit === "character" ? Number(p.unit_price || 0) / m.idr : 0) || guessTtsUsdPerChar(m.id); };
+const gwVideoUsdPerSec = (m, res) => { if (m.says) return m.says.usd || guessVideoUsdPerSec(m.id); const r = m.pricing.resolutions || {}; return Number(r[res] || r["720P"] || Object.values(r)[0] || 0) / m.idr || guessVideoUsdPerSec(m.id); };
+const gwTtsUsdPerChar = (m) => { const p = m.pricing; if (m.says && m.says.usd) return m.says.usd / 1000; return (p.per_unit === "character" ? Number(p.unit_price || 0) / m.idr : 0) || guessTtsUsdPerChar(m.id); };
 // in the shapes the site reads the studio's models in
 function gwMediaCatalog(list) {
 	const out = { image: [], video: [], speech: [], music: [] };
 	for (const m of list) {
-		if (m.type === "image") out.image.push({ id: m.site, name: m.name, supported_parameters: { aspect_ratio: { values: ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"] }, resolution: { values: ["1K"] }, input_references: { max: 0 } }, price: gwImageUsd(m, "medium") });
+		if (m.type === "image") out.image.push({ id: m.site, name: m.name, supported_parameters: { aspect_ratio: { values: (m.says && m.says.ar.length && m.says.ar) || ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"] }, resolution: { values: (m.says && m.says.res.length && m.says.res) || ["1K"] }, input_references: { max: m.says ? m.says.refs : 0 } }, price: gwImageUsd(m, "medium") });
 		else if (m.type === "tts") out.speech.push({ id: m.site, name: m.name, supported_voices: m.voices || voicesOf(m.id), pricing: { prompt: gwTtsUsdPerChar(m) } });
 		else if (m.type === "video") {
+			if (m.says) {
+				const res = m.says.res.map((r) => r.toLowerCase()).filter((r) => /^(480p|720p|1080p|4k)$/.test(r)), use = res.length ? res : ["720p"];
+				out.video.push({ id: m.site, name: m.name, supported_durations: m.says.secs.length ? m.says.secs : [5], supported_resolutions: use, supported_aspect_ratios: m.says.ar.length ? m.says.ar : ["16:9", "9:16"], supported_frame_images: m.says.frames, generate_audio: m.says.sound, pricing_skus: Object.fromEntries(use.map((r) => ["duration_seconds_" + r, gwVideoUsdPerSec(m, r)])), from_words: true });
+				continue;
+			}
 			const listed = Object.keys(m.pricing.resolutions || {}).map((r) => r.toLowerCase()).filter((r) => /^(480p|720p|1080p)$/.test(r));
 			const res = listed.length ? listed : ["720p"];
 			const skus = {};
@@ -2603,7 +2675,7 @@ async function gwImage(env, user, m, b, c, mt) {
 	const each = gwImageUsd(m, quality);
 	const held = await hold(env, user, mt.toMc(each * n * 1.3), c);
 	try {
-		const r = await fetch(m.g.base + "/images/generations", { method: "POST", headers: { Authorization: "Bearer " + m.g.key, "Content-Type": "application/json" }, body: JSON.stringify({ model: m.id, prompt: String(b.prompt || "").slice(0, 4000), n, size, ...(m.pricing.per_tokens ? { quality } : {}) }), signal: AbortSignal.timeout(180e3) });
+		const r = await fetch(m.g.base + "/images/generations", { method: "POST", headers: { Authorization: "Bearer " + m.g.key, "Content-Type": "application/json" }, body: JSON.stringify(m.says ? { model: m.id, prompt: String(b.prompt || "").slice(0, 8000), n, response_format: "b64_json", ...(b.aspect_ratio && (!m.says.ar.length || m.says.ar.includes(String(b.aspect_ratio))) ? { aspect_ratio: String(b.aspect_ratio) } : {}), ...(b.resolution && m.says.res.includes(String(b.resolution)) ? { resolution: String(b.resolution) } : {}), ...(m.says.refs && Array.isArray(b.input_references) && b.input_references.length ? { input_references: b.input_references.slice(0, m.says.refs) } : {}) } : { model: m.id, prompt: String(b.prompt || "").slice(0, 4000), n, size, ...(m.pricing.per_tokens ? { quality } : {}) }), signal: AbortSignal.timeout(180e3) });
 		const j = await r.json().catch(() => ({}));
 		if (!r.ok || !Array.isArray(j.data) || !j.data.length) throw fail([401, 402, 403].includes(r.status) ? 503 : r.status === 400 ? 400 : 502, j.error?.message || "The image couldn't be made. Try again.");
 		// (as data, or, from some gateways, as a link to fetch)
@@ -2616,7 +2688,7 @@ async function gwImage(env, user, m, b, c, mt) {
 		// (a count that leaves the picture's own tokens out, the text's only, would price it at a sliver of what the gateway
 		// bills: under half what a picture of that kind takes, its known price is charged instead)
 		const est = each * data.length;
-		const charged = await charge(env, user.id, b.model, held, told > est * 0.5 ? told : est, mt);
+		const charged = await charge(env, user.id, b.model, held, Number(u.cost_usd) > 0 ? Number(u.cost_usd) : told > est * 0.5 ? told : est, mt);
 		return json({ data, usage: { cost: (charged / 1000) * c.creditUsd, credits: charged / 1000 } });
 	} catch (e) {
 		await charge(env, user.id, b.model, held, 0, mt);
@@ -2659,15 +2731,17 @@ async function gwSpeech(env, user, m, text, b, c, mt) {
 // site, paid for once it's finished by its seconds (nothing if it fails); which gateway and job ride in the job's name
 const gvJob = (jobId) => { try { const g = JSON.parse(unb64url(jobId.slice(3))); return g && g.id ? g : null; } catch { return null; } };
 async function gwVideoJob(env, user, m, b, c, mt) {
-	const secs = Math.max(1, Math.min(m.maxSecs, Math.round(Number(b.duration) || 8)));
+	const askSecs = Math.max(1, Math.min(m.maxSecs, Math.round(Number(b.duration) || 8))), secs = m.says && m.says.secs.length ? m.says.secs.slice().sort((x, y) => x - y).find((x) => x >= askSecs) || m.maxSecs : askSecs;
+	const resOf = m.says && m.says.res.find((r) => r.toLowerCase() === String(b.resolution || "720p").toLowerCase());
 	// (priced at what's asked for, 720p, the only size sent: a 480p choice priced at 480p was made, and paid, at 720p)
 	const perSec = gwVideoUsdPerSec(m, "720P");
-	const reserve = mt.toMc(perSec * secs * 1.05);
+	// (its price is for its usual size: a bigger one is held for at twice that, and paid at what it says it cost)
+	const reserve = mt.toMc(perSec * secs * (m.says ? (/1080|4k/i.test(resOf || "") ? 2.2 : 1.3) : 1.05));
 	const held = await hold(env, user, reserve, c);
 	let j, r;
 	try {
 		const size = /9:16/.test(String(b.aspect_ratio || "")) ? "720x1280" : "1280x720";
-		r = await fetch(m.g.base + "/videos", { method: "POST", headers: { Authorization: "Bearer " + m.g.key, "Content-Type": "application/json" }, body: JSON.stringify({ model: m.id, prompt: String(b.prompt || "").slice(0, 4000), seconds: String(secs), size }), signal: AbortSignal.timeout(60e3) });
+		r = await fetch(m.g.base + "/videos", { method: "POST", headers: { Authorization: "Bearer " + m.g.key, "Content-Type": "application/json" }, body: JSON.stringify(m.says ? { model: m.id, prompt: String(b.prompt || "").slice(0, 4000), duration: secs, ...(resOf ? { resolution: resOf } : {}), ...(b.aspect_ratio && (!m.says.ar.length || m.says.ar.includes(String(b.aspect_ratio))) ? { aspect_ratio: String(b.aspect_ratio) } : {}), ...(m.says.sound ? { generate_audio: b.generate_audio !== false } : {}), ...(Array.isArray(b.frame_images) && b.frame_images.length ? { frame_images: b.frame_images.filter((x) => x && m.says.frames.includes(x.frame_type)).slice(0, 2) } : {}), ...(Array.isArray(b.input_references) && b.input_references.length ? { input_references: b.input_references.slice(0, 10) } : {}) } : { model: m.id, prompt: String(b.prompt || "").slice(0, 4000), seconds: String(secs), size }), signal: AbortSignal.timeout(60e3) });
 		j = await r.json().catch(() => ({}));
 		if (!r.ok || !j.id) throw fail([401, 402, 403].includes(r.status) ? 503 : r.status === 400 ? 400 : 502, j.error?.message || "The video couldn't be started.");
 	} catch (e) {
@@ -2689,7 +2763,7 @@ async function gwVideoPoll(env, user, job, c, mt) {
 		const mine = await env.DB.prepare("UPDATE jobs SET settled = 1 WHERE id = ? AND settled = 0").bind(job.id).run();
 		if (mine.meta && mine.meta.changes) {
 			const pl = planOf(user, c), held = { fromFree: job.from_free || 0, fromPaid: job.reserve_mc - (job.from_free || 0), free: !pl.paid, owner: !!job.owner, month: !!(pl.paid && pl.month && job.from_free) };
-			const charged = await charge(env, user.id, job.model, held, done ? Number(g.s) * Number(g.p) : 0, mt);
+			const charged = await charge(env, user.id, job.model, held, done ? (Number(d.cost_usd) > 0 ? Number(d.cost_usd) : Number(g.s) * Number(g.p)) : 0, mt);
 			usage = { cost: (charged / 1000) * c.creditUsd, credits: charged / 1000 };
 		}
 	}
@@ -2839,7 +2913,9 @@ async function videoContent(env, user, jobId, url) {
 	if (jobId.startsWith("gv-")) {
 		const g = gvJob(jobId), gw = g && gateways(env).find((x) => x.n === String(g.g));
 		if (!gw) throw fail(404, "That video isn't ready or has expired.");
-		const r = await fetch(gw.base + "/videos/" + encodeURIComponent(g.id) + "/content", { headers: { Authorization: "Bearer " + gw.key } });
+		let r = await fetch(gw.base + "/videos/" + encodeURIComponent(g.id) + "/content", { headers: { Authorization: "Bearer " + gw.key }, redirect: "manual" });
+		// (sent on to where the file is kept: fetched there without the key, which is the gateway's alone)
+		if (r.status >= 300 && r.status < 400 && r.headers.get("Location")) r = await fetch(new URL(r.headers.get("Location"), gw.base).href);
 		if (!r.ok) throw fail(r.status === 404 ? 404 : 502, "That video isn't ready or has expired.");
 		return new Response(r.body, { headers: { "Content-Type": r.headers.get("Content-Type") || "video/mp4", "Cache-Control": "private, max-age=3600" } });
 	}
@@ -3671,6 +3747,7 @@ async function runTask(env, ctx, t) {
 	const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(t.user_id).first();
 	if (!row) return null;
 	const user = await readyUser(env, row, await config(env), true);
+	user.patient = true;
 	let models = [];
 	try { models = JSON.parse(t.models || "[]"); } catch {}
 	if (!models.length) models = ["anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol", "google/gemini-3.8-flash"];
@@ -4652,6 +4729,7 @@ async function briefOne(env, ctx, user_id, t, now0) {
 	if (day && models.length) {
 		const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user_id).first();
 		const owner = row && (await readyUser(env, row, await config(env), true));
+		if (owner) owner.patient = true;
 		if (owner) {
 			const ask = "You write the morning brief for the person who owns this inbox and calendar, like a sharp chief of staff: what matters to them TODAY, nothing else. Write it in the language most of their emails are in. It's " + local.toISOString().slice(0, 16).replace("T", " ") + " where they are." +
 				"\n\nTheir calendar today:\n" + (mail.events.length ? mail.events.map((e) => "- " + hh(e.start) + (e.end ? "-" + hh(e.end) : "") + " " + e.title + (e.where ? " (" + e.where + ")" : "")).join("\n") : "- nothing") +
@@ -5038,6 +5116,7 @@ async function runAgent(env, ctx, a, manual) {
 	// account, Dec 13, its looks would have stopped after a few a week, and the owner's promotion with them)
 	row.owner = !!a.owner && isOwner(row.id);
 	const owner = await readyUser(env, row, await config(env), true);
+	owner.patient = !manual;
 	const pfA = await prefsOf(env, a.user_id), spent = { mc: 0, broke: false }, logs = [], autoAll = !!pfA.auto;
 	// (what goes out by itself goes through the send guard: noted in its log, going out or held for the owner)
 	const hhA = (x) => new Date(x + tzLive(a.tzname, a.tz) * 60e3).toISOString().slice(11, 16);
@@ -6651,6 +6730,7 @@ async function jobAsk(env, ctx, j, messages, maxTokens) {
 	if (!row) return "";
 	row.owner = !!j.owner && isOwner(row.id);
 	const owner = await readyUser(env, row, await config(env), true);
+	owner.patient = !j.now;
 	let models = [];
 	try { models = JSON.parse(j.models || "[]"); } catch {}
 	if (!models.length) models = ["google/gemini-3.8-flash"];
@@ -6884,6 +6964,7 @@ async function postLater(req, env, user) {
 	return json({ id: oid, at });
 }
 async function runJob(env, ctx, j, manual) {
+	j.now = !!manual;
 	let cfg = {}, state = {};
 	try { cfg = JSON.parse(j.config || "{}"); } catch {}
 	try { state = JSON.parse(j.state || "{}"); } catch {}
@@ -6913,6 +6994,7 @@ async function runJob(env, ctx, j, manual) {
 			const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(j.user_id).first();
 			if (row) row.owner = !!j.owner && isOwner(row.id);
 			const owner = row && (await readyUser(env, row, await config(env), true));
+			if (owner) owner.patient = !manual;
 			let models = [];
 			try { models = (cfg.callModels || []).length ? cfg.callModels : JSON.parse(j.models || "[]"); } catch {}
 			let placed = 0;

@@ -23396,6 +23396,24 @@ const creditUsd = () => (pricing && pricing.creditUsd) || 0.01;
 // to set it up, and what came in lately (matched, or kept for a look)
 // (something the server keeps, at its full address)
 const serverUrl = (u) => (/^\//.test(String(u || "")) ? SERVER + u : String(u || ""));
+// the AI gateway every model is reached through, for the owner: its address and a key, tried for real before it's kept
+async function drawOwnGateway(said) {
+	const box = $("#ownerGw");
+	if (!box) return;
+	let j;
+	try { j = said || (await api("/api/owner/gateway")); } catch (e) { box.textContent = "Couldn't load: " + (e.message || e); return; }
+	const has = (n, w) => (n ? n + " " + w + (n > 1 ? "s" : "") : ""), what = [has(j.text, "text model"), has(j.image, "picture model"), has(j.video, "video model"), has(j.voice, "voice model")].filter(Boolean).join(", ");
+	box.innerHTML = '<b>AI gateway</b><div class="help" style="margin:4px 0 8px">' + (j.url ? "Everyone's answers go through <b>" + esc(j.url.replace(/^https:\/\//, "")) + "</b> first. The one from before stays behind it, for when it's busy." : "Where Celestin gets its models. To switch, paste the new gateway's address and your key: it's tried before anything changes.") + "</div>" +
+		(j.text ? '<div class="status' + (j.works ? "" : " bad") + '" style="margin-bottom:10px">' + (j.works ? "It works: it answered in " + (Math.round(j.ms / 100) / 10) + " s, and has " + esc(what) + "." : "The address is right (" + esc(what) + "), but it didn't answer: " + esc(j.why || "no reason given") + ". If that's the balance, it starts working by itself once there's some.") + "</div>" : "") +
+		'<div class="field"><label for="gwUrl">Address</label><input class="inp" id="gwUrl" placeholder="https://…/v1" autocomplete="off" value="' + esc(j.url || "") + '"></div><div class="field"><label for="gwKey">Key</label><input class="inp" id="gwKey" type="password" placeholder="' + (j.url ? "Saved. Paste a new one to change it" : "Paste it here") + '" autocomplete="off"></div>' +
+		'<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn dark" id="gwGo">Check and use it</button>' + (j.url ? '<button class="btn" id="gwDel">Remove</button>' : "") + '</div><p class="err" id="gwErr" hidden></p>';
+	$("#gwGo").onclick = async () => {
+		const b = $("#gwGo"), was = b.textContent; b.disabled = true; b.textContent = "Trying it…"; $("#gwErr").hidden = true;
+		try { const r = await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ url: $("#gwUrl").value.trim(), key: $("#gwKey").value }) }); await drawOwnGateway(r); drawShop(); loadPricing?.(); }
+		catch (e) { b.disabled = false; b.textContent = was; $("#gwErr").hidden = false; $("#gwErr").textContent = String(e.message || e); }
+	};
+	if ($("#gwDel")) $("#gwDel").onclick = (e) => twice(e.currentTarget, async () => { try { await api("/api/owner/gateway", { method: "POST", body: JSON.stringify({ remove: true }) }); } catch {} drawOwnGateway(); loadPricing?.(); });
+}
 // taking payments, for the owner: a picture of their QRIS, read and checked here, and a switch. Nothing to edit anywhere
 async function drawShop() {
 	const box = $("#ownerShop");
@@ -23455,7 +23473,8 @@ async function drawOwnerStats() {
 		j.top.length ? "<b>Where the money went (24 h):</b> " + j.top.map((x) => esc(x.model.replace(/^[^/]+\//, "")) + " " + rp(x.idr) + " (" + x.n + ")").join(" · ") : "",
 		j.search && j.search.why && j.search.why.length ? "<b>Web search last failed</b> " + esc(new Date(j.search.at).toLocaleString()) + ": " + esc(String(j.search.why[0]).slice(0, 140)) : "",
 	].filter(Boolean).join("<br>");
-	if (!$("#ownerPay")) box.insertAdjacentHTML("afterend", '<div id="ownerShop" style="margin-top:16px"></div><div id="ownerPay" style="margin-top:16px"></div>');
+	if (!$("#ownerPay")) box.insertAdjacentHTML("afterend", '<div id="ownerGw" style="margin-top:16px"></div><div id="ownerShop" style="margin-top:16px"></div><div id="ownerPay" style="margin-top:16px"></div>');
+	drawOwnGateway();
 	drawShop();
 	drawPayNotify();
 }
