@@ -3562,7 +3562,7 @@ const PREFER = (p) => (400 * Math.log10(p / (100 - p))) / 15;
 const HAIR = PREFER(51), PRICE_MAX = PREFER(54), FAIR_X = 1.8;
 // (Saver, only when someone turns it on (Jan 1, the owner: "price down way lower"): where a whole app, game, animation or
 // job of many steps is written, nearly all of the price, a model people pick over the best up to 3 times in 10 may do it.
-// The idea, the design and the checks, few words that decide how good it is, stay with the models Auto picks)
+// The idea and the design, few words that decide how good it is, stay with the models Auto picks)
 const SAVE_MAX = PREFER(70), longWork = (out) => (speed() === "save" && out >= 2500 ? SAVE_MAX : PRICE_MAX),
 	// (who tries the work in Saver: 2 in 3 at most, the eye that checks the best model's own builds in Auto, at a sixth of
 	// the price)
@@ -24707,7 +24707,7 @@ $("#toolChip").onclick = () => { setTool(null); $("#input").focus(); };
 // how it works: Auto (it decides), Fast, Max, or one model you choose
 const SPEEDS = {
 	auto: ["Auto", "Decides the best models for every part", '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>'],
-	save: ["Saver", "Far cheaper: the best think it up and check it, a lighter one writes it", '<path d="M19 10a7 7 0 0 0-7-5H9a6 6 0 0 0-6 6c0 2 1 3.700 2.500 4.800V19h3v-2h5v2h3v-2.600A7 7 0 0 0 19 13h2v-3z"/><path d="M8 10h.01"/>'],
+	save: ["Saver", "Far cheaper: a top model plans it, lighter ones write and check it", '<path d="M19 10a7 7 0 0 0-7-5H9a6 6 0 0 0-6 6c0 2 1 3.700 2.500 4.800V19h3v-2h5v2h3v-2.600A7 7 0 0 0 19 13h2v-3z"/><path d="M8 10h.01"/>'],
 	fast: ["Fast", "The quickest strong models, answering straight away", '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],
 	max: ["Max", "The strongest models, thinking hardest, with their work checked", '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'],
 };
@@ -24765,7 +24765,7 @@ const SLASH = [
 	["study", "Flashcards, a quiz, a mind map or a podcast", { tool: "study" }],
 	["act", "Do it for real with tools and your computer", { tool: "act" }],
 	["auto", "Celestin decides everything", { run: () => setSpeed("auto") }],
-	["saver", "Far cheaper: the best think it up and check it, a lighter one writes it", { run: () => setSpeed("save") }],
+	["saver", "Far cheaper: a top model plans it, lighter ones write and check it", { run: () => setSpeed("save") }],
 	["fast", "The quickest strong models", { run: () => setSpeed("fast") }],
 	["max", "The strongest models, thinking hardest, checked", { run: () => setSpeed("max") }],
 	["model", "Pick one model to answer everything", { run: () => openModels() }],
