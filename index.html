@@ -2166,6 +2166,8 @@ html[data-app="together"] .auth-main { align-self: center; }
 .tw-jobs { display: flex; flex-direction: column; gap: 8px; }
 .twj-h { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 4px 2px; }
 
+.waitbox{max-width:460px;margin:26px auto 0;padding:16px 18px;border:1px solid var(--line,rgba(128,128,128,.25));border-radius:16px;display:flex;flex-direction:column;gap:6px;text-align:left}.waitbox[hidden]{display:none}.waitbox span{opacity:.75;font-size:14px}.waitbox .row{display:flex;gap:8px;margin-top:6px}.waitbox .inp{flex:1;min-width:0}
+.ph-steps{margin:0 0 14px;padding-left:20px;display:flex;flex-direction:column;gap:16px}.ph-steps .help{margin-top:3px;line-height:1.55}
 </style>
 <style>
 /* Plugins: tabs, a search, then sections of apps in two columns, each with a + */
@@ -2220,6 +2222,7 @@ html[data-app="together"] .auth-main { align-self: center; }
 			<h1>Every AI's best,<br><em>working as one.</em></h1>
 			<p class="lead">Celestin splits what you ask into its most specific pieces and gives each one to the model measured best at exactly that piece, then puts it together and checks it.</p>
 			<div class="ctas"><button class="b pri lg" data-open-app>Try Celestin</button><a class="b sec lg" href="#how">How it decides</a></div>
+			<form class="waitbox" id="waitBox" hidden><b>Celestin opens very soon.</b><span>Leave your email and you'll hear the moment it does. One message, nothing else.</span><div class="row"><input class="inp" id="waitMail" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" aria-label="Your email" required><button class="b pri" type="submit">Tell me</button></div></form>
 			<div class="fine">Free credits every day · no card · your chats stay in your browser</div>
 			<div class="stats"><div><b id="stSkills">101</b><span>measured skills</span></div><div><b id="stLeaders">16</b><span>models that lead one</span></div><div><b>Daily</b><span>re-ranked, by itself</span></div></div>
 
@@ -3584,12 +3587,19 @@ const cacheWorks = (id) => !!(pricing && Array.isArray(pricing.cached) && pricin
 // model whose cache really reads back, all but each step's new part costs the cached price; on one whose doesn't, all
 // of it, every step. Pricing one call alone hid that, so the 54/46 and 1.8x rule compared the wrong prices for code
 const JOB_STEPS = 12, JOB_CTX = 14000, JOB_OUT = 1500;
+// (Jan 1: some of the strongest models have a slower lane at a half or a quarter of the price: the same model, answering a
+// little later. Steps nobody is waiting on, or that run beside others, are priced and sent that way; the server falls back
+// to the usual lane by itself when the slow one is full. unhurried(pick) prices a pick so; laneFor(id) sends it so)
+const flexOf = (id) => (creditsMode() && Number(pricing && pricing.reach && pricing.reach.flex && pricing.reach.flex[id])) || 1;
+let UNHURRIED = false;
+const unhurried = (fn) => { const was = UNHURRIED; UNHURRIED = true; try { return fn(); } finally { UNHURRIED = was; } };
+const laneFor = (id) => (flexOf(id) < 1 ? { patient: true } : {});
 function jobCost(x, cap) {
 	const m = x.m || x, eff = capEffort(x.effort || "", cap, m.id);
 	const thinks = Array.isArray(m.efforts) && m.efforts.some((e) => e !== "none");
 	const t = (eff ? THINK_TOK[eff] ?? 2000 : thinks ? 2000 : 0) * verbosity(m.id);
 	const pin = Number(m.pin) || 0, read = m.pcr != null && pin > 0 ? m.pcr / pin : 0.1, held = cacheWorks(m.id) ? 0.85 : 0;
-	const v = JOB_STEPS * (pin * JOB_CTX * (1 - held + held * read) + (Number(m.pout) || 0) * (JOB_OUT + t));
+	const v = JOB_STEPS * (pin * JOB_CTX * (1 - held + held * read) + (Number(m.pout) || 0) * (JOB_OUT + t)) * (UNHURRIED ? flexOf(m.id) : 1);
 	return v > 0 ? v : Infinity;
 }
 function callCost(x, cap, out = 800, inTok = IN_TOK) {
@@ -3602,7 +3612,7 @@ function callCost(x, cap, out = 800, inTok = IN_TOK) {
 	// Nov 8: none had, so a long chat stayed on a model it took to be up to ten times cheaper to re-read than it was)
 	const hot = HOT && HOT.id === m.id && inTok === IN_TOK && cacheWorks(m.id) ? Math.min(inTok, HOT.tok) : 0;
 	const pin = Number(m.pin) || 0, read = m.pcr != null && pin > 0 ? m.pcr / pin : /^anthropic\//.test(m.id) ? 0.1 : 1;
-	const v = pin * (inTok - hot + hot * read) + (Number(m.pout) || 0) * (out + t);
+	const v = (pin * (inTok - hot + hot * read) + (Number(m.pout) || 0) * (out + t)) * (UNHURRIED ? flexOf(m.id) : 1);
 	return v > 0 ? v : Infinity;
 }
 // what a request reads, in tokens (about four characters each; a picture about a thousand)
@@ -3908,7 +3918,7 @@ function applyUserSkills() {
 applyUserSkills();
 // the ways a request can go that are switched on
 const wayOn = (k) => !(k === "research" && !capOn("research")) && !(STUDIO_WAYS.includes(k) && !capOn("create")) && !(FILE_WAYS.includes(k) && !capOn("docs")) && !(STUDY_WAYS.includes(k) && !capOn("study"));
-let PROFILE_TEXT = null, PLAN_NOTE = "", MATH_NOTE = "";
+let PROFILE_TEXT = null, PLAN_NOTE = "", MATH_NOTE = "", LESSON_NOTE = "";
 // ---- exact arithmetic: every sum in a message is worked out by code before any model answers, so no model can get
 // "3 + 12" wrong. Whole numbers of any size are exact; dates, versions, ranges and Rp 1.500.000 aren't taken for sums.
 function calc(expr) {
@@ -4046,12 +4056,14 @@ async function conduct(text, atts, tried, only, team) {
 		+ " \"request\" is the request written out so it stands on its own, keeping every detail they asked for: when it leans on the conversation (\"keep going\", \"continue\", \"do it again\", \"try again\", \"make it 3D\", \"the second one\"), write out in full what it asks for, from the conversation (\"keep going\" after a build that was stopped is that whole build, as it was asked for); when it already stands on its own, \"\" (it's used exactly as they wrote it). Choose the way and judge everything else from what it really asks for."
 		+ " \"craft\": when something is being made (an app, a site, a game, a film, a picture, a document, a deck), the kind of thing it is in 2 to 5 general words, named the common way most people would ask for it so what's learned serves them all (\"cafe website\", not \"beach cafe for surfers website\"; \"product trailer video\", \"3D product model\", \"logo\"), and never narrower than they said: what they left open (a game's genre, 2D or 3D, where it runs) stays open (\"video game\", not \"browser arcade game\"); the occasion or feeling goes in \"mood\", never here; never personal details. \"lesson\": only when this message complains about or corrects the last thing made, the general rule a maker should always follow from now on, in one line, without personal details (\"a phone is 9 wide by 19.5 tall, never a chunky tablet\"). \"brand\": when the work is for or about a real, existing business, brand or product (theirs or a known one; never a private person), its name exactly as written, without the town; else empty. \"mood\": when what's made has a look (a site, an app, a film, a picture, a deck), the occasion or feeling its look should give, in 2 to 6 general words, the common way people would put it (\"sunday morning at the beach\", \"chinese new year\", \"funeral notice\", \"luxury night out\"), never personal details; empty when they gave no occasion or feeling (never a style they didn't ask for, like \"neon arcade\": the maker picks it from its own concept); else empty. \"recheck\": when they say what was made is wrong or ask to check it, or criticise it at all, even vaguely (\"this looks bad\", \"the colours are off\", \"meh\", \"no\"): \"mood\" when it's about the look, the colours or the type, \"craft\" otherwise; \"ai\" when what they say is that it looks AI-made, generic, or like everything AI makes; empty when they only ask for a change they'd like (\"make the button blue\"). \"relook\": true when they want the colours, the typefaces or the whole look of what was made changed."
 		+ " \"refs\": only when the request asks for something like, in the style of, or replicating a specific named thing it should match (a creator or channel, a game, a film or show, a brand, a website, an artist, a particular video or page): each one's name as they wrote it, what it is, and exactly what to take from it; never for a plain topic (a video ABOUT black holes has none)."
+		+ (team ? "" : " \"goal\": only when what they ask for truly can't be done well in one go, because it takes several finished pieces that build on each other (start a whole business, write a whole course or book, research then design then build then launch something, make an AI model of their own): the 3 to 8 pieces, in order, each {\"do\": \"the piece, written out so it stands on its own\", \"test\": \"how anyone can tell from the finished piece itself that it's really done: something that can be counted, run or read\"}. Make it the cleverest, cheapest route that truly gets there, and the piece that proves the idea comes first. Anything one way above makes in one go, however big (a game, a site, a film, a report), has no goal.")
 		+ " Leave out every field that doesn't apply to this request: \"qty\", \"length\", \"topic\", \"name\" and \"schedule\" only when they do, \"film\" only for a video (its \"seconds\": the length they asked for, else what the best videos of this kind run where it's going: a YouTube video of this kind often 8 to 12 minutes, a Short, Reel or TikTok under a minute, an ad about 30 seconds; its \"shape\" only when they said it or the place it's for decides it, else empty; its \"form\": ad when it sells or announces a product, app, brand or launch, design when it's motion design (type, shapes, screens, diagrams, charts, maps, products, an explainer told with them), world when it needs characters, creatures, places or a story world (2D or 3D, a cartoon, horror, history told through people, gameplay, a music video); the music in a few words, \"original\" true only when they want music composed for it; and the product, brand or subject it's about), \"language\" only when it isn't English, \"edit\" only when true."
 		+ " \"level\" is how hard the work truly is for a top expert, which decides how much is spent on it: easy (a short script or a fix, a clear fact, a short post or email), medium (a real feature or page, a careful explanation, a page of writing), hard (a big or subtle system, a hard proof or derivation, deep research, many parts that depend on each other). Judge it honestly, from the work itself: hard only when it is."
 		+ " \"tags\": 2 to 6 short lowercase words for exactly what the work involves (its language, library, framework, field, topic, kind of task), the most specific that are true of what they asked (never a library, engine, medium or style they left open: the maker picks those): generic words only, never names or personal details."
 		+ (mem ? " \"remember\": lasting facts about the user that this request states, worth knowing in future chats (who they are, their projects and goals, their preferences and rules for how things should be done, decisions they made), each written about the user; not the topic of a one-off question, never secrets or passwords, nothing already remembered; [] if none." : "") + "\n"
 		+ (only ? "\nThe person picked this themselves from Celestin's tools: deliver it that way.\n" : "")
 		+ (spaceOf(current && current.space) ? "\nThis chat is in the user's project \"" + spaceOf(current.space).name + "\"" + (String(spaceOf(current.space).about || "").trim() ? ", whose instructions say: " + spaceOf(current.space).about.slice(0, 600) : "") + ((SPACE_FILES.get(current.space) || []).length ? ". Its files: " + SPACE_FILES.get(current.space).map((f) => f.name).join(", ").slice(0, 300) : "") + ".\n" : "")
+		+ (!team && openGoal() ? "\nA bigger goal in this chat isn't finished: \"" + openGoal().name + "\" (" + openGoal().steps.filter((s) => s.state === "done").length + " of " + openGoal().steps.length + " pieces done). If the request is to go on with it, set \"goal\": \"on\".\n" : "")
 		+ (made ? "\nThe thing made just before this was: " + made + ". If the request changes that, choose its way again with \"edit\": true.\n" : "")
 		+ (PROJECT && !PROJECT.asleep ? "\nA code project is open: " + PROJECT.name + " (" + PROJECT.files.size + " files). Choose \"project\" only when the request is work on it (a video, picture or song they want made, even one they ask to have coded, is not).\n" : "")
 		+ (imgs ? "\nThe request comes with " + imgs + " image(s).\n" : "") + (files.length ? "\nThe request comes with files: " + files.join(", ").slice(0, 300) + "\n" : "")
@@ -4098,6 +4110,7 @@ async function conduct(text, atts, tried, only, team) {
 		team: team ? (Array.isArray(j.team) ? j.team : []).filter((x) => x && MATE[String(x.to || "").toLowerCase()] && String(x.to).toLowerCase() !== "lead" && String(x.task || "").trim()).map((x, k) => ({ to: String(x.to).toLowerCase(), task: String(x.task).slice(0, 4000), after: Array.isArray(x.after) ? [...new Set(x.after.map((n) => Math.floor(Number(n)) - 1).filter((n) => n >= 0 && n < k))] : k ? [k - 1] : [] })).slice(0, 6) : null,
 		say: team ? String(j.say || "").slice(0, 300) : "", ask: team ? String(j.ask || "").slice(0, 500) : "", by: reader,
 		made: j.made === "coded" || j.made === "filmed" ? j.made : "",
+		goal: j.goal === "on" ? "on" : ((l) => (l.length >= 3 ? l : null))((Array.isArray(j.goal) ? j.goal : []).filter((x) => x && String(x.do || "").trim() && String(x.test || "").trim()).slice(0, 8).map((x) => ({ do: String(x.do).trim().slice(0, 1500), test: String(x.test).trim().slice(0, 500) }))),
 		film: filmAsk(j.film),
 		job: team && j.job && typeof j.job === "object" ? j.job : null,
 		craft: craftKey(j.craft), lesson: String(j.lesson || "").replace(/\s+/g, " ").trim().slice(0, 300), brand: String(j.brand || "").replace(/\s+/g, " ").trim().slice(0, 80), mood: craftKey(j.mood), recheck: ["craft", "mood", "ai"].includes(j.recheck) ? j.recheck : "", relook: j.relook === true || j.relook === "true",
@@ -4326,6 +4339,7 @@ async function watchedStream(model, messages, onText, signal, extra, acc) {
 	try { return await stream(model, messages, (t) => { if (t) wrote = true; if (onText) onText(t); }, ac.signal, extra, acc); }
 	catch (e) {
 		if (slow && !(signal && signal.aborted)) {
+			if (extra && extra.patient) throw Object.assign(new Error("The slower lane is too slow right now"), { status: 504, slow: true });
 			const m = store.get("thinkSlow", {}) || {};
 			m[model] = Date.now();
 			store.set("thinkSlow", m);
@@ -4335,8 +4349,57 @@ async function watchedStream(model, messages, onText, signal, extra, acc) {
 	}
 	finally { clearInterval(tick); if (signal) signal.removeEventListener("abort", stop); }
 }
+// ---- never paid twice (Jan 1): every finished reply of the job being done is kept on this device until the job is done. One
+// that breaks or is stopped part way and is asked again takes those back, free, and goes on from there. Each is used once:
+// a reply that led nowhere isn't led nowhere by again
+function slimMsgs(messages) {
+	const seen = new Set(); let any = false;
+	const slim = (t) => {
+		if (typeof t !== "string" || t.length < 1500) return t;
+		// (whole files and long results, by their own headings; the first time each is seen it stays as it is)
+		const out = t.split(/(?=\n=== (?:FILE|EDIT): )/).map((p) => { if (p.length < 1500) return p; const k = p.length + ":" + p.slice(0, 400) + p.slice(-400) + p.slice(p.length >> 1, (p.length >> 1) + 400); if (!seen.has(k)) { seen.add(k); return p; } any = true; return p.slice(0, 120).split("\n").slice(0, 2).join("\n") + "\n(exactly as it is above: unchanged)"; }).join("");
+		return out;
+	};
+	const next = messages.map((m) => (m.role === "assistant" || m.role === "system" ? (slim(typeof m.content === "string" ? m.content : ""), m) : typeof m.content === "string" ? { ...m, content: slim(m.content) } : Array.isArray(m.content) ? { ...m, content: m.content.map((p) => (p && p.type === "text" ? { ...p, text: slim(p.text) } : p)) } : m));
+	return any ? next : messages;
+}
+let JOB = null;
+async function textHash(t) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(b)].slice(0, 12).map((x) => x.toString(16).padStart(2, "0")).join(""); }
+async function jobStart() {
+	JOB = null;
+	if (!current) return;
+	JOB = { key: LANE || current.temp ? "" : "job:" + current.id, old: new Map(), now: new Map(), size: 0, back: 0, saw: new Set(), sawN: 0, heavy: false };
+	if (JOB.key) try { const old = await vault.get(JOB.key); if (Array.isArray(old)) { JOB.old = new Map(old); vault.del(JOB.key).catch(() => {}); } } catch {}
+}
+// what the job's tools really read, word for word: what it writes is checked against this (proofOf)
+function jobSaw(messages) { if (!JOB) return; for (const m of messages) if (m.role === "tool" && typeof m.content === "string" && m.content.length > 80 && JOB.sawN < 4e6 && !JOB.saw.has(m.content)) { JOB.saw.add(m.content); JOB.sawN += m.content.length; } }
+// nobody's waiting on the next word: a long run, side work, or a real job while they've been looking at something else
+let AWAY_AT = 0;
+document.addEventListener("visibilitychange", () => (AWAY_AT = document.hidden ? Date.now() : 0));
+function inLane(model, extra) {
+	if (!extra || extra.patient || extra.live) return extra;
+	const { side, ...rest } = extra;
+	return flexOf(model) < 1 && (side || LONG_RUN || (JOB && JOB.heavy && AWAY_AT && Date.now() - AWAY_AT > 20e3)) ? { ...rest, patient: true } : side ? rest : extra;
+}
+async function jobEnd(ok) {
+	const j = JOB; JOB = null;
+	if (!j || !j.key || ok || !(j.now.size || j.old.size)) return;
+	await vault.set(j.key, [...j.old, ...j.now].slice(-400)).catch(() => {});
+	const all = (store.get("keptJobs", []) || []).filter((x) => x.k !== j.key), late = all.filter((x, i) => Date.now() - x.at > 3 * 864e5 || i < all.length - 11);
+	for (const x of late) vault.del(x.k).catch(() => {});
+	store.set("keptJobs", [...all.filter((x) => !late.includes(x)), { k: j.key, at: Date.now() }]);
+}
+async function keptReply(model, messages, extra) {
+	if (!JOB || !JOB.key || (extra && extra.fresh)) return null;
+	// (the same but for the time of day written into it is the same)
+	try { const j = JOB, h = await textHash(JSON.stringify([model, messages, extra && extra.reasoning, extra && extra.response_format]).replace(/\b\d{1,2}[:.]\d{2}(:\d{2})?( ?[AP]M)?\b/gi, "")), o = j.old.get(h); if (o != null) { j.old.delete(h); j.back++; } return { j, h, text: o == null ? null : o }; } catch { return null; }
+}
+function keepReply(k, out, box) { if (k && !(box && box.cut) && k.j.size < 4e6 && String(out || "").length > 40) { k.j.now.set(k.h, out); k.j.size += out.length; } return out; }
 async function stream(model, messages, onText, signal, extra = {}, acc = null) {
-	extra = slowCap(model, extra);
+	const kept = await keptReply(model, messages, extra);
+	if (kept && kept.text != null) { if (acc) acc.cut = false; if (typeof onText === "function") onText(kept.text); return keepReply(kept, kept.text, null); }
+	messages = slimMsgs(messages);
+	extra = inLane(model, slowCap(model, extra));
 	// (never Claude: its thinking can't be switched off, so a part is spent thinking and writes nothing, 5 of 5 through Flaz)
 	const parts = LONG_RUN && CANT_FINISH.has(model) && !/^anthropic\//.test(model) && !(Number(extra.max_tokens) > 0 && Number(extra.max_tokens) <= PART_TOK);
 	if (parts) {
@@ -4380,8 +4443,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 				tries--;
 				continue;
 			}
-			if (firstAt > t0) noteSpeed(model, t0, firstAt, out);
-			return joinPart(sofar, out);
+			if (firstAt > t0 && !extra.patient) noteSpeed(model, t0, firstAt, out);
+			return keepReply(kept, joinPart(sofar, out), box);
 		}
 		catch (e) {
 			// the connection, not the model: wait for it, then carry on (part of the answer came: from there)
@@ -4394,6 +4457,8 @@ async function stream(model, messages, onText, signal, extra = {}, acc = null) {
 				} else if (acc && !sofar) { if (think0 === undefined) delete acc.think; else acc.think = think0; }
 				if (!since) since = Date.now();
 				if (e.partial) resumes++;
+				// (the slower lane went quiet: the usual one from here)
+				if (extra.patient) { extra = { ...extra }; delete extra.patient; }
 				if (resumes <= 20 && (navigator.onLine === false || Date.now() - since < NET_GIVE_UP)) {
 					netBar("retry");
 					await waitOnline(signal, netWait(net++));
@@ -4541,6 +4606,10 @@ function fail(message, status) {
 	return e;
 }
 async function once(model, messages, extra = {}, acc = null) {
+	const kept = await keptReply(model, messages, extra);
+	if (kept && kept.text != null) return keepReply(kept, kept.text, null);
+	messages = slimMsgs(messages);
+	extra = inLane(model, extra);
 	let r, j;
 	for (let net = 0, since = Date.now(); ; net++) {
 		try {
@@ -4559,7 +4628,7 @@ async function once(model, messages, extra = {}, acc = null) {
 	}
 	if (!r.ok || j.error) throw fail(j.error?.message || r.statusText, r.ok ? j.error?.code : r.status);
 	if (j.usage) { const c = Number(j.usage.cost) || 0; if (acc) { acc.cost = (acc.cost || 0) + c; acc.unit = creditsMode() ? "credits" : "usd"; } addSpend(c); }
-	return unmaskText(j.choices?.[0]?.message?.content || "");
+	return keepReply(kept, unmaskText(j.choices?.[0]?.message?.content || ""), null);
 }
 function parseJSON(t) {
 	const s0 = String(t == null ? "" : t).trim();
@@ -4835,7 +4904,7 @@ function sys(extra) {
 	// expert doing the work plans it, and does better than this if it can)
 	const plan = (!extra && PLAN_NOTE ? "A first read of this request, by the quick model that passed it to you (only for your bearings: their own words come first, and how to do it, and doing it better than this, is yours to decide): " + PLAN_NOTE : "") + (ONCE_NOTE ? (PLAN_NOTE && !extra ? "\n" : "") + "For this answer: " + ONCE_NOTE : "");
 	// what was decided for this one request goes with the newest message (placeNote), not here
-	return { role: "system", content: [extra || base, mine, spaceLine(), memoryLine(), langLine(), (TONES[settings.tone] || TONES.default)[1], safe].filter(Boolean).join("\n\n"), note: [plan, skillLine(), teamLine(), selfLine(), voiceLine(), MATH_NOTE].filter(Boolean).join("\n\n") };
+	return { role: "system", content: [extra || base, mine, spaceLine(), memoryLine(), langLine(), (TONES[settings.tone] || TONES.default)[1], safe].filter(Boolean).join("\n\n"), note: [plan, skillLine(), teamLine(), selfLine(), voiceLine(), MATH_NOTE, LESSON_NOTE].filter(Boolean).join("\n\n") };
 }
 // Celestin knows itself (the owner, Nov 23): when the newest message is about Celestin or Together, the true facts and its look
 // go with it (with the request, so the cached instructions stay the same for everything else)
@@ -6605,7 +6674,9 @@ function noteIssue(what) {
 async function agentCall(model, messages, signal, acc, tools = AGENT_TOOLS) {
 	// Claude reuses the unchanged start of a long conversation for a fraction of the price when it's marked
 	// at the effort it scored best at on the agent board, with room for whole files (the server adds room for the thinking)
-	const body = { model, messages, tools, tool_choice: "auto", max_tokens: 32000, ...effortExtra(model) };
+	jobSaw(messages);
+	messages = slimMsgs(messages);
+	const body = { model, messages, tools, tool_choice: "auto", max_tokens: 32000, ...inLane(model, effortExtra(model)) };
 	if (/^anthropic\//.test(model)) {
 		const mark = (msg) => ({ ...msg, content: [{ type: "text", text: typeof msg.content === "string" ? msg.content : (msg.content || []).map((p) => p.text || "").join("\n"), cache_control: { type: "ephemeral" } }] });
 		const k = messages.length - 1;
@@ -7027,16 +7098,17 @@ async function runAgent(text, atts) {
 		return null;
 	};
 	try {
-		let shots = [], dropped = 0, edits = 0, sinceEdit = 0, onRung = 0;
+		let shots = [], dropped = 0, edits = 0, sinceEdit = 0, onRung = 0, scout = scouting(model, messages, tools, apps.map, log);
 		for (let step = 0; step < (long ? 4000 : 200) && summary == null; step++) {
 			if (longTick(long, messages, step, log)) { summary = "Time's up: here's where it stands. " + (messages[messages.length - 1].content || ""); break; }
 			msg.status = (long ? longStatus(long, msg) + " · " : "") + (msg.data.log.length ? msg.data.log[msg.data.log.length - 1].label : "Reading the project");
-			msg.model = shortName(model);
+			msg.model = shortName(scout ? scout.m : model);
 			updateLast();
 			let reply;
-			try { reply = await agentCall(model.id, heardInto(messages, msg), busy.signal, msg, tools); dropped = 0; }
+			try { reply = await agentCall((scout ? scout.m : model).id, heardInto(messages, msg), busy.signal, msg, scout ? scout.tools : tools); dropped = 0; }
 			catch (e) {
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
+				if (scout) { scout.over(model); scout = null; step--; continue; }
 				// (its reply took too long to arrive and was cut: the same model once more, doing the step in smaller pieces)
 				if (e.cutLong && !(run.cutTold ||= new Set()).has(model.id)) { run.cutTold.add(model.id); messages.push({ role: "user", content: CUT_NOTE }); log("A reply was too long to arrive", "doing it in smaller pieces", true); step--; continue; }
 				if (e.cutLong && ++ci < Math.min(cands.length, 5)) { log("Switched to " + shortName(cands[ci]), "its replies were too long to arrive"); model = cands[ci]; for (const m of messages) if (m.role === "assistant") delete m.reasoning_details; step--; continue; }
@@ -7046,6 +7118,7 @@ async function runAgent(text, atts) {
 				throw e;
 			}
 			const calls = (reply.tool_calls || []).map((c, k) => ({ ...c, id: c.id || "call_" + step + "_" + k }));
+			if (scout && scout.done(reply, calls)) { scout.over(model, calls); scout = null; step--; continue; }
 			messages.push({ role: "assistant", content: reply.content || "", ...(calls.length ? { tool_calls: calls } : {}), ...(reply.reasoning_details ? { reasoning_details: reply.reasoning_details } : {}) });
 			// (it ran out of room part way through writing a tool call: that call wasn't run, and it's told how to fit it)
 			const cutNote = reply.cutCall ? "(Celestin: your last reply reached its length limit part way through a tool call, so that call wasn't run. Write a big file in parts: write_file with the first part, then edit_file to add each next part after its last lines.)" : "";
@@ -7189,7 +7262,7 @@ async function runAgent(text, atts) {
 			if (summary != null && (await longGoOn(long, messages, summary, changes, shots, model, msg, log))) summary = null;
 			// a long session: older tool results cleared to their start, then older file contents dropped (they can be read
 			// again), the reasoning stays
-			lightenOld(messages, KEEP_TOOLS, model.id);
+			if (!scout) lightenOld(messages, KEEP_TOOLS, model.id);
 			let size = messages.reduce((t, m) => t + JSON.stringify(m.content || "").length, 0);
 			for (let k = 1, over = size > 360000; over && k < messages.length - 8 && size > 260000; k++) {
 				const m = messages[k];
@@ -7738,6 +7811,29 @@ function pairHere() {
 	// (kept only when it really is this computer's: a made-up link changes nothing)
 	fetch(CONNECTOR + "/servers", { headers: { Authorization: "Bearer " + c } }).then((r) => { if (!r.ok) return; if (appsConf().code !== c) { store.set("apps", { ...appsConf(), code: c }); toast("Hands Off is on for this computer"); } return loadApps(true); }).catch(() => {});
 }
+// Celestin on an iPhone (Jan 1 2027): Apple's Shortcuts app does things by itself that no other app may, so one shortcut does
+// them for Celestin (server: phoneTurn; the shortcut: tools/dev/iphone-shortcut.mjs). Three steps, done once
+async function openPhoneSetup() {
+	openModal('<h2>Celestin on your iPhone</h2><p class="sub">Three steps, once. Do them on the iPhone itself.</p><div id="phSteps"><div class="help">One moment…</div></div><p class="err" id="apErr" hidden></p>');
+	const on = await api("/api/phone/key").catch(() => null), got = await fetch("assets/Celestin.shortcut", { method: "HEAD" }).then((r) => r.ok && !/html/.test(r.headers.get("content-type") || "")).catch(() => false), box = $("#phSteps");
+	if (!box) return;
+	box.innerHTML = '<ol class="ph-steps"><li><b>Make your key</b><div class="help">It only works for this, and you can cancel it here any time.' + (on && on.on ? " You have one already" + (on.used ? ", last used " + ago(on.used) : "") + "; a new one replaces it." : "") + '</div><div class="row" style="gap:8px;margin-top:6px"><button class="btn dark" id="phKey">' + (on && on.on ? "Make a new key" : "Make my key") + "</button>" + (on && on.on ? '<button class="btn" id="phDel">Cancel it</button>' : "") + '</div></li>' +
+		"<li><b>Add the shortcut</b>" + (got ? '<div class="help">It opens in Apple\'s Shortcuts app. Paste your key when it asks, then press Add Shortcut.</div><a class="btn" id="phGet" href="assets/Celestin.shortcut" style="margin-top:6px">Get the Celestin shortcut</a>' : '<div class="help">It isn\'t ready to download yet. Come back in a little while.</div>') + "</li>" +
+		'<li><b>Choose how to call it</b><div class="help"><b>Your voice:</b> say "Hey Siri, Celestin". On iOS 18 or newer, just "Celestin": Settings → Accessibility → Vocal Shortcuts.<br><b>One press:</b> Settings → Action Button → Shortcut → Celestin.<br><b>Two taps on the back:</b> Settings → Accessibility → Touch → Back Tap → Double Tap → Celestin.</div></li></ol>' +
+		'<div class="help">The first time it does each kind of thing, your iPhone asks if that\'s all right: press <b>Always Allow</b>. Try: "Celestin… text my mum I\'ll be home at six", "what\'s on my screen?", "wake me at 6:30".</div>';
+	$("#phKey").onclick = async (e) => {
+		e.target.disabled = true;
+		try {
+			const m = agentModels(), j = await api("/api/phone/key", { method: "POST", body: JSON.stringify({ quick: m.quick, work: m.work, lang: settings.lang || "" }) });
+			const row = e.target.parentElement;
+			// (a key: copied, never shown where a stream or a shared screen would give it away)
+			row.innerHTML = '<button class="btn dark" id="phCopy">Copy my key</button><span class="help" id="phSaid"></span>';
+			$("#phCopy").onclick = async () => { try { await navigator.clipboard.writeText(j.key); $("#phSaid").textContent = "Copied. Now step 2."; } catch { $("#phSaid").innerHTML = '<input class="inp" readonly value="' + esc(j.key) + '">'; } };
+			$("#phCopy").click();
+		} catch (err) { e.target.disabled = false; $("#apErr").hidden = false; $("#apErr").textContent = err.message || String(err); }
+	};
+	if ($("#phDel")) $("#phDel").onclick = (e) => twice(e.target, async () => { await api("/api/phone/key", { method: "DELETE" }).catch(() => {}); openPhoneSetup(); }, "cancel it");
+}
 function openAppsModal() {
 	const conf = appsConf();
 	const pcs = store.get("pcs", []), here = APPS.servers.some((s) => s.name === "computer" && s.local && !s.pc && !s.error);
@@ -7751,12 +7847,14 @@ function openAppsModal() {
 		(handheld() ? far : "") +
 		'<div class="field"><label>Connected now</label>' + (live || '<div class="help">Nothing yet.</div>') + (APPS.note ? '<div class="help">' + esc(APPS.note) + "</div>" : "") + '<button class="btn" id="apCheck" style="margin-top:8px">Check again</button></div>' +
 		(handheld() ? "" : far) +
+		(creditsMode() && account ? '<div class="field"><label>iPhone and iPad</label><div class="help" style="margin-bottom:8px">Say "Hey Siri, Celestin" anywhere on your iPhone, or press one button, and ask. It sends the text, sets the alarm, opens the app with everything filled in, and looks at your screen when you ask about it.</div><button class="btn" id="apPhone">Set up my iPhone</button></div>' : "") +
 		(here ? '<div class="toggle"><div><div class="tl">Use it from your phone</div><div class="td" id="farNote">Ask from your phone or tablet, anywhere, and Celestin does it on this computer. Only devices that scanned the code here, signed in to your account, can. Locked so nobody in between can read it, not even our server.</div></div><button class="sw" id="farSw" aria-label="Use this computer from your phone"></button></div><div id="farBox" class="far" hidden></div>' : "") +
 		'<div class="field"><label>An online app</label><div class="row" style="gap:8px"><input class="inp" id="apName" placeholder="Name" style="max-width:140px"><input class="inp" id="apUrl" placeholder="Its MCP address (https://…/mcp)"></div><div class="row" style="gap:8px;margin-top:8px"><input class="inp" id="apTok" type="password" autocomplete="off" placeholder="Its key, if it needs one"><button class="btn" id="apAdd">Add</button></div><div class="help">Its key stays in this browser.</div></div>' +
 		'<div class="toggle"><div><div class="tl">Act on this computer without asking</div><div class="td">Off: Celestin shows you every command and file change first and waits for you to allow it.</div></div><button class="sw' + (settings.trustComputer ? " on" : "") + '" id="apTrust" aria-label="Act without asking"></button></div>' +
 		'<p class="err" id="apErr" hidden></p>');
 	const err = (m) => { $("#apErr").hidden = false; $("#apErr").textContent = m; };
 	if (!here) appOffer($("#apGet"));
+	if ($("#apPhone")) $("#apPhone").onclick = openPhoneSetup;
 	$("#apTrust").onclick = () => { settings.trustComputer = !settings.trustComputer; saveSettings(); openAppsModal(); };
 	const refresh = async (btn) => { if (btn) btn.disabled = true; await loadApps(true); openAppsModal(); };
 	if (pcs.length) pcsNow().then((l) => pcs.forEach((x) => { const p = l.find((y) => y.id === x.id), o = document.querySelector('[data-pcon="' + x.id + '"]'), b = document.querySelector('[data-pcname="' + x.id + '"]'); if (!o) return; if (p) b.textContent = p.name || "Your computer"; o.textContent = !p ? "Not on this account. Scan its code again." : p.on ? "On, ready" : "Off, asleep or offline"; })).catch((e) => document.querySelectorAll("[data-pcon]").forEach((o) => (o.textContent = account ? String(e.message || e) : "Sign in first")));
@@ -9675,10 +9773,50 @@ async function testWork(what, notModel, ctx) {
 		for (const id of jobs) if (stop) await mcpPost(stop.s, { jsonrpc: "2.0", id: ++mcpId, method: "tools/call", params: { name: "stop_job", arguments: { id } } }).catch(() => {});
 	}
 }
+// ---- a scout and an expert (Jan 1), in every job done with tools: most steps only look (open the page, read the file, search
+// again), and each one reads the whole job over at the expert's price. A quick, far cheaper mind does the looking, with only
+// the tools that look; the moment something has to be changed, decided or written, the expert takes over with everything it
+// found, and does all of that itself. So what's made is the expert's, and what's read costs a small part of it
+const LOOK_TOOLS = /^(list_files|read_file|search|search_files|docs|web_search|fetch_url|learn|read_kept|read_job|screenshot|windows|recall_screen|browse_open|browse_read|browse_find|browse_scroll|plan|think)$/;
+function looksOnly(name, args, map) {
+	if (name === "together") { const code = typeof args === "string" ? args : JSON.stringify(args || {}), used = [...code.matchAll(/tools\s*\.\s*([\w$]+)/g)].map((m) => m[1]); return used.length > 0 && !/tools\s*\[/.test(code) && used.every((n) => n !== "together" && looksOnly(n, "", map)); }
+	const hit = map && map.get(name);
+	return LOOK_TOOLS.test(name) || !!(hit && (LOOK_TOOLS.test(hit.t.name) || toolReads(hit.t)));
+}
+const SCOUT_W = { "agent:overall": .35, "agent_honest_tools:overall": .2, "text:instruction_following": .2, "agent_reliability:overall": .15, "text:expert": .1 };
+// (none to be found: the expert looks for itself, as before)
+function scoutFor(model, sees) { try { return quickMind(model, arenaRank("code", SCOUT_W).filter((x) => x.m.tools !== false && usable(x.m, "code")), 400, 9000, sees); } catch { return null; } }
+const SCOUT_TOOL = { type: "function", function: { name: "think", description: "You're the scout: you look things up fast for the expert on your team, who sees everything you find and then does the work. Look at what the job needs (several things in one go whenever you can), and call this as soon as the expert has enough to start, or at once when there's nothing to look up. Never write the answer or the change yourself. matters: what you found that counts, and where, in a few lines.", parameters: { type: "object", properties: { matters: { type: "string" } } } } };
+// what was looked at, as plain words for the expert (another lab's tool calls and thoughts can't be read back to it)
+function plainSteps(list, lastWords, each = 14000, room = 110000) {
+	const bits = [], pics = [], names = new Map();
+	for (const m of list) {
+		if (m.role === "assistant") { if (m.content) bits.push(String(m.content).slice(0, 2000)); for (const c of m.tool_calls || []) names.set(c.id, c.function.name + " " + String(c.function.arguments || "").slice(0, 500)); }
+		else if (m.role === "tool") bits.push("[" + (names.get(m.tool_call_id) || "looked") + "]\n" + String(typeof m.content === "string" ? m.content : textOf(m)).slice(0, each));
+		else if (Array.isArray(m.content)) { pics.push(...m.content.filter((p) => p.type === "image_url")); }
+		else if (m.content) bits.push(String(m.content).slice(0, 4000));
+	}
+	let n = 0; const keep = [];
+	for (let i = bits.length - 1; i >= 0; i--) { n += bits[i].length; if (n > room) { keep.unshift("(earlier looks left out)"); break; } keep.unshift(bits[i]); }
+	if (!keep.length && !pics.length) return [];
+	const t = "(Looked up for you already, by your scout:\n\n" + keep.join("\n\n") + (lastWords ? "\n\nWhat it says matters: " + lastWords : "") + "\n\nYou're the expert: do the job now. Look at anything else you need, and check what the scout only assumed.)";
+	return [{ role: "user", content: pics.length ? [{ type: "text", text: t }, ...pics.slice(-3)] : t }];
+}
+// one job's scout: who it is, its tools, and the handing over
+function scouting(model, messages, tools, map, log) {
+	const m = speed() === "auto" && !settings.pin && !ONCE_PIN ? scoutFor(model, messages.some((x) => Array.isArray(x.content) && x.content.some((p) => p.type === "image_url"))) : null;
+	if (!m) return null;
+	const from = messages.length, mine = [...tools.filter((t) => t.function.name === "together" || looksOnly(t.function.name, "", map)), SCOUT_TOOL];
+	return { m, tools: mine, n: 0,
+		// (true: this reply was for the expert to make, so it takes over; nothing of it was carried out)
+		done(reply, calls) { return !calls.length || ++this.n > 16 || calls.some((c) => c.function.name === "think" || !looksOnly(c.function.name, c.function.arguments, map)); },
+		over(expert, calls) { let w = ""; const t = (calls || []).find((c) => c.function.name === "think"); if (t) try { w = String(JSON.parse(t.function.arguments || "{}").matters || "").slice(0, 3000); } catch {} const plain = plainSteps(messages.slice(from), w); messages.splice(from, messages.length - from, ...plain); if (plain.length) log("Handed what it found to " + shortName(expert)); } };
+}
 // helpers in parallel, each its own fresh conversation with read-only tools, each back with what it found
 async function runHelpers(tasks, model, tools, exec, msg, log) {
 	const list = (Array.isArray(tasks) ? tasks : [tasks]).map((t) => String(t || "").trim()).filter(Boolean).slice(0, 4);
 	if (!list.length) return "Give each helper a task.";
+	model = (speed() === "auto" && !settings.pin && !ONCE_PIN && scoutFor(model)) || model;
 	log("Sent " + list.length + " helper" + (list.length > 1 ? "s" : "") + " to look into it", list.map((t) => t.slice(0, 50)).join(" · "));
 	const found = await Promise.all(list.map(async (task, k) => {
 		const messages = [{ role: "system", content: "You're a helper on Celestin's team. Look into exactly what you're asked with your tools (you can read and look things up; you never change anything), then reply with what you found: precise and complete (paths, line numbers, names, versions, exact facts and sources), and nothing else: in the fewest words that carry all of it, since it's read again with every later step of the job. Do several steps in one go with together whenever you can see more than one ahead." }, { role: "user", content: task }];
@@ -10348,7 +10486,7 @@ async function runAct(text, atts, resume) {
 				+ (MATH_NOTE ? "\n\n" + MATH_NOTE : "")
 			+ "\n\nSpend like it's your own money: every time you stop for a tool, the whole job is read again and paid for again. So do several steps in one go with together whenever you can see more than one ahead, ask pages and big results only for the part you need, and deliver something that works early, then make it better. ask_expert already takes the cheapest model the ratings can't tell apart from the best: a model 20 times cheaper and only a hair behind does the piece. On top of that: mark easy pieces easy (they think lightly); give an expert everything it needs in one go rather than in rounds; reuse what you already have instead of asking again; for media, pictures with a moving camera or animation drawn in code cost a fraction of filmed video (the makers choose this themselves, so describe what you want, not how); and stop when the job is done well, with no extra rounds of polish nobody asked for."
 			+ (skills.length ? "\n\nThe measured skills ask_expert can weigh (key: what it measures):\n" + skills.map((k) => k + ": " + SKILLS[k]).join("\n") : "")
-			+ (PLAN_NOTE ? "\n\nA first read of what they want (only for your bearings: how to do it is yours to decide): " + PLAN_NOTE : "") + (memoryLine() ? "\n\n" + memoryLine() : "") + (langLine() ? "\n\n" + langLine() : "");
+			+ (PLAN_NOTE ? "\n\nA first read of what they want (only for your bearings: how to do it is yours to decide): " + PLAN_NOTE : "") + (LESSON_NOTE ? "\n\n" + LESSON_NOTE : "") + (memoryLine() ? "\n\n" + memoryLine() : "") + (langLine() ? "\n\n" + langLine() : "");
 		const hist = chatHistory(), last = hist[hist.length - 1];
 		const prior = hist.slice(0, -1).slice(-6).map((m) => ({ role: m.role, content: (typeof m.content === "string" ? m.content : m.content.filter((p) => p.type === "text").map((p) => p.text).join("\n")).slice(0, 4000) }));
 		const material = sourceOf(atts, 80000);
@@ -10368,23 +10506,25 @@ async function runAct(text, atts, resume) {
 	const long = resume ? msg.data.long || null : longStart(text);
 	if (long && !resume) { msg.data.long = long; messages[0].content += longLine(long); }
 	const actWork = async () => [msg.data.log.slice(-40).map((x) => "- " + x.label + (x.detail ? ": " + x.detail : "")).join("\n"), (msg.data.outFiles || []).length ? "Files saved: " + msg.data.outFiles.map((f) => f.path).join(", ") : "", (msg.data.downloads || []).length ? "Handed over: " + msg.data.downloads.map((d) => d.name).join(", ") : ""].filter(Boolean).join("\n\n");
-	let shots = [], dropped = 0;
+	let shots = [], dropped = 0, scout = resume ? null : scouting(model, messages, tools, map, log);
 	try {
 		for (; step < (long ? 4000 : 400) && summary == null; step++) {
 			if (longTick(long, messages, step, log)) { summary = "Time's up: here's where it stands. " + (messages[messages.length - 1].content || ""); break; }
 			msg.status = (long ? longStatus(long, msg) + " · " : "") + (msg.data.log.length ? msg.data.log[msg.data.log.length - 1].label : "Working");
-			msg.model = shortName(model);
+			msg.model = shortName(scout ? scout.m : model);
 			updateLast();
 			let reply;
-			try { reply = await agentCall(model.id, heardInto(messages, msg), busy.signal, msg, tools); dropped = 0; }
+			try { reply = await agentCall((scout ? scout.m : model).id, heardInto(messages, msg), busy.signal, msg, scout ? scout.tools : tools); dropped = 0; }
 			catch (e) {
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
+				if (scout) { scout.over(model); scout = null; step--; continue; }
 				// (the connection dropped, not the model saying no: the same model again after a breath, keeping its cache)
 				if (!e.status && /fetch|network|load failed|connection/i.test(String(e.message || "")) && dropped++ < 2) { step--; await sleep(2000); continue; }
 				if (++ci < Math.min(cands.length, 5)) { model = cands[ci]; step--; if (e.status === 429) await sleep(1500); continue; }
 				throw e;
 			}
 			const calls = (reply.tool_calls || []).map((c, k) => ({ ...c, id: c.id || "call_" + step + "_" + k }));
+			if (scout && scout.done(reply, calls)) { scout.over(model, calls); scout = null; step--; continue; }
 			messages.push({ role: "assistant", content: reply.content || "", ...(calls.length ? { tool_calls: calls } : {}), ...(reply.reasoning_details ? { reasoning_details: reply.reasoning_details } : {}) });
 			if (!calls.length) {
 				summary = reply.content || "";
@@ -10495,7 +10635,7 @@ async function runAct(text, atts, resume) {
 			if (pics.length && (model.input || []).includes("image")) messages.push({ role: "user", content: [{ type: "text", text: "What the tools showed:" }, ...pics.slice(-3).map((url) => ({ type: "image_url", image_url: { url } }))] });
 			// light to keep going: older tool results cleared to their start; then, for room, pictures go first, then the
 			// oldest steps are summed up
-			lightenOld(messages, KEEP_TOOLS, model.id);
+			if (!scout) lightenOld(messages, KEEP_TOOLS, model.id);
 			let size = messages.reduce((t, m) => t + JSON.stringify(m.content || "").length, 0);
 			for (let k = 1, over = size > 300000; over && k < messages.length - 6 && size > 210000; k++) {
 				const m = messages[k];
@@ -11384,12 +11524,15 @@ async function send(textOverride, fork, attsOverride) {
 			updateLast();
 			try { atts = await watchVideos(atts, text); } finally { current.msgs.splice(current.msgs.indexOf(hold), 1); }
 		}
+		await jobStart();
 		await useTools(text, atts);
 		await compactChat();
 		// Celestin Together: the team, each piece served the same way as here; Celestin: served
 		if (current.together) await runTogether(text, atts, tool);
 		else await serve(text, atts, tool);
+		await jobEnd(true);
 	} catch (e) {
+		await jobEnd(false);
 		const last = current.msgs[current.msgs.length - 1];
 		if (e.name === "AbortError" && netDropped(e)) {
 			// the connection dropped: what came stays, with a way to carry on; nothing at all: said so, with Try again
@@ -13016,12 +13159,16 @@ async function serve(text, atts, tool, o = {}) {
 	// it couldn't be asked, but the person said what they want: that way
 	if (!plan && tool) plan = { way: TOOLS[tool].ways[0], skills: [], edit: false, how: "", qty: 0, length: "", topic: "", name: "", profile: null };
 	if (plan) (plan.remember || []).forEach((t) => remember(t));
+	if (plan && plan.goal && !LANE && !o.inGoal && !o.member && (plan.goal !== "on" || openGoal())) return runGoal(plan, text, atts);
+	if (JOB && plan) JOB.heavy = plan.way !== "answer";
 	// (a Together teammate's own field, weighed into what the work needs)
 	if (plan && plan.profile && o.weights) plan.profile.weights = blendW(plan.profile.weights, o.weights, 0.35);
 	PROFILE = plan ? plan.profile : null;
 	PROFILE_TEXT = plan ? text : null;
 	// (what a seasoned pro would see it really needs, unsaid, goes with the request to whoever makes it)
 	PLAN_NOTE = plan ? plan.how + (plan.needs && plan.needs.length ? "\nWhat it quietly needs to truly work for them (think about each): " + plan.needs.join("; ") : "") : "";
+	// (what Celestin's own checks of earlier work like this taught it, whatever kind of work it is)
+	LESSON_NOTE = plan && !["app", "project"].includes(plan.way) ? lessonsFor(wayKind(plan.way), wholeRequest(plan, text) + " " + (plan.craft || ""), null) : "";
 	VIDEO_MADE = (plan && plan.made) || "";
 	FILM_ASK = (plan && plan.film) || null;
 	SKILLS_ON = plan ? plan.skills.slice() : [];
@@ -13094,7 +13241,7 @@ async function serve(text, atts, tool, o = {}) {
 		const tried = [], start = current.msgs.length;
 		for (let round = 0; ; round++) {
 			const mark = current.msgs.length;
-			try { await runWay(plan, text, atts); if ((REF_WATCH || REF_NOTE) && !LANE) await refCheckAll(text, start).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }); break; }
+			try { await runWay(plan, text, atts); await finishAll(text, plan, mark, atts); if ((REF_WATCH || REF_NOTE) && !LANE) await refCheckAll(text, start).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }); break; }
 			catch (e) {
 				// (something this server can't make yet isn't made into something else)
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402 || e.quiet || round >= 2) throw e;
@@ -13142,6 +13289,209 @@ async function serve(text, atts, tool, o = {}) {
 	}
 	// (its links, opened, while they read it)
 	checkLinksIn(current, serveFrom);
+}
+// ======== The engine every kind of work goes through (Jan 1 2027; the owner: "upgrades that affect every outcome that
+// Celestin produces"). Whatever way made it, a finished piece of work is proved for free first (its sums done again, its
+// table totals added up, its quotes and figures looked for in what was really read), then read whole by a checker from
+// another lab, then mended by an expert with exact edits, so what was already right isn't written, or paid for, again
+function numOf(t) { const s = String(t).replace(/[$€£¥\s]|Rp/g, ""); return /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, "")) : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN; }
+const decOf = (t) => (/\.(\d+)$/.exec(String(t).replace(/,/g, "")) || ["", ""])[1].length;
+const figKeys = (n) => { const a = Math.abs(n), out = []; if (!a) return ["0"]; for (const k of [2, 3, 4, 5]) out.push(a.toPrecision(k).replace(/e[+-]?\d+$/, "").replace(".", "").replace(/^0+|0+$/g, "")); out.push(String(a).replace(".", "").replace(/^0+|0+$/g, "")); return out; };
+function sumsOf(t) {
+	const out = [], N = "(?:Rp ?|[$€£¥])?\\d[\\d,]*(?:\\.\\d+)?", re = new RegExp("(" + N + "(?:\\s*[+\\-−–×*·÷/]\\s*" + N + "| x " + N + ")+)\\s*(=|≈)\\s*(-?" + N + ")(%?)", "g");
+	for (const m of t.matchAll(re)) {
+		if (/[\^√*/×÷+\-−–]\s*$|[.,\w%]$/.test(t.slice(Math.max(0, m.index - 2), m.index)) || /^([a-z]\b|\d)|^\s*([\^×*÷/+(]|[-−–]\s*\d)/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 4))) continue;
+		const parts = m[1].split(/\s*([+\-−–×*·÷/]| x )\s*/), v = [numOf(parts[0])], ops = [];
+		for (let i = 1; i < parts.length; i += 2) { const o = parts[i].trim(), n = numOf(parts[i + 1]); if (/[×*·x]/.test(o)) v.push(v.pop() * n); else if (/[÷/]/.test(o)) v.push(v.pop() / n); else { ops.push(o === "+" ? 1 : -1); v.push(n); } }
+		const got = v.reduce((a, b, i) => (i ? a + ops[i - 1] * b : b), 0), said = numOf(m[3]);
+		if (!isFinite(got) || !isFinite(said)) continue;
+		const near = (a) => Math.abs(a - said) <= Math.max(0.51 * Math.pow(10, -decOf(m[3])), Math.abs(a) * (m[2] === "≈" ? 0.02 : 0.0005));
+		if (![1, 100, -1, 1e-3, 1e-6, 1e-9].some((k) => near(got * k))) out.push("\"" + m[0].trim() + "\": it comes to " + Number(got.toPrecision(8)));
+	}
+	// (a table whose last row is nearly, but not, the sum of the rows above it)
+	for (const m of t.matchAll(/(?:^\|.*\|[ \t]*\n?){4,}/gm)) {
+		const rows = m[0].trim().split("\n").map((r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/\*\*/g, "").trim())), body = rows.slice(2), last = body.pop();
+		if (!last || body.length < 2) continue;
+		last.forEach((c, k) => { const t0 = numOf(c), col = body.map((r) => numOf(r[k] || "")); if (!k || !isFinite(t0) || col.some((x) => !isFinite(x))) return; const sum = col.reduce((a, b) => a + b, 0); if (sum && Math.abs(t0 - sum) > Math.max(0.6, Math.abs(sum) * 0.001) && Math.abs(t0 - sum) < Math.abs(sum) * 0.2) out.push("the table's last row says " + c + " under \"" + (rows[0][k] || "") + "\", and the rows above add up to " + Number(sum.toPrecision(10))); });
+	}
+	return [...new Set(out)].slice(0, 12);
+}
+function proofOf(t, own, saw) {
+	const body = String(t || ""), out = sumsOf(body.replace(/^(\x60{3,})[\s\S]*?^\1/gm, ""));
+	if (!saw.length) return out;
+	const flat = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " "), all = flat(saw.join(" ") + " " + own), keys = new Set();
+	for (const x of [own, ...saw]) for (const m of String(x).matchAll(/\d[\d,.]*\d|\d/g)) { const n = numOf(m[0]); if (isFinite(n)) for (const k of figKeys(n)) keys.add(k); }
+	const prose = body.replace(/\x60{3,}[\s\S]*?\x60{3,}/g, "").replace(/\]\([^)]*\)|https?:\/\/\S+/g, " ");
+	for (const m of prose.matchAll(/["“]([^"”\n]{40,400})["”]/g)) if (!all.includes(flat(m[1]).trim().slice(0, 120))) out.push("the quote \"" + m[1].slice(0, 90) + "…\" isn't in anything that was read");
+	const odd = [];
+	for (const m of prose.matchAll(/(?<![\w.,-])(?:[$€£¥]|Rp ?)?(\d[\d,]*(?:\.\d+)?)(\s?%)?(?![\w-]|[.,]\d)/g)) { const n = numOf(m[1]), big = String(m[1]).replace(/\D/g, "").length >= 3; if (!isFinite(n) || !(big || m[2]) || figKeys(n).some((k) => k.length > 1 && keys.has(k)) || keys.has(String(n))) continue; odd.push(m[0].trim()); }
+	if (odd.length) out.push("these figures aren't in anything that was read (right only if they're worked out from it, and it says so): " + [...new Set(odd)].slice(0, 14).join(", "));
+	return out.slice(0, 16);
+}
+// one lesson from a check, kept the way the builders' are (learnLesson), for every kind of work
+function keepLesson(kind, j) {
+	const text = String((j && j.lesson) || "").replace(/\s+/g, " ").trim().slice(0, 400);
+	if (!learnOn() || text.length < 20) return;
+	const words = [...new Set([...(Array.isArray(j.words) ? j.words : []).map((w) => String(w).toLowerCase().trim()).filter((w) => w.length > 1 && w.length < 30), ...lessonWords(j.when)])].slice(0, 14), same = new Set(lessonWords(text));
+	let all = store.get("lessons", []);
+	// (said before in nearly the same words: that one is kept fresh)
+	const old = all.find((l) => { const w = lessonWords(l.text); return l.kind === kind && w.length && w.filter((x) => same.has(x)).length / Math.max(w.length, same.size) > 0.6; });
+	all = old ? all.map((l) => (l === old ? { ...l, at: Date.now(), words: [...new Set([...l.words, ...words])].slice(0, 14) } : l)) : [...all, { id: uid(), kind, text, when: String(j.when || "").slice(0, 120), words, uses: 0, wins: 0, at: Date.now() }];
+	if (all.length > 200) all = all.sort((a, b) => (b.wins + 1) / (b.uses + 2) - (a.wins + 1) / (a.uses + 2) || b.at - a.at).slice(0, 200);
+	store.set("lessons", all);
+}
+const LESSON_JSON = "\"lesson\": \"one general lesson that would make the next job of this kind right the first time (no names or facts from this one), or empty\", \"when\": \"the kind of job it helps, in a few words\", \"words\": [\"5 lowercase keywords\"]";
+const FINISH_WAYS = ["answer", "act", "apps", "research", "docx", "pdf", "pptx", "xlsx", "flashcards", "quiz", "open", "mindmap", "podcast"];
+const wayKind = (w) => (FILE_WAYS.includes(w) ? "file" : STUDY_WAYS.includes(w) ? "study" : w === "research" ? "research" : w === "act" || w === "apps" ? "act" : w);
+const madeOf = (m) => (m.kind === "file" && m.data && m.data.spec ? { name: "content.json", body: JSON.stringify(m.data.spec, noCalc, 1) } : STUDY_WAYS.includes(m.kind) && m.kind !== "sim" && m.kind !== "board" && m.data ? { name: "content.json", body: JSON.stringify(m.data, null, 1) } : !["app", "sim", "board", "video", "image", "music", "voice", "studio"].includes(m.kind) && String(m.text || "").trim() ? { name: "answer.md", body: String(m.text) } : null);
+// who reads it over: a strong mind at a small part of the expert's price, from another lab than whoever made it. Finding
+// what's wrong is the cheap half; the expert is only asked to put right what was found (measured Jan 1: a document read over
+// by the dearest checker cost as much as writing it)
+function checkEyes(task, expert, not, out, inTok) {
+	const labs = new Set(not.map((id) => provider(String(id || "")))), ids = new Set(not), slow = checkSlow(), cost = (x) => callCost(x, null, out, inTok);
+	// (at most a third of what the expert would cost at it; of those, by the owner's rule: about as good as the best, the cheapest)
+	const pick = (l) => { try { return quarkFirst(l, undefined, undefined, cost)[0]; } catch { return null; } };
+	let x = null;
+	try { const most = expert ? callCost({ m: expert, effort: EFFORT.get(expert.id) || "" }, null, out, inTok) / 3 : 0, l = arenaRank(task).filter((x) => x.mid != null && covered(x) && !ids.has(x.m.id) && !slow[x.m.id] && !longRisk(x.m.id) && cost(x) <= most); x = pick(l.filter((x) => !labs.has(provider(x.m.id)))) || pick(l); } catch {}
+	return [...(x ? [{ ...x.m, eye: x.effort || "" }] : []), ...checkersFor(task, provider(String(not[0] || "")))].slice(0, 2);
+}
+const expertAt = (task) => (bestFirst(quarkFirst(arenaRank(task)))[0] || {}).m || null;
+async function finishAll(text, plan, start, atts) {
+	if (!plan || !FINISH_WAYS.includes(plan.way) || speed() === "fast" || !current) return;
+	const msg = [...current.msgs.slice(start)].reverse().find((m) => m.role === "assistant" && !m.error && !m.brief && madeOf(m));
+	if (!msg || msg.finished) return;
+	const was = madeOf(msg), own = wholeRequest(plan, text) + "\n" + text + "\n" + sourceOf(atts || [], 200000), saw = JOB ? [...JOB.saw] : [], level = (plan.profile && plan.profile.level) || "medium", goods = plan.way !== "answer";
+	const proof = proofOf(was.body, own, saw), judged = msg.judged, kind = wayKind(plan.way);
+	// (an answer several minds settled, or the team checked, was read by a second expert already)
+	const read = !!judged || msg.kind === "council" || (msg.kind === "build" && plan.profile && plan.profile.check);
+	if (!proof.length && !judged && !(goods ? was.body.length > 700 : !read && level !== "easy" && was.body.length > (level === "hard" ? 500 : 1500))) return;
+	msg.finished = true;
+	const streaming = msg.streaming, status = msg.status;
+	const show = (t) => { msg.streaming = true; msg.status = t; updateLast(); };
+	let todo = judged ? [...judged.problems, ...(kind === "study" ? [] : judged.take.map((x) => "From another version, worth having: " + x))] : [], by = judged && judged.eye, lesson = judged;
+	const task = CHECK[plan.profile && plan.profile.kind] ? plan.profile.kind : plan.way === "xlsx" ? "reasoning" : "write", expert = (FEATURE_W[plan.way] ? bestFor(plan.way)[0] : expertAt(task)) || bestFor("spec")[0];
+	try {
+		if (!judged) {
+			show("Checking it before you rely on it");
+			for (const c of checkEyes(task, expert, [msg.by || ""], 500, 2000 + was.body.length / 3.6)) {
+				try {
+					const j = parseJSON(await stream(c.id, [{ role: "user", content: "You're the last pair of eyes on this before someone relies on it, and you didn't make it. What they asked for:\n" + own.slice(0, 6000) + "\n\nWhat was made:\n" + was.body.slice(0, 60000)
+						+ (proof.length ? "\n\nFound by adding up and looking up (certain about the sums; weigh the rest):\n- " + proof.join("\n- ") : "")
+						+ "\n\nList only what's really wrong or missing: something they asked for that isn't there (count what they gave a number for), a wrong fact, sum or step, something claimed as known that nobody could know from here, parts that contradict each other, something that wouldn't work when used. Not wording, not taste, and nothing you aren't sure of."
+						+ (goods ? " Then up to 3 changes the best in the world at this would insist on before putting their name to it (say exactly what to add or change; none if it's already that good)." : "")
+						+ " Reply with ONLY JSON: {\"problems\": [\"what's wrong, where, and what it should be\"], " + (goods ? "\"better\": [\"\"], " : "") + LESSON_JSON + "}" }], () => {}, busy.signal, { max_tokens: 9000, response_format: { type: "json_object" }, ...effortFor(c.id, c.eye ?? "low") }, msg)) || {};
+					const l = (x, n) => (Array.isArray(x) ? x : []).map((y) => String(y).trim().slice(0, 500)).filter((y) => y.length > 8).slice(0, n);
+					todo = [...l(j.problems, 8), ...l(j.better, 3)]; by = c; lesson = j;
+					break;
+				} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+			}
+		}
+		const sums = proof.filter((p) => /comes to|add up to/.test(p));
+		if (by && !todo.length && !sums.length) { (msg.used ||= []).push({ name: shortName(by), desc: "Checked it whole: nothing wrong found" }); return; }
+		if (!todo.length && !sums.length) return;
+		show("Putting " + (todo.length + sums.length === 1 ? "one thing" : todo.length + sums.length + " things") + " right");
+		if (!expert) return;
+		const files = { [was.name]: was.body };
+		const out = await stream(expert.id, [{ role: "user", content: "This was made for someone who asked:\n" + own.slice(0, 8000) + "\n\n=== FILE: " + was.name + " ===\n" + was.body + "\n\nA checker read it. Put right what's really wrong, each in the smallest edit that does it, in the same voice, format and language; leave alone anything the checker got wrong, put right anything else you can see is really wrong, and change nothing more. Never make up a fact, a figure or a quote: what nobody checked is taken out, or said to be unchecked; a figure you worked out is said to be worked out.\n- " + [...todo, ...proof].join("\n- ") + "\n\n" + CHANGE_FORMAT + "\nIf nothing really needs changing, reply with only: NOTHING" }], () => {}, busy.signal, { ...effortFor(expert.id, "low") }, msg);
+		const p = parseFiles(out), done = applyEdits({ ...files, ...(p.files[was.name] ? { [was.name]: p.files[was.name] } : {}) }, p.edits), now = done.files[was.name];
+		// (kept only when it's whole, still opens, and adds up at least as well as before)
+		if (!now || now === was.body || now.length < was.body.length * 0.6 || sumsOf(now).length > sumsOf(was.body).length) return;
+		if (was.name === "content.json") {
+			let j; try { j = JSON.parse(now); } catch { return; }
+			const n = (x) => (x.slides || x.sheets || x.blocks || x.cards || x.questions || x.lines || x.children || []).length;
+			if (!n(j) || n(j) < n(JSON.parse(was.body)) * 0.6) return;
+			if (msg.kind === "file") { const old = msg.data, made = await fileBlob(old.fmt, j); msg.data = { ...old, spec: j, size: made.size, blob: await vault.put(made) }; vault.del(old.blob).catch(() => {}); }
+			else msg.data = j;
+		} else msg.text = now;
+		(msg.used ||= []).push({ name: shortName(expert), desc: "Put right " + (todo.length + sums.length) + " thing" + (todo.length + sums.length === 1 ? "" : "s") + (by ? " that " + shortName(by) + " found" : " that didn't add up") });
+	} finally {
+		msg.streaming = streaming; msg.status = status; delete msg.judged;
+		if (lesson) keepLesson(kind, lesson);
+		updateLast();
+	}
+}
+// several strong, cheaper AIs each make it, another lab's picks the best, and what's wrong with that one is put right in the
+// finish above: for everything that's written as content (documents, decks, spreadsheets, study sets)
+async function raceMake(feature, prompt, request, msg, parse) {
+	const r = raceFor(feature);
+	if (!r) return null;
+	const ac = new AbortController(), outer = busy.signal, off = () => ac.abort(), got = [], spent = (a) => { msg.cost = (msg.cost || 0) + (Number(a.cost) || 0); if (a.unit) msg.unit = a.unit; };
+	let late = 0, fatal = null;
+	outer.addEventListener("abort", off, { once: true });
+	const say = () => { msg.status = r.team.length + " AIs are each making it, and the best one wins (" + got.length + " done)"; updateLast(); };
+	say();
+	await Promise.all(r.team.map(async (x) => {
+		const acc = {};
+		try { got.push({ x, spec: parse(await stream(x.m.id, [{ role: "user", content: prompt }], () => {}, ac.signal, { response_format: { type: "json_object" }, ...effortFor(x.m.id, x.effort || "") }, acc)) }); say(); }
+		catch (e) { if (e.status === 401 || e.status === 402) fatal = e; }
+		finally { spent(acc); if (got.length >= 2 && !late) late = setTimeout(off, 40e3); }
+	}));
+	clearTimeout(late); outer.removeEventListener("abort", off);
+	if (outer.aborted) throw Object.assign(new Error("Stopped"), { name: "AbortError" });
+	if (!got.length) { if (fatal) throw fatal; return null; }
+	let win = got[0], judged = null;
+	if (got.length > 1) {
+		msg.status = "Picking the best of " + got.length; updateLast();
+		const list = got.map((g) => [Math.random(), g]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), A = "ABCDEF";
+		for (const c of checkEyes(FEATURE_W[feature].task, bestFor(feature)[0], r.team.map((x) => x.m.id), 700, 1500 + got.length * (JSON.stringify(got[0].spec).length / 3.6))) {
+			try {
+				const j = parseJSON(await stream(c.id, [{ role: "user", content: "Several experts each made the same thing. You decide which one goes out. What was asked for:\n" + String(request).slice(0, 5000) + "\n\n" + list.map((g, i) => "=== VERSION " + A[i] + " ===\n" + JSON.stringify(g.spec, noCalc).slice(0, 40000)).join("\n\n") + "\n\nWhich would the person who asked be happiest with: it does what was asked, it's right, and it's the most useful, specific and well put? Then what stands between that one and the best in the world at this. Reply with ONLY JSON: {\"best\": \"A\", \"why\": \"one short sentence\", \"problems\": [\"up to 5 real problems in that one: what, where, what it should be\"], \"take\": [\"up to 3 things another version does better, each written out in full so it can be put in\"], " + LESSON_JSON + "}" }], () => {}, busy.signal, { max_tokens: 9000, response_format: { type: "json_object" }, ...effortFor(c.id, c.eye ?? "low") }, msg)) || {}, at = A.indexOf(String(j.best || "").replace(/^version\s*/i, "").trim().charAt(0).toUpperCase());
+				if (at < 0 || !list[at]) continue;
+				const l = (x, n) => (Array.isArray(x) ? x : []).map((y) => String(y).slice(0, 900)).filter((y) => y.trim()).slice(0, n);
+				win = list[at]; judged = { problems: l(j.problems, 5), take: l(j.take, 3), eye: c, lesson: j.lesson, when: j.when, words: j.words };
+				raceTold(feature, got.map((g) => g.x), win.x);
+				break;
+			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+		}
+	}
+	msg.used = [{ name: shortName(win.x.m), desc: (got.length > 1 ? "Made the best of " + got.length + " versions" : "Wrote the content") }, ...got.filter((g) => g !== win).map((g) => ({ name: shortName(g.x.m), desc: "Made another version" })), ...(judged ? [{ name: shortName(judged.eye), desc: "Judge: picked the best one and said what to improve" }] : [])];
+	return { spec: win.spec, by: win.x.m.id, judged };
+}
+// ---- a goal too big for one go: its pieces in order, each with a test anyone could do on the finished piece. Every piece is
+// made by the whole of Celestin (its own way, race, checks), tested, done another way when it fails, and written down as it
+// goes, so closing the page or running out of time loses nothing: asked to carry on, it goes on from the piece it was at
+const goalText = (g, now) => "**" + g.name + "**\n\n" + g.steps.map((s, i) => (s.state === "done" ? "✅ " : s.state === "failed" ? "⚠️ " : i === now ? "▶️ " : "▫️ ") + (i + 1) + ". " + s.do.split(/[.\n]/)[0].slice(0, 140) + (s.state === "done" && s.made ? "\n   *" + s.made.replace(/[*\n]+/g, " ").slice(0, 200) + "*" : s.state === "failed" ? "\n   *Didn't pass: " + String(s.why).replace(/[*\n]+/g, " ").slice(0, 200) + "*" : "")).join("\n");
+const openGoal = () => { const g = current && current.goal; return g && g.steps.some((s) => s.state !== "done") ? g : null; };
+async function goalTest(g, s, mark, atts) {
+	const made = current.msgs.slice(mark).filter((m) => m.role === "assistant" && !m.error), last = made[made.length - 1];
+	const seen = made.map((m) => { const w = madeOf(m); return (w ? w.body.slice(0, 30000) : "(" + (m.kind || "work") + ") " + String(m.text || "").slice(0, 4000)) + (m.tested ? "\nRun for real: " + (m.tested.ok ? "it works" : "problems: " + JSON.stringify(m.tested).slice(0, 1500)) : "") + (m.data && m.data.files ? "\nIts files: " + Object.keys(m.data.files).slice(0, 40).join(", ") : ""); }).join("\n\n").slice(0, 60000);
+	if (!seen.trim()) return { pass: false, why: "nothing was made" };
+	for (const c of checkEyes("reasoning", expertAt("reasoning"), [(last && last.by) || ""], 300, 2000 + seen.length / 3.6)) {
+		try { const j = parseJSON(await stream(c.id, [{ role: "user", content: "One piece of a bigger goal was just finished. The piece:\n" + s.do + "\n\nIt counts as done only when:\n" + s.test + "\n\nWhat was made:\n" + seen + "\n\nDoes it pass that test, going only by what's there? Reply with ONLY JSON: {\"pass\": true, \"why\": \"if not: exactly what's missing or wrong\", \"made\": \"what exists now that the next pieces can build on, in one or two sentences with the names and numbers that matter\"}" }], () => {}, busy.signal, { max_tokens: 6000, response_format: { type: "json_object" }, ...effortFor(c.id, c.eye ?? "low") }, last)); if (j) return { pass: j.pass === true, why: String(j.why || "").slice(0, 600), made: String(j.made || "").slice(0, 600) }; }
+		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; }
+	}
+	return { pass: true, why: "", made: "" };
+}
+async function runGoal(plan, text, atts) {
+	const fresh = Array.isArray(plan.goal), g = fresh ? (current.goal = { ask: wholeRequest(plan, text), name: plan.how || text.slice(0, 80), steps: plan.goal.map((x) => ({ ...x, state: "", tries: 0 })) }) : openGoal();
+	const board = { role: "assistant", text: goalText(g), streaming: false };
+	current.msgs.push(board);
+	save(); updateLast();
+	for (const [i, s] of g.steps.entries()) {
+		if (s.state === "done") continue;
+		for (s.tries = 0; s.tries < 3 && s.state !== "done"; ) {
+			s.tries++;
+			board.text = goalText(g, i); save(); renderThread();
+			const before = g.steps.slice(0, i).filter((x) => x.made).map((x, k) => (k + 1) + ". " + x.made).join("\n");
+			const req = s.do + "\n\n(This is piece " + (i + 1) + " of " + g.steps.length + " of a bigger goal: " + g.ask.slice(0, 1200) + (before ? "\nAlready made, to build on:\n" + before : "") + "\nIt counts as done when: " + s.test + (s.why ? "\nThe last try didn't pass: " + s.why + " Put exactly that right, or do it another way." : "") + ")";
+			current.msgs.push({ role: "user", brief: true, text: req });
+			const mark = current.msgs.length;
+			let v;
+			try {
+				const p = await conduct(req, atts, s.why && s.way ? [{ way: s.way, error: s.why }] : []);
+				if (p) { delete p.goal; s.way = p.way; }
+				await serve(req, atts, null, { plan: p || undefined, inGoal: true, status: "Piece " + (i + 1) + " of " + g.steps.length });
+				current.msgs.slice(mark).forEach((m) => (m.streaming = false));
+				v = await goalTest(g, s, mark, atts);
+			} catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402 || netDropped(e)) { board.text = goalText(g); save(); throw e; } v = { pass: false, why: String(e.message || e).slice(0, 300) }; }
+			s.state = v.pass ? "done" : s.tries >= 3 ? "failed" : ""; s.why = v.pass ? "" : v.why; if (v.made) s.made = v.made;
+			save();
+		}
+	}
+	board.text = goalText(g); renderThread();
+	const bad = g.steps.filter((s) => s.state !== "done").length;
+	current.msgs.push({ role: "assistant", text: bad ? (g.steps.length - bad) + " of the " + g.steps.length + " pieces are done and passed their test. The ones marked ⚠️ didn't after three tries; say \"carry on\" and I'll try those again." : "All " + g.steps.length + " pieces are done, and each passed its test." });
+	save();
 }
 // a failed way that spent more than this (credits; about Rp1k) isn't redone another way by itself
 const RETRY_SPENT_MAX = 15;
@@ -15914,13 +16264,15 @@ const lessonWords = (t) => [...new Set(String(t || "").toLowerCase().split(/[^\p
 function lessonsFor(kind, text, msg) {
 	if (!learnOn()) return "";
 	const ws = new Set(lessonWords(text));
-	const hits = store.get("lessons", []).filter((l) => l.kind === kind).map((l) => {
+	const hits = store.get("lessons", []).map((l) => {
 		const own = new Set(lessonWords((l.words || []).join(" "))), when = new Set(lessonWords(l.when));
 		let n = 0, t = 0;
 		for (const w of own) if (ws.has(w)) n++;
 		for (const w of when) if (ws.has(w) && !own.has(w)) n += 0.5;
 		for (const w of lessonWords(l.text)) if (ws.has(w) && !own.has(w) && !when.has(w)) t += 0.25;
 		n += Math.min(t, 1);
+		// (one learnt doing another kind of work helps here only when it's clearly about the same thing)
+		if (l.kind !== kind) n -= 1.5;
 		return { l, n, s: n * ((l.wins + 1) / (l.uses + 2)) };
 	}).filter((x) => x.n >= 1).sort((a, b) => b.s - a.s || b.l.at - a.l.at).slice(0, 4).map((x) => x.l);
 	if (msg) LESSONS_USED.set(msg, hits.map((l) => l.id));
@@ -15952,7 +16304,7 @@ async function learnLesson(kind, ask, msg, ok, project) {
 		'\n\nReply with ONLY JSON: {"lesson": "", "when": "the kind of job it helps, in a few words", "words": ["5 to 10 lowercase keywords to find it by"], "replaces": null' + (project ? ', "project_notes": ""' : "") + "}";
 	let p = null;
 	for (const m of bestFor("spec").slice(0, 2)) {
-		try { p = parseJSON(await once(m.id, [{ role: "user", content: q }], { response_format: { type: "json_object" }, ...effortExtra(m.id) })); if (p) break; }
+		try { p = parseJSON(await once(m.id, [{ role: "user", content: q }], { side: true, response_format: { type: "json_object" }, ...effortExtra(m.id) })); if (p) break; }
 		catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) return null; }
 	}
 	if (!p) return null;
@@ -17007,11 +17359,13 @@ async function runStudy(text, atts, pick) {
 		: "\n\nTeach this: \"" + topic + "\", in 5 to 9 steps.")
 		+ ((PLAN_NOTE && !prevBoard) ? "\n\nWhat they want, as first read: " + PLAN_NOTE : "");
 	else prompt = "Write a podcast episode of about " + PODCAST[dur] + " words (" + dur + ' read aloud) explaining "' + topic + '" as a conversation between two hosts, Ava and Leo. Natural, curious, no filler. Return ONLY JSON: {"title":"...","lines":[{"who":"Ava","text":"..."},{"who":"Leo","text":"..."}]}';
-	prompt += ctx + lang;
+	prompt += ctx + lang + (LESSON_NOTE ? "\n\n" + LESSON_NOTE : "");
 	let lastErr = null;
-	for (const c of (cands.length ? cands : [m]).slice(0, 4)) {
+	const raced = kind === "board" || prevMap ? null : await raceMake(kind, prompt, text + (source ? "\n\nFrom this material:\n" + source.slice(0, 20000) : ""), msg, (o) => { const j = parseJSON(o); if (!((j.cards || j.questions || j.lines || j.children || []).length)) throw new Error("It came back empty"); return j; });
+	if (raced) { msg.data = raced.spec; msg.by = raced.by; msg.judged = raced.judged; }
+	for (const c of raced ? [] : (cands.length ? cands : [m]).slice(0, 4)) {
 		try {
-			msg.used = [{ name: shortName(c), desc: STUDY[kind].label + ": wrote the content" }];
+			msg.used = [{ name: shortName(c), desc: STUDY[kind].label + ": wrote the content" }]; msg.by = c.id;
 			const out = await stream(c.id, [{ role: "user", content: prompt }], () => {}, busy.signal, { response_format: { type: "json_object" }, ...effortExtra(c.id) }, msg).catch(async (e) => {
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 				return once(c.id, [{ role: "user", content: prompt }], effortExtra(c.id), msg);
@@ -17547,20 +17901,23 @@ async function runFile(text, atts, pick) {
 	const prompt = (prev
 		? "Here is the content of a " + info.label + " file as JSON:\n" + JSON.stringify(prev.data.spec, noCalc) + "\n\nThe user asks: " + text + "\n\nApply it and return the FULL updated content as the same JSON, keeping everything they didn't ask to change."
 		: "Make this: " + text + "\n\n" + FILE_ASK[fmt] + (src ? "\n\nMake it from this " + FILE_INFO[src.data.fmt].label + " file's content (JSON), keeping its substance:\n" + JSON.stringify(src.data.spec, noCalc) : "") + (material ? "\n\nUse this material (it's the source of truth for names, facts and numbers):\n" + material : "")) +
-		"\n\nReturn ONLY the JSON." + (langLine() ? "\n" + langLine() + " Keep the JSON keys in English." : "");
+		"\n\nReturn ONLY the JSON." + (langLine() ? "\n" + langLine() + " Keep the JSON keys in English." : "") + (LESSON_NOTE ? "\n\n" + LESSON_NOTE : "");
 	// Word and PDF hold the same content: one becomes the other as it is, nothing rewritten
 	let spec = src && (src.data.fmt === fmt || (/^(docx|pdf)$/.test(src.data.fmt) && /^(docx|pdf)$/.test(fmt))) ? src.data.spec : null, lastErr = null, writer = null;
 	if (spec) msg.used = [{ name: "Celestin", desc: info.label + ": made from the " + FILE_INFO[src.data.fmt].label + " file, unchanged" }];
 	// (the pick and two backups, as everywhere else: found Nov 7, five each time, and the "find another way" retry runs
 	// this up to three times, so an output that keeps failing could be paid for fifteen times)
-	for (const c of spec ? [] : bestFor(fmt === "xlsx" ? "xlsx" : fmt === "pptx" ? "pptx" : "docx").slice(0, 3)) {
+	const feature = fmt === "xlsx" ? "xlsx" : fmt === "pptx" ? "pptx" : "docx", whole = (o) => { const j = parseJSON(o); if (!(((fmt === "pptx" ? j.slides : fmt === "xlsx" ? j.sheets : j.blocks) || []).length)) throw new Error("The content came back empty"); return j; };
+	const raced = spec || prev ? null : await raceMake(feature, prompt, text, msg, whole);
+	if (raced) { spec = raced.spec; writer = msg.by = raced.by; msg.judged = raced.judged; }
+	for (const c of spec ? [] : bestFor(feature).slice(0, 3)) {
 		try {
 			msg.used = [{ name: shortName(c), desc: info.label + ": wrote the content" }];
 			const out = await stream(c.id, [{ role: "user", content: prompt }], (t) => { msg.status = (prev ? "Changing" : "Writing") + " your " + info.label + " file (" + Math.max(1, Math.round(t.length / 1000)) + " KB)"; updateLast(); }, busy.signal, { response_format: { type: "json_object" }, ...effortExtra(c.id) }, msg);
 			spec = parseJSON(out);
 			if (fmt === "pptx" ? !(spec.slides || []).length : fmt === "xlsx" ? !(spec.sheets || []).length : !(spec.blocks || []).length) throw new Error("The content came back empty");
 			lastErr = null;
-			writer = c.id;
+			writer = msg.by = c.id;
 			break;
 		} catch (e) {
 			if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
@@ -17582,12 +17939,12 @@ async function runFile(text, atts, pick) {
 	}
 	msg.status = "Building the " + info.label + " file";
 	updateLast();
-	await loadFileLib(fmt);
-	const blob = await (fmt === "pptx" ? makePptx(spec) : fmt === "xlsx" ? makeXlsx(spec) : fmt === "docx" ? makeDocx(spec) : makePdf(spec));
+	const blob = await fileBlob(fmt, spec);
 	const name = (spec.title || text).replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, " ").slice(0, 60) || "Celestin";
 	msg.data = { fmt, spec, name: name + "." + info.ext, size: blob.size, blob: await vault.put(blob) };
 	msg.text = "**" + plain(spec.title || name) + "**";
 }
+async function fileBlob(fmt, spec) { await loadFileLib(fmt); return fmt === "pptx" ? makePptx(spec) : fmt === "xlsx" ? makeXlsx(spec) : fmt === "docx" ? makeDocx(spec) : makePdf(spec); }
 const hex6 = (c, d) => { const h = String(c || "").replace(/^#/, ""); return /^[0-9a-f]{6}$/i.test(h) ? h.toUpperCase() : d; };
 const lum = (h) => { const n = parseInt(h, 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
 const plain = (s) => String(s ?? "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*(.+?)\*/g, "$1");
@@ -23346,10 +23703,13 @@ const hoRank = () => arenaRank("vision", { "vision:overall": .35, "agent:overall
 // for everything. None a third of the price or less: the strongest does it all)
 function hoQuick(best) {
 	if (!best || speed() === "max" || settings.pin || ONCE_PIN) return null;
+	return quickMind(best, hoRank(), 150, 6000, true);
+}
+function quickMind(best, ranked, out, inTok, sees) {
 	// (one that can't be told to think little, or was measured slow, isn't quick, whatever it costs)
-	const slow = checkSlow(), cost = (x) => callCost(x, null, 150, 6000), l = hoRank().filter((x) => x.mid != null), b = l.filter((x) => x.m.id === best.id).sort((x, y) => cost(x) - cost(y)).find((x) => !x.effort || LEVELS.indexOf(x.effort) >= LEVELS.indexOf("low"));
+	const slow = checkSlow(), cost = (x) => callCost(x, null, out, inTok), l = ranked.filter((x) => x.mid != null), b = l.filter((x) => x.m.id === best.id).sort((x, y) => cost(x) - cost(y)).find((x) => !x.effort || LEVELS.indexOf(x.effort) >= LEVELS.indexOf("low"));
 	if (!b) return null;
-	const pool = l.filter((x) => (x.m.input || []).includes("image") && covered(x) && fastEnough(x.m.id) && !thinkSlow(x.m.id) && !slow[x.m.id] && (x.effort ? LEVELS.indexOf(x.effort) <= LEVELS.indexOf("low") : FAST.test(x.m.id)) && cost(x) <= cost(b) / 3);
+	const pool = l.filter((x) => (!sees || (x.m.input || []).includes("image")) && covered(x) && fastEnough(x.m.id) && !thinkSlow(x.m.id) && !slow[x.m.id] && (x.effort ? LEVELS.indexOf(x.effort) <= LEVELS.indexOf("low") : FAST.test(x.m.id)) && cost(x) <= cost(b) / 3);
 	const q = pool.length ? quarkFirst(pool, "low", undefined, cost)[0] : null;
 	if (!q) return null;
 	if (q.effort) EFFORT.set(q.m.id, q.effort);
@@ -24038,6 +24398,7 @@ async function loadPricing() {
 	if (pricing && pricing.speed && typeof pricing.speed === "object") SPEED = pricing.speed;
 	if (pricing && pricing.reach) {
 		store.set("reach", pricing.reach);
+		drawWait();
 		REACH = readReach(pricing.reach);
 	}
 	addFresh();
@@ -28233,8 +28594,21 @@ function landingStats() {
 		if ($("#stLeaders") && leaders.size) $("#stLeaders").textContent = leaders.size;
 	} catch {}
 }
+// (no AI model answers right now: said on the front page, with a way to hear when it opens)
+function drawWait() {
+	const f = $("#waitBox");
+	if (!f) return;
+	f.hidden = !(pricing && pricing.reach && pricing.reach.closed) || store.get("waiting", false) === "told";
+	f.onsubmit = async (e) => {
+		e.preventDefault();
+		const b = f.querySelector("button"); b.disabled = true;
+		try { await api("/api/waitlist", { method: "POST", body: JSON.stringify({ email: $("#waitMail").value }) }); f.innerHTML = "<b>You're on the list.</b><span>You'll get one email, the moment Celestin opens.</span>"; }
+		catch (err) { b.disabled = false; toast(err.message || String(err)); }
+	};
+}
 function renderLanding() {
 	landingStats();
+	drawWait();
 	const rows = Object.keys(TASK_INFO).map((t) => {
 		const m = landingBest(t);
 		return '<div class="tr"><span class="task"><i></i>' + TASK_INFO[t].label + '</span><span class="mdl">' + (m ? esc(shortName(m)) : esc(DEMO_FALLBACK[t] || "—")) + '<span class="why2">' + esc(TASK_INFO[t].why) + '</span></span><span class="lab">' + (m ? esc(provider(m.id)) : "") + "</span></div>";

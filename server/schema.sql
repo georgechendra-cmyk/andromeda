@@ -239,3 +239,6 @@ CREATE TABLE IF NOT EXISTS pcs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tok 
 CREATE INDEX IF NOT EXISTS pcs_user ON pcs (user_id);
 CREATE TABLE IF NOT EXISTS pc_calls (id TEXT PRIMARY KEY, pc_id TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, body TEXT, answer TEXT, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS pc_calls_pc ON pc_calls (pc_id, state, created_at);
+
+-- who asked to hear when Celestin opens (one email, then deleted)
+CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, created_at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0);
