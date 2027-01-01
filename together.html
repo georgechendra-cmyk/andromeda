@@ -6500,7 +6500,7 @@ const AGENT_TOOLS = [
 	["delete_file", "Delete a file.", { path: { type: "string" } }, ["path"]],
 	["docs", "Current official documentation for a library or framework (Context7). Use it before writing code against any API you aren't certain of.", { library: { type: "string", description: "e.g. react, next.js, fabric, three.js" }, topic: { type: "string", description: "What you need from it" } }, ["library"]],
 	["web_search", "Search the web for something current: a release, an error message, a changed API.", { query: { type: "string" } }, ["query"]],
-	["fetch_url", "Read a web page or raw file by URL.", { url: { type: "string" } }, ["url"]],
+	["fetch_url", "Read a web page or raw file by URL. Say what you want from it and you get the parts about that.", { url: { type: "string" }, want: { type: "string", description: "What you need from it" }, whole: { type: "boolean", description: "Only when you truly need all of it" } }, ["url", "want"]],
 	["find_videos", "Find videos on YouTube about anything (a creator, a game, a how-to, an ad style): their real videos, with channel, views and length.", { query: { type: "string" } }, ["query"]],
 	["watch_video", "Watch a YouTube video or short with the model best at watching and listening: it describes exactly what's seen and heard (people, what they say and how, style, editing, sound), or answers your question about it.", { url: { type: "string" }, question: { type: "string" } }, ["url"]],
 	["read_wikis", "Read what the wikis say about something (fandom wikis and Wikipedia), whole, as text: people, characters, creators, games, shows, lore, quotes.", { query: { type: "string" } }, ["query"]],
@@ -6560,7 +6560,7 @@ async function agentCall(model, messages, signal, acc, tools = AGENT_TOOLS) {
 		if (!r.ok || !/event-stream/i.test(r.headers.get("content-type") || "")) {
 			const j = await r.json().catch(() => ({}));
 			if (!r.ok || j.error) throw fail(j.error?.message || r.statusText, r.ok ? j.error?.code : r.status);
-			if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); cacheSeenPage(j.usage); }
+			if (j.usage) { const c = Number(j.usage.cost) || 0; acc.cost = (acc.cost || 0) + c; acc.unit = "credits"; addSpend(c); cacheSeenPage(j.usage, model); }
 			return agentSaid(j.choices?.[0]?.message || {});
 		}
 		const said = await agentStream(r, acc, watch, lost);
@@ -6740,7 +6740,7 @@ async function runTool(name, a, run, msg) {
 		if (name === "fetch_url") {
 			const j = await toolCall("/api/tools/fetch", { url: a.url });
 			log("Opened " + j.url);
-			return (j.title ? j.title + "\n\n" : "") + j.text;
+			return (j.title ? j.title + "\n\n" : "") + (String(j.text || "").length > 5000 && a.want && !a.whole ? partsAbout(j.text, a.want, 4500) + "\n(The parts about that; ask again with another want, or whole, for the rest.)" : j.text);
 		}
 		{ const seen = await seeTool(name, a, log, msg); if (seen != null) return seen; }
 		if (name === "web_search") {
@@ -6860,7 +6860,7 @@ async function runAgent(text, atts) {
 	let page = await canPreview().catch(() => false);
 	const runsHere = () => [...run.before.keys(), ...projectPaths().slice(0, 4000)].some((p) => RUNS_HERE.test(p) && !NOT_RUN_DIRS.test(p) && projectHas(p));
 	const canTest = async () => !!(servers.length || page || (page = await canPreview().catch(() => false)) || runsHere());
-	const tools = [...AGENT_TOOLS, ...BUILT_IN.filter((t) => /^(run_python|run_javascript|ask_expert)$/.test(t.function.name)), ...POWER_TOOLS, TEAM_TOOL, ...(page || (P.kind === "browser" && !paths.some((p) => RUNS_HERE.test(p))) ? [DRIVE_TOOL] : []), TEST_TOOL, ...apps.tools];
+	const tools = [...AGENT_TOOLS, ...BUILT_IN.filter((t) => /^(run_python|run_javascript|ask_expert)$/.test(t.function.name)), ...POWER_TOOLS, TOGETHER_TOOL, KEPT_TOOL, TEAM_TOOL, ...(page || (P.kind === "browser" && !paths.some((p) => RUNS_HERE.test(p))) ? [DRIVE_TOOL] : []), TEST_TOOL, ...apps.tools];
 	{
 		const idx = arenaIndex(), skills = idx ? Object.keys(SKILLS).filter((k) => idx[k]) : [];
 		if (skills.length) messages[0].content += "\n\nThe measured skills that ask_expert and team weigh (key: what it measures):\n" + skills.map((k) => k + ": " + SKILLS[k]).join("\n");
@@ -7001,7 +7001,8 @@ async function runAgent(text, atts) {
 				let args = c.function?.arguments;
 				try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
 				let out;
-				try { out = await extra(c.function?.name || "", args, pics); }
+				const fn = c.function?.name || "", do1 = async (n, a) => { const o = await extra(n, a, pics); return o == null ? runTool(n, a, run, msg) : o; };
+				try { out = fn === "together" ? await runInOne(args, do1, log) : fn === "read_kept" ? readKept(args) : await extra(fn, args, pics); }
 				catch (e) { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; out = "It failed: " + (e.message || e); log(String(c.function?.name || "").replace(/_/g, " ") + " failed", e.message || e, true); }
 				if (out == null) out = await runTool(c.function?.name, args, run, msg);
 				return { c, args, out };
@@ -7014,14 +7015,15 @@ async function runAgent(text, atts) {
 				else done.push(await one(calls[i++]));
 			}
 			for (const { c, args, out } of done) {
-				messages.push({ role: "tool", tool_call_id: c.id, content: String(out).slice(0, 40000) });
+				messages.push({ role: "tool", tool_call_id: c.id, content: keepBig(out, /^(read_file|read_function|outline|check|team|review)$/.test(c.function?.name || "")) });
+				if (/^(edit_file|write_file|append_file|delete_file)\b|tools\.(edit_file|write_file|append_file|delete_file)\(/.test(c.function?.name === "together" ? String(args.code || "") : "")) { run.serial = (run.serial || 0) + 1; run.reviewed = false; if (!run.keepTested) run.tested = false; }
 				if (c.function?.name === "finish") summary = String(args.summary || "Done.");
 				if (/^(edit_file|write_file|append_file|delete_file|team|computer__edit_file|computer__write_file)$/.test(c.function?.name || "")) { run.serial = (run.serial || 0) + 1; run.reviewed = false; if (!run.keepTested) run.tested = false; }
 				if (c.function?.name === "review") run.reviewed = true;
 			}
 			// (a step that changed files: Celestin checks them and runs the project's tests itself, and puts what it found in that
 			// step's last result, so the engineer never spends a paid step, which re-reads the whole job, only to check)
-			if (run.before.size && calls.some((c) => /^(edit_file|write_file|append_file|delete_file|team)$/.test(c.function?.name || "")) && !calls.some((c) => /^(check|finish)$/.test(c.function?.name || ""))) {
+			if (run.before.size && calls.some((c) => /^(edit_file|write_file|append_file|delete_file|team)$/.test(c.function?.name || "") || (c.function?.name === "together" && /tools\.(edit_file|write_file|append_file|delete_file)\(/.test(String(c.function.arguments || "")))) && !calls.some((c) => /^(check|finish)$/.test(c.function?.name || ""))) {
 				run.lastTests = {};
 				const r = await checkProject(null, run).catch(() => null), last = messages[messages.length - 1];
 				if (r && last && last.role === "tool") {
@@ -7114,7 +7116,7 @@ async function runAgent(text, atts) {
 			if (summary != null && (await longGoOn(long, messages, summary, changes, shots, model, msg, log))) summary = null;
 			// a long session: older tool results cleared to their start, then older file contents dropped (they can be read
 			// again), the reasoning stays
-			lightenOld(messages);
+			lightenOld(messages, KEEP_TOOLS, model.id);
 			let size = messages.reduce((t, m) => t + JSON.stringify(m.content || "").length, 0);
 			for (let k = 1, over = size > 360000; over && k < messages.length - 8 && size > 260000; k++) {
 				const m = messages[k];
@@ -8694,7 +8696,7 @@ const BUILT_IN = [
 	["run_python", "Run Python code right here in the browser (numpy, pandas, scipy, sympy, matplotlib, scikit-learn and more load on import) to calculate, analyse data or test an idea. In a project, its current folder is the project (its own files, as they are now: import its modules, run its tests with pytest via import pytest; pytest.main([...])), and the user's attached files are in /data; otherwise the attached files are in the current folder. print() what you want to see; matplotlib charts are shown to the user (and to you) automatically.", { code: { type: "string" } }, ["code"]],
 	["run_javascript", "Run JavaScript right here (in a worker, no page). console.log() what you want to see; return a value to see it too. In a project, import its own files by relative path (import { f } from './src/x.js'; TypeScript and JSX work too) and npm packages by name (loaded from esm.sh); with imports it runs as a module, so console.log results instead of returning them. Its tests run here too: import the test files (import './src/x.test.ts'; vitest, jest, node:test and node:assert work) and each test's result and a summary are printed.", { code: { type: "string" } }, ["code"]],
 	["web_search", "Search the web for current information. Returns titles, links and the relevant text.", { query: { type: "string" } }, ["query"]],
-	["fetch_url", "Read a web page (or a raw file) as text.", { url: { type: "string" } }, ["url"]],
+	["fetch_url", "Read a web page (or a raw file) as text. Say what you want from it and you get the parts about that, not the whole page.", { url: { type: "string" }, want: { type: "string", description: "What you need from it, in the page's own language when you can" }, whole: { type: "boolean", description: "Only when you truly need all of it" } }, ["url", "want"]],
 	["find_videos", "Find videos on YouTube about anything (a creator, a game, a how-to, an ad style): their real videos, with channel, views and length.", { query: { type: "string" } }, ["query"]],
 	["watch_video", "Watch a YouTube video or short with the model best at watching and listening: it describes exactly what's seen and heard (people, what they say and how, style, editing, sound), or answers your question about it.", { url: { type: "string" }, question: { type: "string" } }, ["url"]],
 	["read_wikis", "Read what the wikis say about something (fandom wikis and Wikipedia), whole, as text: people, characters, creators, games, shows, lore, quotes.", { query: { type: "string" } }, ["query"]],
@@ -9517,7 +9519,7 @@ async function testWork(what, notModel, ctx) {
 	const page = await canPreview().catch(() => false);
 	// (its hands on the computer: running, typing into what runs, reading, looking; never writing or editing a file)
 	const comp = appTools(servers, false, /^(run_command|start_command|read_job|send_input|stop_job|read_file|list_files|search_files|screenshot)$/);
-	const tools = [...AGENT_TOOLS.filter((t) => TEST_READS.test(t.function.name)), ...BUILT_IN.filter((t) => /^run_(python|javascript)$/.test(t.function.name)), ...(page ? [DRIVE_TOOL] : []), ...comp.tools];
+	const tools = [...AGENT_TOOLS.filter((t) => TEST_READS.test(t.function.name)), ...BUILT_IN.filter((t) => /^run_(python|javascript)$/.test(t.function.name)), ...(page ? [DRIVE_TOOL] : []), TOGETHER_TOOL, KEPT_TOOL, ...comp.tools];
 	const tlog = (l, d, bad) => log("Tester · " + l, d, bad);
 	const keep = { before: new Map() }, jobs = new Set();
 	let k = 0, model = cands[0].m;
@@ -9545,7 +9547,8 @@ async function testWork(what, notModel, ctx) {
 				let args = c.function?.arguments;
 				try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
 				let out;
-				try {
+				const do1 = async (n, args) => {
+					let out;
 					const hit = comp.map.get(n);
 					if (/^run_(python|javascript)$/.test(n)) out = await basicTool(n, args, msg, tlog, pics);
 					else if (n === "drive_page" && page) out = await drivePage(args, msg, tlog, pics);
@@ -9557,6 +9560,10 @@ async function testWork(what, notModel, ctx) {
 					}
 					else if (TEST_READS.test(n)) out = await runTool(n, args, n === "check" ? run : keep, msg);
 					else out = "There's no tool called " + n + ".";
+					return out;
+				};
+				try {
+					out = n === "together" ? await runInOne(args, do1, tlog) : n === "read_kept" ? readKept(args) : await do1(n, args);
 				} catch (e) {
 					if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 					out = "It failed: " + (e.message || e);
@@ -9579,18 +9586,21 @@ async function runHelpers(tasks, model, tools, exec, msg, log) {
 	if (!list.length) return "Give each helper a task.";
 	log("Sent " + list.length + " helper" + (list.length > 1 ? "s" : "") + " to look into it", list.map((t) => t.slice(0, 50)).join(" · "));
 	const found = await Promise.all(list.map(async (task, k) => {
-		const messages = [{ role: "system", content: "You're a helper on Celestin's team. Look into exactly what you're asked with your tools (you can read and look things up; you never change anything), then reply with what you found: precise and complete (paths, line numbers, names, versions, exact facts and sources), and nothing else." }, { role: "user", content: task }];
+		const messages = [{ role: "system", content: "You're a helper on Celestin's team. Look into exactly what you're asked with your tools (you can read and look things up; you never change anything), then reply with what you found: precise and complete (paths, line numbers, names, versions, exact facts and sources), and nothing else: in the fewest words that carry all of it, since it's read again with every later step of the job. Do several steps in one go with together whenever you can see more than one ahead." }, { role: "user", content: task }];
 		try {
+			const kit = [...tools, TOGETHER_TOOL, KEPT_TOOL];
 			for (let step = 0; step < 24; step++) {
-				const reply = await agentCall(model.id, heardInto(messages, msg), busy.signal, msg, tools);
+				lightenOld(messages, 3, model.id);
+				const reply = await agentCall(model.id, heardInto(messages, msg), busy.signal, msg, kit);
 				const calls = (reply.tool_calls || []).map((c, n) => ({ ...c, id: c.id || "h" + k + "_" + step + "_" + n }));
 				messages.push({ role: "assistant", content: reply.content || "", ...(calls.length ? { tool_calls: calls } : {}) });
 				if (!calls.length) return "Helper " + (k + 1) + " (" + task.slice(0, 80) + "):\n" + (reply.content || "(nothing found)");
 				for (const c of calls) {
 					let args = c.function?.arguments;
 					try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
-					const out = await exec(c.function?.name || "", args).catch((e) => { if (e.name === "AbortError") throw e; return "It failed: " + (e.message || e); });
-					messages.push({ role: "tool", tool_call_id: c.id, content: String(out).slice(0, 20000) });
+					const fn = c.function?.name || "";
+					const out = await (fn === "together" ? runInOne(args, exec, log) : fn === "read_kept" ? Promise.resolve(readKept(args)) : exec(fn, args)).catch((e) => { if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e; return "It failed: " + (e.message || e); });
+					messages.push({ role: "tool", tool_call_id: c.id, content: keepBig(out) });
 				}
 			}
 			return "Helper " + (k + 1) + " (" + task.slice(0, 80) + ") ran out of steps before finishing.";
@@ -9649,11 +9659,12 @@ async function crewWorker(p, ctx) {
 	const wlog = (l, d, bad) => log(tag + " · " + l, d, bad);
 	// (what the shared tools log, marked as this engineer's)
 	const marked = async (fn) => { const n0 = msg.data.log.length; try { return await fn(); } finally { for (let i = n0; i < msg.data.log.length; i++) if (!/^Engineer \d+ · /.test(msg.data.log[i].label)) msg.data.log[i].label = tag + " · " + msg.data.log[i].label; } };
-	const tools = [...AGENT_TOOLS.filter((t) => !/^(find_videos|watch_video|read_wikis)$/.test(t.function.name)), ...BUILT_IN.filter((t) => /^run_(python|javascript)$/.test(t.function.name))];
+	const tools = [...AGENT_TOOLS.filter((t) => !/^(find_videos|watch_video|read_wikis)$/.test(t.function.name)), ...BUILT_IN.filter((t) => /^run_(python|javascript)$/.test(t.function.name)), TOGETHER_TOOL, KEPT_TOOL];
 	let ci = 0, model = cands[0], report = null, fixes = 0, checkOk = false, checkText = "", cutTold = false;
 	const messages = [{ role: "system", content: CREW_RULES + about + "\n\nThe lead's contract, shared by every engineer on this job:\n" + (shared || "(none given: follow the task exactly)") }, { role: "user", content: "Your part:\n" + p.task + "\n\nYour files (only you write these): " + mine.join(", ") }];
 	wlog("Started", shortName(model) + " on " + mine.join(", "));
 	for (let step = 0; step < 60 && report == null; step++) {
+		lightenOld(messages, KEEP_TOOLS, model.id);
 		let reply;
 		try { reply = await agentCall(model.id, messages, busy.signal, msg, tools); }
 		catch (e) {
@@ -9671,17 +9682,22 @@ async function crewWorker(p, ctx) {
 			let args = c.function?.arguments;
 			try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
 			let out;
-			try {
-				if (n === "finish") { report = String(args.summary || "Done."); out = "ok"; }
-				else if (/^(edit_file|write_file|append_file|delete_file)$/.test(n) && !own.has(normPath(args.path))) out = normPath(args.path) + " isn't yours: you write only " + mine.join(", ") + ". Another engineer or the lead writes it; say in your report exactly what it needs.";
+			const do1 = async (n, args) => {
+				let out;
+				if (/^(edit_file|write_file|append_file|delete_file)$/.test(n) && !own.has(normPath(args.path))) out = normPath(args.path) + " isn't yours: you write only " + mine.join(", ") + ". Another engineer or the lead writes it; say in your report exactly what it needs.";
 				else if (/^run_/.test(n)) out = await basicTool(n, args, msg, wlog);
 				else if (n === "check") out = await marked(() => runTool("check", { paths: Array.isArray(args.paths) && args.paths.length ? args.paths : mine.filter(projectHas) }, run, msg));
 				else out = await marked(() => runTool(n, args, run, msg));
+				return out;
+			};
+			try {
+				if (n === "finish") { report = String(args.summary || "Done."); out = "ok"; }
+				else out = n === "together" ? await runInOne(args, do1, wlog) : n === "read_kept" ? readKept(args) : await do1(n, args);
 			} catch (e) {
 				if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 				out = "It failed: " + (e.message || e);
 			}
-			messages.push({ role: "tool", tool_call_id: c.id, content: String(out ?? "").slice(0, 40000) });
+			messages.push({ role: "tool", tool_call_id: c.id, content: keepBig(out, /^(read_file|read_function|outline|check)$/.test(n)) });
 		}
 		if (reply.cutCall) messages.push({ role: "user", content: "(Celestin: your reply reached its length limit part way through a tool call, so that call wasn't run. Write a big file in parts.)" });
 		// (handing back: only when Celestin's own check on its files is clean, twice sent back at most)
@@ -9726,6 +9742,7 @@ async function basicTool(name, args, msg, log, pics) {
 		const j = await toolCall("/api/tools/fetch", { url: args.url }, 25000);
 		// a page is read again with every later step of the job: the first 20,000 characters (most pages' substance)
 		const page = String(j.text || "");
+		if (page.length > 5000 && args.want && !args.whole) return (j.title ? j.title + "\n\n" : "") + partsAbout(page, args.want, 4500) + "\n(The parts about that, of " + page.length + " characters. Ask again with another want, or whole, for the rest.)";
 		return page ? (j.title ? j.title + "\n\n" : "") + page.slice(0, 20000) + (page.length > 20000 ? "\n\n(The page goes on for " + (page.length - 20000) + " more characters, left out to keep the job's reading short. If what you need is further down, search for it or fetch a more specific page.)" : "") : j.error?.message || "Couldn't read it.";
 	}
 	if (name === "lookup_docs" || name === "docs") {
@@ -9734,6 +9751,71 @@ async function basicTool(name, args, msg, log, pics) {
 		return j.text || j.error?.message || "No docs found.";
 	}
 	return null;
+}
+// ---- a job carries only what it needs (Jan 1 2027: a run of the owner's re-read 1.94 million tokens to write 39 thousand, $2, and
+// ran out before delivering: every page anyone had opened went along with every later step)
+// the parts of a long text about something, in order: its rarer words count most, a word's other forms count too
+function partsAbout(text, about, max = 4000) {
+	const t = String(text || "");
+	if (t.length <= max) return t;
+	const stem = (w) => (w.length > 5 ? w.slice(0, Math.max(5, w.length - 3)) : w), words = [...new Set((String(about || "").toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []).map(stem))].slice(0, 60);
+	const blocks = [];
+	for (const p of t.split(/\n+/)) for (const q of p.length > 700 ? p.match(/[\s\S]{1,600}(?:[.!?。！？]\s|\s|$)|[\s\S]{1,600}/g) || [] : [p]) { const l = blocks[blocks.length - 1]; if (l && l.length + q.length < 320) blocks[blocks.length - 1] = l + "\n" + q; else blocks.push(q); }
+	const low = blocks.map((b) => b.toLowerCase()), idf = new Map(words.map((w) => { const n = low.filter((b) => b.includes(w)).length; return [w, n ? Math.log(1 + blocks.length / n) : 0]; }));
+	const score = low.map((b) => words.reduce((n, w) => n + (b.includes(w) ? idf.get(w) : 0), 0));
+	if (!score.some((x) => x > 0)) return t.slice(0, max) + "\n…(none of it mentions what you asked about, so this is its start)";
+	// (the block before a good one often says what it's about, and the one after finishes it)
+	const near = score.map((x, i) => x + .25 * ((score[i - 1] || 0) + (score[i + 1] || 0))), take = new Set();
+	let size = 0;
+	for (const i of near.map((x, i) => i).sort((a, b) => near[b] - near[a])) { if (!(near[i] > 0)) break; if (size + blocks[i].length > max) continue; take.add(i); size += blocks[i].length; if (size > max * .9) break; }
+	let out = "", last = -1;
+	for (const i of [...take].sort((a, b) => a - b)) { out += (out ? (i === last + 1 ? "\n" : "\n…\n") : i ? "…\n" : "") + blocks[i]; last = i; }
+	return out + (last < blocks.length - 1 ? "\n…" : "");
+}
+// (a big result: its start and end go to the model, all of it stays here, and it asks for the part it needs)
+const KEPT = new Map(), KEPT_AT = 7000;
+function keepBig(out, whole) {
+	const t = String(out == null ? "" : out);
+	if (t.length <= (whole ? 50000 : KEPT_AT)) return t;
+	const id = "r" + (KEPT.size + 1);
+	KEPT.set(id, t);
+	const a = whole ? 40000 : 4200, b = whole ? 6000 : 1200;
+	return t.slice(0, a) + "\n…\n" + t.slice(-b) + "\n(" + t.length + " characters in all, kept as " + id + ": read_kept gives you any part of it, by what you're looking for.)";
+}
+function readKept(args) {
+	const t = KEPT.get(String(args.id || ""));
+	if (!t) return "Nothing is kept as " + args.id + ".";
+	return Number(args.from) >= 0 && !args.about ? t.slice(Number(args.from), Number(args.from) + 12000) : partsAbout(t, args.about, 8000);
+}
+// ---- many steps in one go (what makes the best coding agents several times faster and cheaper: 99 stops became 16). The
+// model writes one short program that calls its own tools, side by side where it can, and only what the program hands back
+// goes on with the job, not everything it went through. Every tool is the same one, with the same questions to the user
+const TOGETHER_TOOL = { type: "function", function: { name: "together", description: "Do many steps in ONE go: write a short JavaScript program (an async function's body) that calls your other tools as await tools.NAME({...}) and returns only what you need to go on. Each time you stop for a tool, the whole job is read again and paid for again, so use this whenever you can see more than one step ahead: several searches and pages at once (Promise.all), loops over files or results, run-then-check, try-then-fall-back. Every tool returns text. about(text, \"what you need\", 1500) gives the parts of a long text about something. Example: const r = await Promise.all([\"a\", \"b\"].map((q) => tools.web_search({ query: q }))); const urls = r.join(\"\\n\").match(/https?:[^)\\s]+/g).slice(0, 4); const pages = await Promise.all(urls.map((url) => tools.fetch_url({ url, want: \"price and limits\" }))); return pages.join(\"\\n---\\n\");", parameters: { type: "object", properties: { code: { type: "string" }, why: { type: "string", description: "What this does, in a few plain words (shown to the user)" } }, required: ["code"] } } };
+const KEPT_TOOL = { type: "function", function: { name: "read_kept", description: "Read more of a big result that was kept on the side (it told you its id): the parts about what you need, or from a character position.", parameters: { type: "object", properties: { id: { type: "string" }, about: { type: "string", description: "What you're looking for in it" }, from: { type: "integer" } }, required: ["id"] } } };
+const TOGETHER_SRC = "const W = new Map(); let n = 0; const out = []; const say = (...a) => { out.push(a.map((x) => { try { return typeof x === 'string' ? x : JSON.stringify(x); } catch { return String(x); } }).join(' ')); }; console.log = say; const ask = (m) => new Promise((ok, no) => { const id = ++n; W.set(id, [ok, no]); self.postMessage({ ...m, id }); }); const tools = new Proxy({}, { get: (_, k) => (a) => ask({ tool: String(k), args: a || {} }) }); const about = (text, what, max) => ask({ about: String(what || ''), text: String(text || ''), max }); self.onmessage = async (e) => { const d = e.data; if (d.id) { const w = W.get(d.id); W.delete(d.id); if (w) d.err ? w[1](new Error(d.err)) : w[0](d.out); return; } try { const F = Object.getPrototypeOf(async function () {}).constructor; const r = await new F('tools', 'about', d.code)(tools, about); if (r !== undefined) say(r); self.postMessage({ done: out.join('\\n') }); } catch (x) { self.postMessage({ done: (out.length ? out.join('\\n') + '\\n' : '') + 'The program stopped: ' + (x && x.message || x) + '. What it did before that is done; carry on from there.' }); } };";
+function runInOne(args, one, log) {
+	const w = codeWorker(TOGETHER_SRC), signal = busy && busy.signal;
+	log("Doing several steps in one go", String(args.why || ""));
+	return new Promise((done, no) => {
+		let open = 0, over = false, idle = 0;
+		const end = (f, x) => { if (over) return; over = true; clearTimeout(idle); w.terminate(); if (signal) signal.removeEventListener("abort", stop); f(x); };
+		const stop = () => end(no, new DOMException("Stopped", "AbortError"));
+		// (its own code stuck in a loop, with no tool at work: stopped after a minute. A tool may take as long as it takes)
+		const tick = () => { clearTimeout(idle); if (!open) idle = setTimeout(() => end(done, "The program ran a minute without finishing or calling a tool, so it was stopped."), 60000); };
+		if (signal) { if (signal.aborted) return stop(); signal.addEventListener("abort", stop, { once: true }); }
+		w.onerror = (e) => end(done, "The program couldn't run: " + (e.message || "it has a mistake in it"));
+		w.onmessage = async (e) => {
+			const d = e.data || {};
+			if (d.done != null) return end(done, String(d.done).trim() || "(it ran, and returned nothing)");
+			if (d.about != null) { w.postMessage({ id: d.id, out: partsAbout(d.text, d.about, Number(d.max) || 1500) }); return; }
+			open++; clearTimeout(idle);
+			try { const out = /^(together|finish)$/.test(d.tool) ? "That one can't be called from inside a program." : await one(d.tool, d.args || {}); if (!over) w.postMessage({ id: d.id, out: String(out == null ? "" : out) }); }
+			catch (x) { if (x && (x.name === "AbortError" || x.status === 401 || x.status === 402)) return end(no, x); if (!over) w.postMessage({ id: d.id, err: String((x && x.message) || x) }); }
+			open--; tick();
+		};
+		tick();
+		w.postMessage({ code: String(args.code || "") });
+	});
 }
 // one of the user's connected apps (their computer, Blender, Figma...): anything that changes the computer is shown to
 // them exactly and asked first
@@ -9943,12 +10025,14 @@ const KEEP_TOOLS = 6, OLD_TOOL_CHARS = 700, LIGHT_NOTE = "was cleared to keep th
 // (whether the cache is reading at all, from what the calls said: a gateway that never reads it (Flaz, Dec 6) makes the
 // batching below pointless, so then old results are cleared as soon as they're old)
 const CACHE_SEEN = { r: 0, n: 0 };
-function cacheSeenPage(u) {
+function cacheSeenPage(u, model) {
+	if (model) { const c = CACHE_BY.get(model) || { r: 0, n: 0 }, k = (u && ((u.prompt_tokens_details || {}).cached_tokens || u.cache_read_input_tokens)) || 0; if (((u && u.prompt_tokens) || 0) > 3000) { c.n++; c.r += k; CACHE_BY.set(model, c); } }
 	if (!u || !(Number(u.prompt_tokens) >= 3000)) return;
 	if (Number((u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || u.cache_read_input_tokens || 0) > 0) CACHE_SEEN.r++;
 	else CACHE_SEEN.n++;
 }
-const cacheReads = () => CACHE_SEEN.r > 0 || CACHE_SEEN.n < 3;
+const CACHE_BY = new Map();
+const cacheReads = (model) => { const c = model && CACHE_BY.get(model); return c && c.n >= 2 ? c.r > 0 : CACHE_SEEN.r > 0 || CACHE_SEEN.n < 3; };
 // (what it wrote itself, long ago: the contents of a file it wrote or the text of an edit are in the file now, so after
 // the newest two they keep their start and a note, the way old results do)
 const ARG_KEEP = 2;
@@ -9967,9 +10051,9 @@ function lightenArgs(messages) {
 // (in a batch: only once four more whole results than "keep" have piled up, so the start of the job stays the same, and
 // cached, between batches; Nov 28)
 const LIGHT_SLACK = 4;
-function lightenOld(messages, keep = KEEP_TOOLS) {
+function lightenOld(messages, keep = KEEP_TOOLS, model = "") {
 	lightenArgs(messages);
-	const cached = cacheReads();
+	const cached = cacheReads(model);
 	if (!cached) keep = Math.min(keep, 4);
 	let whole = 0;
 	for (const m of messages) if (m.role === "tool" && typeof m.content === "string" && m.content.length > OLD_TOOL_CHARS * 2 && !m.content.includes(LIGHT_NOTE)) whole++;
@@ -10116,9 +10200,10 @@ async function compact(messages, keep = 14) {
 // (with every plugin connected, every app's tools went with every step: many thousands of tokens a step, and past the 128
 // tools some models take. The apps the request names or matches best come first, up to APP_TOOL_CAP tools; the agent can add
 // any other connected app with "use_app" the moment it needs it)
-const APP_TOOL_CAP = 60;
+const APP_TOOL_CAP = 60, APP_TOKENS = 6500;
 function appsFor(all, text) {
-	if (all.reduce((n, x) => n + x.tools.length, 0) <= APP_TOOL_CAP) return all;
+	const heavy = (x) => JSON.stringify(x.tools).length / 3.8;
+	if (all.reduce((n, x) => n + heavy(x), 0) <= APP_TOKENS) return all;
 	const said = String(text || "").toLowerCase(), words = new Set(said.match(/[a-z0-9]{3,}/g) || []);
 	const score = (x) => {
 		const name = String(x.name || "").toLowerCase();
@@ -10127,8 +10212,8 @@ function appsFor(all, text) {
 		return k;
 	};
 	const out = [];
-	let n = 0;
-	for (const x of [...all].sort((a, b) => score(b) - score(a))) { if (n && n + x.tools.length > APP_TOOL_CAP) continue; out.push(x); n += x.tools.length; }
+	let n = 0, w = 0;
+	for (const x of [...all].sort((a, b) => score(b) - score(a))) { if (n && (n + x.tools.length > APP_TOOL_CAP || w + heavy(x) > APP_TOKENS)) continue; out.push(x); n += x.tools.length; w += heavy(x); }
 	return out;
 }
 async function runAct(text, atts, resume) {
@@ -10136,8 +10221,12 @@ async function runAct(text, atts, resume) {
 	const servers = appsFor(allApps, text), leftApps = allApps.filter((x) => !servers.includes(x));
 	const toolOn = (n) => (/^run_/.test(n) ? capOn("code") : /^(web_search|fetch_url)$/.test(n) ? capOn("web") : /^remember/.test(n) ? settings.memory !== false : n === "post" ? !!(account && creditsMode()) : true);
 	const apps = appTools(servers), map = apps.map;
-	const tools = [...BUILT_IN.filter((t) => toolOn(t.function.name)), ...POWER_TOOLS, ...apps.tools];
-	if (leftApps.length) tools.push({ type: "function", function: { name: "use_app", description: "The user's other connected apps, not loaded yet so each step stays light: " + leftApps.map((x) => x.name).join(", ") + ". Call with one of these names to add that app's tools, then use them.", parameters: { type: "object", properties: { app: { type: "string" } }, required: ["app"] } } });
+	// (the tools for editing films, music and bills go along only when there's something of the kind in the chat, or once asked for)
+	const KITS = { "film and music tools": /^(edit_media|compose_music|make_edit|caption_video|find_beats)$/, "bills": /^(pay_card)$/ }, hasMedia = [...chatMedia().values()].some((x) => /video|audio|image/.test(x.kind)) || (atts || []).some((x) => /video|audio|image/.test(x.kind)), later = [];
+	const all = [...BUILT_IN.filter((t) => toolOn(t.function.name)), ...POWER_TOOLS];
+	for (const [name, re] of Object.entries(KITS)) { const k = all.filter((t) => re.test(t.function.name)); if (k.length && !(hasMedia && name !== "bills") && !(PROFILE && PROFILE.kits && PROFILE.kits.includes(name))) { later.push({ name, tools: k }); for (const t of k) all.splice(all.indexOf(t), 1); } }
+	const tools = [...all, TOGETHER_TOOL, KEPT_TOOL, ...apps.tools];
+	if (leftApps.length || later.length) tools.push({ type: "function", function: { name: "use_app", description: "More of what you have, not loaded yet so each step stays light: " + [...later.map((x) => x.name + " (" + x.tools.map((t) => t.function.name.replace(/_/g, " ")).join(", ") + ")"), ...leftApps.map((x) => "the app " + x.name)].join("; ") + ". Call with one of these names to add its tools, then use them.", parameters: { type: "object", properties: { app: { type: "string" } }, required: ["app"] } } });
 	const names = servers.map((s) => s.name).join(", ");
 	const msg = resume ? resume.msg : { role: "assistant", kind: "agent", text: "", streaming: true, status: "Getting to work", data: { id: uid(), project: names || "Celestin", pkind: "act", log: [], diffs: [], shots: [], running: true }, used: [] };
 	if (!resume) current.msgs.push(msg);
@@ -10161,7 +10250,7 @@ async function runAct(text, atts, resume) {
 			+ "\n\nBe the team, not one model: split big work into narrow pieces and give each to ask_expert with the exact skills it needs (its language, field and that field's facts, web page or app, maths, writing for whom...), so each goes to the model that measurably does exactly that best. Check what comes back, and send a piece back with the exact problem if it isn't right. Never have several models do the same piece to pick or merge the best: that pays several times for one result. One expert does each piece; a different specialist checks it where checking catches real mistakes."
 				+ "\n\nYour tools beyond that: plan keeps a to-do list the user sees (use it for anything with three or more steps); helpers look into several things at once, each in its own fresh context; and review has a different top model check what you made before you hand it over (always for code, numbers and facts that matter), and you fix what it finds that's real."
 				+ (MATH_NOTE ? "\n\n" + MATH_NOTE : "")
-			+ "\n\nSpend like it's your own money; every step costs the user. ask_expert already takes the cheapest model the ratings can't tell apart from the best: a model 20 times cheaper and only a hair behind does the piece. On top of that: mark easy pieces easy (they think lightly); give an expert everything it needs in one go rather than in rounds; reuse what you already have instead of asking again; for media, pictures with a moving camera or animation drawn in code cost a fraction of filmed video (the makers choose this themselves, so describe what you want, not how); and stop when the job is done well, with no extra rounds of polish nobody asked for."
+			+ "\n\nSpend like it's your own money: every time you stop for a tool, the whole job is read again and paid for again. So do several steps in one go with together whenever you can see more than one ahead, ask pages and big results only for the part you need, and deliver something that works early, then make it better. ask_expert already takes the cheapest model the ratings can't tell apart from the best: a model 20 times cheaper and only a hair behind does the piece. On top of that: mark easy pieces easy (they think lightly); give an expert everything it needs in one go rather than in rounds; reuse what you already have instead of asking again; for media, pictures with a moving camera or animation drawn in code cost a fraction of filmed video (the makers choose this themselves, so describe what you want, not how); and stop when the job is done well, with no extra rounds of polish nobody asked for."
 			+ (skills.length ? "\n\nThe measured skills ask_expert can weigh (key: what it measures):\n" + skills.map((k) => k + ": " + SKILLS[k]).join("\n") : "")
 			+ (PLAN_NOTE ? "\n\nA first read of what they want (only for your bearings: how to do it is yours to decide): " + PLAN_NOTE : "") + (memoryLine() ? "\n\n" + memoryLine() : "") + (langLine() ? "\n\n" + langLine() : "");
 		const hist = chatHistory(), last = hist[hist.length - 1];
@@ -10207,10 +10296,7 @@ async function runAct(text, atts, resume) {
 				break;
 			}
 			const pics = [];
-			for (const c of calls) {
-				let args = c.function?.arguments;
-				try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; }
-				const fn = c.function?.name || "";
+			const doTool = async (fn, args) => {
 				let out;
 				try {
 					const basic = await basicTool(fn, args, msg, log, pics);
@@ -10276,7 +10362,9 @@ async function runAct(text, atts, resume) {
 						}
 					}
 					else if (fn === "use_app") {
-						const want = String(args.app || "").toLowerCase().trim(), x = leftApps.find((a) => String(a.name).toLowerCase() === want) || leftApps.find((a) => String(a.name).toLowerCase().includes(want) && want);
+						const want = String(args.app || "").toLowerCase().trim(), kit = want && later.find((a) => a.name === want || a.name.includes(want) || want.includes(a.name) || a.tools.some((t) => t.function.name === want.replace(/ /g, "_")));
+						if (kit) { later.splice(later.indexOf(kit), 1); tools.push(...kit.tools); return "Added: " + kit.tools.map((t) => t.function.name).join(", ") + "."; }
+						const x = leftApps.find((a) => String(a.name).toLowerCase() === want) || leftApps.find((a) => String(a.name).toLowerCase().includes(want) && want);
 						if (!x) out = "No connected app called " + (args.app || "that") + (leftApps.length ? ". Not loaded yet: " + leftApps.map((a) => a.name).join(", ") + "." : ": all of them are loaded.");
 						else { const more = appTools([x]); for (const [k, v] of more.map) map.set(k, v); tools.push(...more.tools); leftApps.splice(leftApps.indexOf(x), 1); log("Opened " + x.name); out = "Added " + x.name + "'s tools: " + more.tools.map((t) => t.function.name).join(", ") + "."; }
 					}
@@ -10287,18 +10375,28 @@ async function runAct(text, atts, resume) {
 						if (hit && hit.s.name !== "computer") out = await waitForJob(hit, args, out, msg, before);
 					}
 				} catch (e) {
-					if (e.name === "AbortError") throw e;
+					if (e.name === "AbortError" || e.status === 401 || e.status === 402) throw e;
 					out = "It failed: " + (e.message || e);
 					log(fn.replace(/_/g, " ") + " failed", e.message || e, true);
 				}
-				messages.push({ role: "tool", tool_call_id: c.id, content: String(out).slice(0, 50000) });
+				return out;
+			};
+			// (what only looks things up runs side by side; anything that changes or runs something, one by one, in order)
+			const LOOKS = /^(web_search|fetch_url|lookup_docs|ask_expert|computer__(read_file|list_files|search_files))$/, asked = calls.map((c) => { let args = c.function?.arguments; try { args = typeof args === "string" ? JSON.parse(args || "{}") : args || {}; } catch { args = {}; } return { c, fn: c.function?.name || "", args }; });
+			const run1 = (x) => (x.fn === "together" ? runInOne(x.args, doTool, log) : x.fn === "read_kept" ? Promise.resolve(readKept(x.args)) : doTool(x.fn, x.args));
+			for (let i = 0; i < asked.length; ) {
+				let k = i + 1;
+				if (LOOKS.test(asked[i].fn)) while (k < asked.length && LOOKS.test(asked[k].fn)) k++;
+				const outs = await Promise.all(asked.slice(i, k).map(run1));
+				outs.forEach((out, n) => messages.push({ role: "tool", tool_call_id: asked[i + n].c.id, content: keepBig(out, /(^|__)read_(saved_)?file$/.test(asked[i + n].fn)) }));
+				i = k;
 			}
 			if (pics.length) shots = pics.slice(-3);
 			// what the tools showed, for a model that can see, so it checks its own work by looking
 			if (pics.length && (model.input || []).includes("image")) messages.push({ role: "user", content: [{ type: "text", text: "What the tools showed:" }, ...pics.slice(-3).map((url) => ({ type: "image_url", image_url: { url } }))] });
 			// light to keep going: older tool results cleared to their start; then, for room, pictures go first, then the
 			// oldest steps are summed up
-			lightenOld(messages);
+			lightenOld(messages, KEEP_TOOLS, model.id);
 			let size = messages.reduce((t, m) => t + JSON.stringify(m.content || "").length, 0);
 			for (let k = 1, over = size > 300000; over && k < messages.length - 6 && size > 210000; k++) {
 				const m = messages[k];
