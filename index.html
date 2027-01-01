@@ -2483,7 +2483,7 @@ html[data-app="together"] .auth-main { align-self: center; }
 	<div class="v-ask" id="vAsk" hidden><span id="vAskT"></span><button class="btn dark" id="vYes">Yes</button><button class="btn" id="vNo">No</button></div>
 	<div class="help" id="vNote" hidden></div>
 	<form class="v-type" id="vType" hidden><input class="inp" id="vText" maxlength="4000" autocomplete="off" enterkeyhint="send" aria-label="What you want to say" placeholder="Type, or use your keyboard's mic"><button class="btn dark">Send</button></form>
-	<div class="v-btns"><button class="btn dark" id="vEye" hidden>Share my screen</button><button class="btn" id="vFloat" hidden>Float over everything</button><button class="btn" id="vEars" hidden>Let it hear me (80 MB, once)</button><button class="btn" id="vChat">Show the chat</button><button class="btn dark" id="vEnd">End</button></div>
+	<div class="v-btns"><button class="btn dark" id="vEye" hidden>Share my screen</button><button class="btn dark" id="vHands" hidden>Give it hands on this phone</button><a class="btn" id="vApp" hidden></a><button class="btn" id="vFloat" hidden>Float over everything</button><button class="btn" id="vEars" hidden>Let it hear me (80 MB, once)</button><button class="btn" id="vChat">Show the chat</button><button class="btn dark" id="vEnd">End</button></div>
 </div>
 <section class="auth" id="auth" aria-labelledby="authTitle">
 	<header class="auth-top"><button class="logo" id="authBack" title="Back to the front page"><svg class="mark"><use href="#logo"/></svg>Celestin</button></header>
@@ -2606,6 +2606,8 @@ async function loadCatalog(force) {
 		const r = await fetch(API + "/models");
 		const j = await r.json();
 		const list = Array.isArray(j) ? j : j.data || [];
+		// (a refusal or an empty answer never takes away the list that works)
+		if (!list.length && cached?.models?.length) { catalog = cached.models; return catalog; }
 		catalog = list.map((m) => ({
 			id: m.id,
 			name: (m.name || m.display_name || m.id).replace(/^[^:]+:\s*/, ""),
@@ -7173,6 +7175,18 @@ async function runAgent(text, atts) {
 // Their tools are shown to the conductor, which decides by itself when a request needs them; then the model that
 // measurably works best with tools uses them, step by step, looking at what it did, until the job is done.
 const APP_GET = "https://github.com/georgechendra-cmyk/andromeda/releases/latest";
+// Hands Off as an app for the device they're on, offered only when it's really there to get. (An iPhone or iPad has none:
+// Apple lets no app use the others, so there it talks, sees and shows, and uses their computer)
+const APP_FOR = () => { const u = navigator.userAgent; if (window.CelestinDesk || window.CelestinPhone || /iPhone|iPad|CrOS/.test(u)) return null; return /Android/.test(u) ? ["Celestin-Android.apk", "Android"] : matchMedia("(pointer: coarse)").matches && /Mac/.test(u) ? null : /Windows/.test(u) ? ["Celestin-Windows.exe", "Windows"] : /Mac/.test(u) ? ["Celestin-Mac.dmg", "Mac"] : /Linux/.test(u) ? ["Celestin-Linux.AppImage", "Linux"] : null; };
+async function appHere() {
+	const a = APP_FOR(); if (!a) return null;
+	let k = store.get("appout", null);
+	if (!k || Date.now() - k.at > (k.files.length ? 24 : 1) * 3600e3) { try { const r = await fetch("https://api.github.com/repos/georgechendra-cmyk/andromeda/releases/latest"); k = { at: Date.now(), files: r.ok ? (await r.json()).assets.map((x) => x.name) : [] }; store.set("appout", k); } catch { k = k || { files: [] }; } }
+	return k.files.includes(a[0]) ? { url: APP_GET + "/download/" + a[0], name: a[1] } : null;
+}
+// (what each system says about an app from a small maker, told before they meet it)
+const APP_NOTE = { Windows: "Windows may say it doesn't know the maker yet: More info, then Run anyway.", Mac: "The first time: System Settings, Privacy & Security, Open Anyway. Then allow Accessibility and Screen Recording for Celestin.", Linux: "Make the file runnable, then open it. It uses xdotool for the mouse and keyboard.", Android: "Your phone asks to allow apps from your browser. Then turn on Celestin Hands Off under Accessibility." };
+const appOffer = (box) => appHere().then((a) => { if (!box || !box.isConnected) return; box.hidden = !a; if (a) box.innerHTML = '<a class="btn dark" href="' + a.url + '">Get Hands Off for ' + a.name + '</a><div class="help">' + esc(APP_NOTE[a.name]) + "</div>"; });
 const MCP_V = "2025-06-18", CONNECTOR = "http://127.0.0.1:8765";
 let APPS = { at: 0, servers: [], note: "" };
 const appsConf = () => store.get("apps", null) || { code: "", online: [] };
@@ -7674,7 +7688,7 @@ function openAppsModal() {
 	const far = (pcs.length ? '<div class="field"><label>Your computer, from here</label>' + pcs.map((x) => '<div class="ag-cur pc-row"><div><b data-pcname="' + x.id + '">Your computer</b><span data-pcon="' + x.id + '">Checking…</span></div><button class="btn" data-pcdel="' + x.id + '">Disconnect</button></div>').join("") + '<div class="help">Just ask, in writing or in talk mode: "open my settings", "what\'s on my screen?", "send me the essay on my desktop". Stop here stops it there too.</div></div>' : "") +
 		// (codes are keys: never in plain sight, where a stream or a shared screen would give them away)
 		'<div class="field"><label>' + (handheld() ? (pcs.length ? "Another computer" : "Use your computer from here") : "Apps on this computer") + '</label><div class="row" style="gap:8px"><input class="inp" id="apCode" type="password" autocomplete="off" placeholder="' + (handheld() ? "Paste the link from your computer" : "Pairing code (Open Celestin from its icon fills it in)") + '" value="' + esc(handheld() ? "" : conf.code || "") + '"><button class="btn dark" id="apPair">Connect</button></div>' +
-		(handheld() ? '<div class="help">On your computer, open Celestin → Connect apps, turn on <b>Use it from your phone</b>, and point this device\'s camera at the code it shows. Once is enough.</div></div>' : '<div class="help">With <a href="' + APP_GET + '" target="_blank" rel="noopener">Celestin Hands Off</a> on this computer, this is filled in by itself: click the small Celestin icon beside the clock. There\'s no window to keep open. It also runs every app in <b>tools/connections.json</b>, and the ones Claude Desktop has. ' +
+		(handheld() ? '<div class="help">On your computer, open Celestin → Connect apps, turn on <b>Use it from your phone</b>, and point this device\'s camera at the code it shows. Once is enough.</div></div>' : '<div id="apGet" hidden></div><div class="help">With Celestin Hands Off on this computer, this is filled in by itself: click the small Celestin icon beside the clock. There\'s no window to keep open. It also runs every app in <b>tools/connections.json</b>, and the ones Claude Desktop has. ' +
 		'For Blender: install the <a href="https://github.com/ahujasid/blender-mcp" target="_blank" rel="noopener">Blender MCP add-on</a>, press Connect in Blender, and add <code>"blender": {"command": "uvx", "args": ["blender-mcp"]}</code>.</div></div>');
 	openModal('<h2>Connect apps</h2><p class="sub">Celestin can use the same apps and tools Claude can (MCP): Blender, Figma, Unity, your files, GitHub and thousands more. Connect them once; Celestin decides by itself when a request needs one, and works in them for you.</p>' +
 		(handheld() ? far : "") +
@@ -7685,6 +7699,7 @@ function openAppsModal() {
 		'<div class="toggle"><div><div class="tl">Act on this computer without asking</div><div class="td">Off: Celestin shows you every command and file change first and waits for you to allow it.</div></div><button class="sw' + (settings.trustComputer ? " on" : "") + '" id="apTrust" aria-label="Act without asking"></button></div>' +
 		'<p class="err" id="apErr" hidden></p>');
 	const err = (m) => { $("#apErr").hidden = false; $("#apErr").textContent = m; };
+	if (!here) appOffer($("#apGet"));
 	$("#apTrust").onclick = () => { settings.trustComputer = !settings.trustComputer; saveSettings(); openAppsModal(); };
 	const refresh = async (btn) => { if (btn) btn.disabled = true; await loadApps(true); openAppsModal(); };
 	if (pcs.length) pcsNow().then((l) => pcs.forEach((x) => { const p = l.find((y) => y.id === x.id), o = document.querySelector('[data-pcon="' + x.id + '"]'), b = document.querySelector('[data-pcname="' + x.id + '"]'); if (!o) return; if (p) b.textContent = p.name || "Your computer"; o.textContent = !p ? "Not on this account. Scan its code again." : p.on ? "On, ready" : "Off, asleep or offline"; })).catch((e) => document.querySelectorAll("[data-pcon]").forEach((o) => (o.textContent = account ? String(e.message || e) : "Sign in first")));
@@ -22346,7 +22361,7 @@ const speech = {
 	},
 	stop() { this.run = (this.run || 0) + 1; this.going = false; speechSynthesis.cancel(); VOX.hush(); this.playing = null; },
 };
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const SR = window.CelestinDesk ? null : window.SpeechRecognition || window.webkitSpeechRecognition;
 function listen(onFinal) {
 	if (!SR) { if (talk.on && canHearHere()) return listenHere(onFinal); if (!talk.on) toast("Voice input isn't supported in this browser"); return null; }
 	const r = new SR();
@@ -22421,7 +22436,8 @@ const talk = {
 	// computer), and what comes after the name is what it does next ("Celestin, not that one", "Celestin, undo that").
 	// Anything else said in the room is left alone, so someone talking on a stream never steers it by accident
 	hear() {
-		if (!this.on || this.ear || !SR || this.typed || handheld()) return;
+		if (!this.on || this.ear || this.typed || (handheld() && !window.CelestinPhone)) return;
+		if (!SR) { if (canHearHere()) this.hearHere(); return; }
 		const r = (this.ear = new SR());
 		r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = true;
 		let from = -1, words = "", timer = 0;
@@ -22448,6 +22464,13 @@ const talk = {
 		r.onend = () => { if (this.ear !== r) return; if (from >= 0) { clearTimeout(timer); go(); return; } this.ear = null; if (this.on && busy) setTimeout(() => busy && this.hear(), 250); };
 		r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { r.onend = null; this.ear = null; } };
 		try { r.start(); } catch { this.ear = null; }
+	},
+	// (the same with its own ears: a sentence at a time, its own voice left out)
+	hearHere() {
+		const r = (this.ear = {});
+		const go = () => { if (this.ear !== r || !this.on || !busy) { if (this.ear === r) this.ear = null; return; } r.l = listenHere((t) => { if (this.ear !== r) return; if (HO.ask) { const yn = typedYes(t); if (yn != null) { hoAnswer(yn); return go(); } } const rest = afterName(t); if (rest == null || speech.going) return go(); this.ear = null; this.said(rest || "stop"); }); };
+		r.abort = () => { const l = r.l; r.l = null; if (this.ear === r) this.ear = null; if (l) l.abort(); };
+		go();
 	},
 	after() {
 		if (this.cut) return;
@@ -22692,9 +22715,62 @@ const PHONE_TOOLS = [
 	{ name: "screenshot", description: "See this phone's screen now.", inputSchema: { type: "object", properties: {} } },
 	{ name: "act", description: "Use this phone the way a finger does. Steps in order, each {do, ...}: tap {name} presses the control with that text or label (can't miss: use it whenever there's a name), or tap {x, y}; hold {x, y, ms}; swipe {x, y, to_x, to_y, ms}; draw {svg, x, y, to_x, to_y} draws a picture with the finger in that part of the screen (SVG outlines); type {text} into the field that's open; press {key: back, home, recents, notifications, enter}; open {app}: an app by its name; expect {name}: waits until it's there; wait {ms}. x and y are pixels of the last screenshot. Returns a screenshot of how it ended: look before the next move.", inputSchema: { type: "object", properties: { what: { type: "string", description: "what this does, in a few words, shown to the user" }, steps: { type: "array", items: { type: "object", properties: { do: { type: "string", enum: ["tap", "hold", "swipe", "draw", "type", "press", "open", "expect", "wait"] }, name: { type: "string" }, x: { type: "number" }, y: { type: "number" }, to_x: { type: "number" }, to_y: { type: "number" }, ms: { type: "number" }, text: { type: "string" }, key: { type: "string" }, app: { type: "string" }, svg: { type: "string" } }, required: ["do"] } } }, required: ["what", "steps"] } },
 ];
+// (a picture as strokes, the same as the computer's hands make them)
+function strokesOf(st) {
+	const out = [], add = (pts) => { if (pts.length) out.push(pts); };
+	for (const s of Array.isArray(st.strokes) ? st.strokes : []) { const n = (Array.isArray(s) ? s.flat() : String(s).match(/-?[\d.]+/g) || []).map(Number).filter(Number.isFinite), p = []; for (let i = 0; i + 1 < n.length; i += 2) p.push([n[i], n[i + 1]]); add(p); }
+	const svg = String(st.svg || "");
+	const at = (tag, k, d = 0) => { const m = new RegExp("(?:^|\\s)" + k + "\\s*=\\s*[\"']([^\"']*)", "i").exec(tag); return m ? parseFloat(m[1]) : d; };
+	for (const m of svg.matchAll(/<(path|line|polyline|polygon|rect|circle|ellipse)\b([^>]*)>/gi)) {
+		const t = m[1].toLowerCase(), g = m[2];
+		if (t === "path") { const d = /(?:^|\s)d\s*=\s*["']([^"']*)/i.exec(g); if (d) for (const p of pathPoints(d[1])) add(p); }
+		else if (t === "line") add([[at(g, "x1"), at(g, "y1")], [at(g, "x2"), at(g, "y2")]]);
+		else if (t === "rect") { const x = at(g, "x"), y = at(g, "y"), w = at(g, "width"), h = at(g, "height"); add([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]); }
+		else if (t === "circle" || t === "ellipse") { const cx = at(g, "cx"), cy = at(g, "cy"), rx = at(g, t === "circle" ? "r" : "rx"), ry = at(g, t === "circle" ? "r" : "ry"), p = []; for (let i = 0; i <= 40; i++) p.push([cx + rx * Math.cos((i / 20) * Math.PI), cy + ry * Math.sin((i / 20) * Math.PI)]); add(p); }
+		else { const n = (/points\s*=\s*["']([^"']*)/i.exec(g) || ["", ""])[1].match(/-?[\d.]+/g) || [], p = []; for (let i = 0; i + 1 < n.length; i += 2) p.push([+n[i], +n[i + 1]]); if (t === "polygon" && p.length) p.push(p[0]); add(p); }
+	}
+	// (the SVG's own frame, so a picture keeps its shape and its margins)
+	const vb = /viewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(svg);
+	return { strokes: out.slice(0, 600), box: vb ? vb.slice(1).map(Number) : null };
+}
+// an SVG path as points: every command it has (moves, lines, curves, arcs), curves cut into short lines
+function pathPoints(d) {
+	const tk = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [], out = [];
+	let i = 0, c = "", x = 0, y = 0, sx = 0, sy = 0, px = 0, py = 0, pc = "", cur = [];
+	const n = () => Number(tk[i++]), put = (a, b) => { x = a; y = b; cur.push([x, y]); };
+	const cubic = (x1, y1, x2, y2, ex, ey) => { const X = x, Y = y, k = Math.max(4, Math.min(40, Math.ceil((Math.hypot(x1 - X, y1 - Y) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(ex - x2, ey - y2)) / 6))); for (let j = 1; j <= k; j++) { const t = j / k, u = 1 - t; put(u * u * u * X + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * ex, u * u * u * Y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * ey); } px = x2; py = y2; };
+	while (i < tk.length && out.length < 600) {
+		if (/[a-zA-Z]/.test(tk[i])) c = tk[i++]; else if (!c) { i++; continue; }
+		const C = c.toUpperCase(), rel = c !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+		if (C === "Z") { if (cur.length) put(sx, sy); pc = "Z"; c = ""; continue; }
+		if (i >= tk.length) break;
+		if (C === "M") { if (cur.length > 0) out.push(cur); cur = []; put(ox + n(), oy + n()); sx = x; sy = y; c = rel ? "l" : "L"; }
+		else if (C === "L") put(ox + n(), oy + n());
+		else if (C === "H") put(ox + n(), y);
+		else if (C === "V") put(x, oy + n());
+		else if (C === "C") { const a = [n(), n(), n(), n(), n(), n()]; cubic(ox + a[0], oy + a[1], ox + a[2], oy + a[3], ox + a[4], oy + a[5]); }
+		else if (C === "S") { const a = [n(), n(), n(), n()], r = /[CS]/.test(pc); cubic(r ? 2 * x - px : x, r ? 2 * y - py : y, ox + a[0], oy + a[1], ox + a[2], oy + a[3]); }
+		else if (C === "Q" || C === "T") { const r = /[QT]/.test(pc), qx = C === "Q" ? ox + n() : r ? 2 * x - px : x, qy = C === "Q" ? oy + n() : r ? 2 * y - py : y, ex = ox + n(), ey = oy + n(), X = x, Y = y; cubic(X + (2 / 3) * (qx - X), Y + (2 / 3) * (qy - Y), ex + (2 / 3) * (qx - ex), ey + (2 / 3) * (qy - ey), ex, ey); px = qx; py = qy; }
+		else if (C === "A") {
+			let rx = Math.abs(n()), ry = Math.abs(n()); const ph = (n() * Math.PI) / 180, la = n(), sw = n(), ex = ox + n(), ey = oy + n(), X = x, Y = y;
+			if (!rx || !ry) { put(ex, ey); pc = C; continue; }
+			const co = Math.cos(ph), si = Math.sin(ph), dx = (X - ex) / 2, dy = (Y - ey) / 2, x1 = co * dx + si * dy, y1 = -si * dx + co * dy, l = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+			if (l > 1) { rx *= Math.sqrt(l); ry *= Math.sqrt(l); }
+			const k = (la === sw ? -1 : 1) * Math.sqrt(Math.max(0, (rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1) / (rx * rx * y1 * y1 + ry * ry * x1 * x1))), cx1 = (k * rx * y1) / ry, cy1 = (-k * ry * x1) / rx, cx = co * cx1 - si * cy1 + (X + ex) / 2, cy = si * cx1 + co * cy1 + (Y + ey) / 2;
+			const a0 = Math.atan2((y1 - cy1) / ry, (x1 - cx1) / rx); let da = Math.atan2((-y1 - cy1) / ry, (-x1 - cx1) / rx) - a0;
+			if (sw && da < 0) da += 2 * Math.PI; if (!sw && da > 0) da -= 2 * Math.PI;
+			const m = Math.max(4, Math.ceil(Math.abs(da) / 0.16));
+			for (let j = 1; j <= m; j++) { const t = a0 + (da * j) / m; put(cx + rx * Math.cos(t) * co - ry * Math.sin(t) * si, cy + rx * Math.cos(t) * si + ry * Math.sin(t) * co); }
+		} else { i++; }
+		pc = C;
+	}
+	if (cur.length) out.push(cur);
+	return out;
+}
 let phoneN = 0; const PHONE_WAIT = new Map();
 window.__phoneSaid = (id, out) => { const f = PHONE_WAIT.get(id); PHONE_WAIT.delete(id); if (f) f(out); };
 async function phoneDo(P, name, args) {
+	if (args && Array.isArray(args.steps)) args = { ...args, steps: args.steps.map((st) => { if (st.do !== "draw") return st; const { strokes, box } = strokesOf(st), all = strokes.flat(), fit = [st.x, st.y, st.to_x, st.to_y].map(Number); if (!all.length) return st; if (!fit.every(Number.isFinite)) return { do: "draw", strokes: strokes.map((l) => l.flat()) }; const X = all.map((p) => p[0]), Y = all.map((p) => p[1]), b = box || [Math.min(...X), Math.min(...Y), Math.max(1, Math.max(...X) - Math.min(...X)), Math.max(1, Math.max(...Y) - Math.min(...Y))], k = Math.min((fit[2] - fit[0]) / b[2], (fit[3] - fit[1]) / b[3]), ox = fit[0] + (fit[2] - fit[0] - b[2] * k) / 2, oy = fit[1] + (fit[3] - fit[1] - b[3] * k) / 2; return { do: "draw", strokes: strokes.map((l) => l.flatMap(([x, y]) => [Math.round(ox + (x - b[0]) * k), Math.round(oy + (y - b[1]) * k)])) }; }) };
 	const id = "p" + ++phoneN, out = await new Promise((ok) => { PHONE_WAIT.set(id, ok); P.run(id, name, JSON.stringify(args || {})); setTimeout(() => { if (PHONE_WAIT.delete(id)) ok({ text: "The phone didn't answer." }); }, 130000); });
 	const r = typeof out === "string" ? JSON.parse(out) : out;
 	return { text: r.text || "", pics: r.pic ? ["data:image/jpeg;base64," + r.pic] : [] };
@@ -22711,6 +22787,7 @@ function hoSystem(hands) {
 		hands ? (hands.name === "phone" ? "You have this phone's hands: you see its screen and use it with act." : "You have this computer's hands (" + (typeof pcSays === "function" ? pcSays() : "") + "): see its screen with screenshot, use it with act, and do anything a command can. When you write code for them, write it in front of them (write_file with show: true).") : "You have no hands on this device: you can't click or type here. " + (handheld() ? (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /mac/i.test(navigator.platform)) ? "(Apple lets no app use other apps on an iPhone or iPad. You can talk, see through the camera or a picture, show things, and use their computer if it's connected.)" : "(Celestin's Android app gives you hands here.)") : "(Celestin Hands Off on this computer gives you them: Connect apps.)"),
 		EAR.buf ? "You hear what the device plays (hear)." : "",
 		navigator.maxTouchPoints > 0 && handheld() ? "They're on a phone or tablet." : "",
+		window.CelestinPhone && !phoneHands() ? "(This phone's hands aren't turned on yet: they press Give it hands on this phone.)" : "",
 	].filter(Boolean).join(" ") + (v.manner ? "\n\nHow you talk (they asked for it): " + v.manner : "") + (memoryLine() ? "\n\n" + memoryLine() : "");
 }
 // quick and right: the models that see, use tools and follow instructions best, by the same rules as everything else;
@@ -22841,6 +22918,7 @@ function hoAsk(id, what, o) {
 	toast("Celestin is asking to " + what);
 	if (!settings.mute) { const s = speech.open(() => {}); s.add("Can I " + what.replace(/\byour\b/g, "your") + "?"); s.end(); }
 	if (busy && !talk.ear) talk.hear();
+	if (handheld() && SR && !window.CelestinPhone && talk.on) { const wait = () => { if (!HO.ask || HO.ask.id !== id) return; if (speech.going) return setTimeout(wait, 150); const l = listen((t) => { $("#input").value = ""; const yn = typedYes(t || ""); if (HO.ask && HO.ask.id === id) yn == null ? setTimeout(wait, 200) : hoAnswer(yn); }); if (!l) return; }; setTimeout(wait, 300); }
 }
 function hoAnswer(yes) { const a = HO.ask; if (!a) return; speech.stop(); const go = ASKS.get(a.id); HO.ask = null; if (go) go(!!yes); hoDraw(); }
 // ---- watching by itself: looks again only when something changed (seen for free, here), says a line, and has the next one
@@ -22889,6 +22967,9 @@ async function hoWatch(w) {
 // window on top (Chrome, Edge) it floats over every app; elsewhere it's the talk screen itself
 const HO_CSS = ":root{color-scheme:dark}*{box-sizing:border-box;margin:0}html,body{height:100%}body{background:#0d0c14;color:#f4f2ff;font:14px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column;overflow:hidden}#bar{display:flex;align-items:center;gap:8px;padding:10px 10px 10px 14px;border-radius:16px 16px 0 0;background:#171522;flex:none;min-height:56px}#dot{width:11px;height:11px;border-radius:50%;background:#a78bfa;flex:none}[data-s=listening] #dot{background:#4ade80;animation:p 1.4s infinite}[data-s=thinking] #dot{animation:p .7s infinite}[data-s=watching] #dot{background:#f87171;animation:p 1.4s infinite}@keyframes p{50%{opacity:.35;transform:scale(.8)}}#t{flex:1;min-width:0}#t b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#t span{display:block;color:#b9b4cf;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}button{font:inherit;color:#dcd8ee;background:#2a2738;border:0;border-radius:10px;min-width:38px;height:38px;padding:0 10px;cursor:pointer;display:inline-grid;place-items:center}button:hover{background:#3a3650}button.on{background:#7c5cf0;color:#fff}#x:hover{background:#dc3240;color:#fff}svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}#f{flex:1;display:none;min-height:0;background:#0d0c14}#f iframe{width:100%;height:100%;border:0}body.show #f{display:block}form{display:none;padding:0 10px 10px;background:#171522}body.type form{display:flex;gap:8px}input{flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid #3a3650;background:#0d0c14;color:#fff;padding:0 12px;font:inherit;font-size:16px}";
 const HO_I = { eye: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>', type: '<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>', vol: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4ZM17 9a4 4 0 0 1 0 6"/></svg>', mute: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4ZM17 10l4 4M21 10l-4 4"/></svg>', x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>' };
+function hoStop() { if (busy || speech.going || HO.watch) { HO.watch = null; if (busy) busy.abort(); speech.stop(); if (talk.on && !busy) talk.next(); } else if (talk.on) talk.toggle(); }
+addEventListener("celestin-stop", hoStop);
+addEventListener("celestin-phone", () => talk.on && hoDraw());
 async function hoFloat() {
 	if (HO.pip) return HO.pip;
 	const w = PIP() === "desk" ? window.open("about:blank", "celestin-bar", "width=460,height=64") : await documentPictureInPicture.requestWindow({ width: 460, height: 64 });
@@ -22899,7 +22980,7 @@ async function hoFloat() {
 	d.head.append(Object.assign(d.createElement("style"), { textContent: HO_CSS }));
 	d.body.innerHTML = '<div id="bar"><i id="dot"></i><div id="t"><b></b><span></span></div><span id="ask" hidden><button id="yes" class="on">Yes</button> <button id="no">No</button></span><button id="eye" title="Share your screen">' + HO_I.eye + '</button><button id="ty" title="Type">' + HO_I.type + '</button><button id="vo" title="Voice on or off">' + HO_I.vol + '</button><button id="x" title="Stop">' + HO_I.x + '</button></div><form><input aria-label="What you want to say" placeholder="Type it"></form><div id="f"></div>';
 	const q = (s) => d.querySelector(s);
-	q("#x").onclick = () => { if (busy || speech.going || HO.watch) { HO.watch = null; if (busy) busy.abort(); speech.stop(); if (talk.on && !busy) talk.next(); } else if (talk.on) talk.toggle(); };
+	q("#x").onclick = hoStop;
 	q("#yes").onclick = () => hoAnswer(true); q("#no").onclick = () => hoAnswer(false);
 	q("#eye").onclick = () => (HO.eye ? EYE.stop() : EYE.share().catch((e) => e.name !== "NotAllowedError" && toast(e.message)));
 	q("#ty").onclick = () => { d.body.classList.toggle("type"); hoSize(); if (d.body.classList.contains("type")) q("input").focus(); };
@@ -22915,6 +22996,7 @@ function hoDraw() {
 	const st = $("#voice").dataset.state || "listening", head = { listening: "Listening", thinking: "Working", speaking: "Speaking", watching: "Watching", typing: "Your turn" }[st] || "Celestin";
 	const note = HO.note || (VOX.note ? "Getting your voice, once: " + VOX.note.at + " of " + VOX.note.of + " MB" : "");
 	const fill = (box) => { const k = HO.show ? HO.show.html : ""; if (box.__k === k) return; box.__k = k; box.textContent = ""; if (!k) return; const f = box.ownerDocument.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts"); f.allow = "autoplay"; f.srcdoc = k; f.title = HO.show.title || "Celestin"; box.append(f); };
+	if (window.CelestinPhone) { const k = HO.show ? HO.show.html : ""; CelestinPhone.bar({ on: talk.on, head: head + (HO.show && HO.show.title ? " · " + HO.show.title : ""), text: HO.ask ? "Can I " + HO.ask.what + "?" : note || HO.last || "Say what you need", ...(HO.barShow !== k ? { show: k } : {}) }); HO.barShow = k; }
 	const w = HO.pip;
 	if (w && !w.closed) {
 		const d = w.document, q = (s) => d.querySelector(s);
@@ -22933,7 +23015,7 @@ function hoDraw() {
 	$("#vAsk").hidden = !HO.ask; if (HO.ask) $("#vAskT").textContent = "Can I " + HO.ask.what + "?";
 	$("#vNote").textContent = note; $("#vNote").hidden = !note;
 	const see = $("#vEye"), can = !!navigator.mediaDevices?.getDisplayMedia && !handheld();
-	see.hidden = !navigator.mediaDevices || !!phoneHands(); see.textContent = HO.eye ? "Stop sharing" : can ? "Share my screen" : "Show it something"; see.classList.toggle("dark", !HO.eye);
+	see.hidden = !navigator.mediaDevices || !!phoneHands(); $("#vHands").hidden = !window.CelestinPhone || !!phoneHands(); if (hoHands()) $("#vApp").hidden = true; else appHere().then((a) => { const b = $("#vApp"); b.hidden = !a || !!hoHands(); if (a) { b.href = a.url; b.textContent = "Get hands for this " + (a.name === "Android" ? "phone" : "computer"); b.title = APP_NOTE[a.name]; } }); see.textContent = HO.eye ? "Stop sharing" : can ? "Share my screen" : "Show it something"; see.classList.toggle("dark", !HO.eye);
 	$("#vFloat").hidden = !PIP() || !!w; $("#vEars").hidden = !(talk.typed && !SR && !canHearHere() && window.WebAssembly && navigator.mediaDevices?.getUserMedia);
 }
 
@@ -25227,6 +25309,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden || !ta
 $("#vEnd").onclick = () => { if (talk.on) talk.toggle(); };
 $("#vEye").onclick = () => { if (HO.eye) return EYE.stop(); (handheld() || !navigator.mediaDevices.getDisplayMedia ? EYE.camera() : EYE.share()).catch((e) => e.name !== "NotAllowedError" && toast(e.message)); };
 pairHere(); addEventListener("hashchange", pairHere);
+$("#vHands").onclick = () => CelestinPhone.turnOn();
 $("#vFloat").onclick = () => hoFloat().catch((e) => toast(e.message));
 $("#vEars").onclick = () => { settings.ears = true; saveSettings(); talk.typed = false; $("#vType").hidden = true; EAR.words(new Float32Array(16000)).catch(() => {}); talk.next(); };
 $("#vYes").onclick = () => hoAnswer(true);

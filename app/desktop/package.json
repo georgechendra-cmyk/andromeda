@@ -1,0 +1,20 @@
+{
+  "name": "celestin-hands-off",
+  "productName": "Celestin",
+  "version": "1.0.0",
+  "description": "Celestin Hands Off: talk, and it works with you on your screen",
+  "author": "Celestin <hello@celestin.pages.dev>",
+  "homepage": "https://celestin.pages.dev",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "build": "electron-builder --publish never" },
+  "devDependencies": { "electron": "^45.8.3", "electron-builder": "^26.18.0" },
+  "build": {
+    "appId": "dev.pages.celestin.handsoff",
+    "files": ["main.js", "preload.js"],
+    "extraResources": [{ "from": "hands", "to": "hands" }],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "icon.png", "artifactName": "Celestin-Windows.exe" },
+    "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true },
+    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "icon": "icon.png", "identity": "-", "hardenedRuntime": false, "artifactName": "Celestin-Mac.dmg", "extendInfo": { "NSMicrophoneUsageDescription": "So you can talk to Celestin.", "NSCameraUsageDescription": "Only when you choose to show it something.", "NSAudioCaptureUsageDescription": "So Celestin can hear what your Mac plays, when you share your screen.", "NSAppleEventsUsageDescription": "So Celestin can use apps for you." } },
+    "linux": { "target": [{ "target": "AppImage", "arch": ["x64"] }], "icon": "icon.png", "category": "Utility", "artifactName": "Celestin-Linux.AppImage" }
+  }
+}

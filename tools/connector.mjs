@@ -28,19 +28,22 @@ const PORT = Number(process.env.ANDROMEDA_CONNECTOR_PORT || 8765);
 const ORIGINS = [/^https:\/\/([a-z0-9-]+\.)?celestin\.pages\.dev$/, /^https:\/\/georgechendra-cmyk\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/, /^null$/, ...(process.env.ANDROMEDA_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp("^" + o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"))];
 
 // the pairing code: made once, kept beside this file
-const codeFile = join(here, ".connector-code");
+// (an installed app keeps its own files in the user's folder, since the app's own can't be written to)
+const OWN = process.env.CELESTIN_OWN || here;
+if (OWN !== here) mkdirSync(OWN, { recursive: true });
+const codeFile = join(OWN, ".connector-code");
 const CODE = existsSync(codeFile) ? readFileSync(codeFile, "utf8").trim() : randomBytes(9).toString("base64url");
 if (!existsSync(codeFile)) writeFileSync(codeFile, CODE);
 
-if (!existsSync(join(here, "connections.json"))) { try { writeFileSync(join(here, "connections.json"), JSON.stringify({ mcpServers: { browser: { command: "npx", args: ["-y", "@playwright/mcp@latest"] } } }) + "\n"); } catch {} }
+if (!existsSync(join(OWN, "connections.json"))) { try { writeFileSync(join(OWN, "connections.json"), JSON.stringify({ mcpServers: { browser: { command: "npx", args: ["-y", "@playwright/mcp@latest"] } } }) + "\n"); } catch {} }
 function readJson(p) { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
 function servers() {
 	const claude = process.platform === "win32" ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Claude", "claude_desktop_config.json")
 		: process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Claude", "claude_desktop_config.json") : join(homedir(), ".config", "Claude", "claude_desktop_config.json");
 	// this computer itself, built in (connections.json can say "computer": false to leave it out)
-	const own = readJson(join(here, "connections.json"));
+	const own = readJson(join(OWN, "connections.json"));
 	const out = own && own.computer === false ? {} : { computer: { builtin: true } };
-	for (const f of [claude, join(here, "connections.json")]) {
+	for (const f of [claude, join(OWN, "connections.json")]) {
 		const j = readJson(f);
 		for (const [name, s] of Object.entries((j && j.mcpServers) || {})) if (s && (s.command || s.url)) out[name.replace(/[^\w-]/g, "-")] = s;
 	}
@@ -1284,7 +1287,6 @@ async function useComputer1(name, a) {
 	if (name === "windows") return text(unb64(await hand("wins")).trim() + "\n(* is the window in front.)");
 	if (name === "screenshot") {
 		if (await cardOnScreen()) throw new Error(CARD_SHOWN);
-		if (!WIN) throw new Error("Screenshots work on Windows for now.");
 		try { const area = [a.x, a.y, a.w, a.h].every((v) => Number.isFinite(Number(v)) && v !== null && v !== "" && v !== undefined) ? { x: Number(a.x), y: Number(a.y), w: Number(a.w), h: Number(a.h) } : null; return Number(a.frames) > 1 ? await watchNow(a) : await shotNow({ named: !!a.user_named, area }); } catch (e) { if (/isn't on the screen/.test(e.message) || e.message === CARD_SHOWN) throw e; }
 		// (the plain way, when the helper can't run, has nothing to paint over with)
 		if (!a.user_named && (await privateRunning())) throw new Error("The user's camera, stream or photos app is open and can't be hidden from a picture right now: ask them to close it, or whether you may see it.");
@@ -1546,7 +1548,6 @@ const HANDS_PS = "$ErrorActionPreference = 'Stop'\nAdd-Type -ReferencedAssemblie
 let HANDS = null, SHOT = null;
 function hands() {
 	if (HANDS && !HANDS.dead) return HANDS;
-	if (!WIN) throw new Error("Using the mouse and keyboard works on Windows for now.");
 	const file = join(tmpdir(), "celestin-hands-" + process.pid + ".ps1");
 	writeFileSync(file, HANDS_PS);
 	const c = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -1589,6 +1590,7 @@ async function hand(cmd) {
 		if (p[0] === "fg") return b64("Dry window\tdry\t" + (process.env.CELESTIN_HANDS_DRY_PRIVATE ? "private" : ""));
 		return p[0] === "pos" ? D.x + " " + D.y : p[0] === "focus" ? p[1] : "";
 	}
+	if (!WIN) return (await import("./hands-unix.mjs")).handUnix(cmd);
 	const h = hands();
 	if (!(await Promise.race([h.ready, sleep(60000).then(() => false)]))) throw new Error("The mouse and keyboard helper didn't start" + (h.err ? ": " + h.err.trim().split("\n").pop() : "."));
 	return new Promise((ok, no) => {
