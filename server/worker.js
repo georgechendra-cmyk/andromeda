@@ -187,6 +187,7 @@ async function route(req, env, ctx, url) {
 	await columns(env);
 	{ const ip = url.pathname.match(/^\/i\/([a-f0-9]{24})(?:\/(app|manifest\.webmanifest|icon\.png|sw\.js|tools|tool))?\/?$/); if (ip) return installServe(req, env, ip[1], ip[2] || "", m); }
 	if (p.startsWith("/ig/m/") && m === "GET") return igServe(env, p.slice(6).replace(/\.\w+$/, ""));
+	if (p === "/api/shop/qris" && m === "GET") return shopQris(env);
 	if (p === "/api/pricing" && m === "GET") {
 		const c0 = await config(env);
 		// (the public is shown only what its gateways reach; the demo, with the owner key, everything)
@@ -337,6 +338,7 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/tools/wikis" && m === "POST") return toolWikis(req);
 	if (p === "/api/payments/qris" && m === "POST") return qrisPayment(req, env, user);
 	if ((tk = p.match(/^\/api\/payments\/([a-f0-9]{24})$/)) && m === "GET") return paymentState(env, user, tk[1]);
+	if (p === "/api/owner/shop" && (m === "GET" || m === "POST")) return ownerShop(req, env, user);
 	if (p === "/api/owner/paynotify" && m === "GET") return payNotifySetup(env, user, false);
 	if (p === "/api/owner/paynotify" && m === "POST") return payNotifySetup(env, user, true);
 	if (p === "/api/support" && m === "GET") return supportList(env, user);
@@ -437,7 +439,47 @@ async function body(req) {
 
 // Everything, prices and the shop alike, comes from the code (a "pricing" row an old admin page saved is no longer read)
 let CONFIG = null;
-async function config() {
+// (the owner's own QRIS and whether the shop is open, set from their account with a picture and a switch: kept in the
+// database, read at most twice a minute)
+let SHOP_AT = 0;
+async function config(env) {
+	const c = baseConfig();
+	if (!env || !env.DB || now() - SHOP_AT < 30e3) return c;
+	SHOP_AT = now();
+	try { const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop'").first(), j = row ? JSON.parse(row.v) : null; if (j) { c.qris = { image: j.v ? "/api/shop/qris?v=" + j.v : "", name: j.name || "" }; c.open = !!j.open && !!j.v; } } catch {}
+	return c;
+}
+// what the owner sees of it, and what they change: the picture of their QRIS, its name, open or closed. It opens only when
+// there's a QRIS to pay and Celestin can answer, so nobody ever pays for something that doesn't work
+async function ownerShop(req, env, user) {
+	if (!user.owner) throw fail(403, "Only the owner sees this.");
+	const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop'").first(), j = row ? JSON.parse(row.v) : { name: "", v: 0, open: false };
+	const good = await env.DB.prepare("SELECT MAX(created_at) AS at FROM usage WHERE out_tok > 0").first(), no = await env.DB.prepare("SELECT v FROM config WHERE k = 'alert-gateway'").first();
+	const answered = Number(good && good.at) || 0, answers = answered > 0 && answered >= (Number(no && no.v) || 0);
+	if (req.method === "POST") {
+		const b = await body(req);
+		if (b.image !== undefined) {
+			if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]{200,900000}$/.test(String(b.image))) throw fail(400, "That picture can't be used: a clear photo or screenshot of your QRIS, please.");
+			await env.DB.prepare("INSERT INTO config (k, v) VALUES ('shop-qris', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(b.image)).run();
+			j.v = now(); j.name = String(b.name || "").trim().slice(0, 60);
+		}
+		if (b.remove) { await env.DB.prepare("DELETE FROM config WHERE k = 'shop-qris'").run(); j.v = 0; j.name = ""; j.open = false; }
+		if (b.open !== undefined) {
+			if (b.open && !j.v) throw fail(400, "Add your QRIS first.");
+			if (b.open && !answers) throw fail(400, "Celestin can't answer right now" + (answered ? " (its last answer was " + new Date(answered).toISOString().slice(0, 10) + ")" : "") + ", so people would pay for nothing. Once it answers again, this opens.");
+			j.open = !!b.open;
+		}
+		await env.DB.prepare("INSERT INTO config (k, v) VALUES ('shop', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(j)).run();
+		SHOP_AT = 0;
+	}
+	return json({ name: j.name || "", image: j.v ? "/api/shop/qris?v=" + j.v : "", open: !!j.open && !!j.v, answers, answered });
+}
+async function shopQris(env) {
+	const row = await env.DB.prepare("SELECT v FROM config WHERE k = 'shop-qris'").first(), m = row && /^data:(image\/\w+);base64,(.+)$/.exec(row.v);
+	if (!m) throw fail(404, "Not here.");
+	return new Response(Uint8Array.from(atob(m[2]), (x) => x.charCodeAt(0)), { headers: { "Content-Type": m[1], "Cache-Control": "public, max-age=86400", "Cross-Origin-Resource-Policy": "cross-origin", "X-Content-Type-Options": "nosniff" } });
+}
+function baseConfig() {
 	if (CONFIG) return CONFIG;
 	const ck = DEFAULT_CONFIG.checkout, variants = ck.variants || {};
 	const vary = (list, pre) => list.map((p) => ({ ...p, lemonVariant: String(variants[pre + p.id] || p.lemonVariant || "") }));

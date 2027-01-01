@@ -42,6 +42,8 @@ public class Main extends Activity {
 		box.setOnApplyWindowInsetsListener((v, in) -> { android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(s.left, s.top, s.right, s.bottom); return WindowInsets.CONSUMED; });
 		box.setBackgroundColor(0xfff6f5fa);
 		setContentView(box);
+		// (dark icons in the phone's own bars, on Celestin's light page)
+		getWindow().getInsetsController().setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
 		WebSettings s = web.getSettings();
 		s.setJavaScriptEnabled(true);
 		s.setDomStorageEnabled(true);
@@ -54,7 +56,13 @@ public class Main extends Activity {
 				if (r.isForMainFrame()) { try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception e) { } return true; }
 				return false;
 			}
-			@Override public void onPageFinished(WebView v, String u) { if (BuildConfig.SELFTEST) SelfTest.page(Main.this); }
+			// (no internet: said plainly, with a way to try again, and tried again by itself)
+			@Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+				if (!r.isForMainFrame()) return;
+				v.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='margin:0;height:100vh;display:grid;place-content:center;gap:14px;text-align:center;font:17px sans-serif;background:#f6f5fa;color:#14121d'><b style='font-size:22px'>No internet</b><span>Celestin needs it to think. Trying again\u2026</span>", "text/html", "utf-8", null);
+				ui.postDelayed(() -> v.loadUrl(SITE + "/"), 5000);
+			}
+			@Override public void onPageFinished(WebView v, String u) { if (BuildConfig.SELFTEST && u.startsWith(SITE)) SelfTest.page(Main.this); }
 		});
 		web.setWebChromeClient(new WebChromeClient() {
 			@Override public void onPermissionRequest(PermissionRequest r) {
@@ -102,7 +110,8 @@ public class Main extends Activity {
 	void take(JSONObject m) throws JSONException {
 		switch (m.getString("t")) {
 			case "hello": state(); break;
-			case "enable": Toast.makeText(this, "Turn on \"Celestin Hands Off\" here", Toast.LENGTH_LONG).show(); startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); break;
+			case "enable": new AlertDialog.Builder(this).setTitle("Give Celestin hands on this phone").setMessage("1. Tap Open settings, find Celestin Hands Off and turn it on.\n\n2. If your phone says it's a restricted setting: come back, tap App info, then the three dots at the top, Allow restricted settings. Then do step 1 again.\n\nIt only acts while Hands Off is on and you've asked for something, and the X stops it at once.")
+				.setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNeutralButton("App info", (d, w) -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))).setNegativeButton("Not now", null).show(); break;
 			case "run": { String id = m.getString("id"); Hands h = Hands.me; if (h == null) { tell("phone", "id", id, "text", "Hands Off isn't turned on in this phone's Accessibility settings yet."); break; } h.run(m.getString("name"), new JSONObject(m.optString("args", "{}")), (text, pic) -> tell("phone", "id", id, "text", text, "pic", pic == null ? "" : pic)); break; }
 			case "bar": { boolean on = m.optBoolean("on"); if (on) { if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) try { startForegroundService(new Intent(this, Stay.class)); } catch (Exception e) { } } else stopService(new Intent(this, Stay.class)); if (Hands.me != null) Hands.me.bar(on, m.optString("head"), m.optString("text"), m.has("show") ? m.optString("show") : null); break; }
 			case "listen": hear(m.getInt("id"), m.optString("lang")); break;

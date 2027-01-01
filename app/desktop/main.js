@@ -43,7 +43,7 @@ app.whenReady().then(async () => {
 	// sharing the screen: the whole screen it's on, with what the computer plays
 	session.defaultSession.setDisplayMediaRequestHandler(async (q, done) => {
 		if (!ours(q.securityOrigin || (q.frame && q.frame.url))) return done({});
-		try { const s = await desktopCapturer.getSources({ types: ["screen"] }), here = String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id); done({ video: s.find((x) => x.display_id === here) || s[0], ...(process.platform !== "linux" ? { audio: "loopback" } : {}) }); } catch { done({}); }
+		try { const s = await Promise.race([desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }), new Promise((r, no) => setTimeout(no, 12000, new Error("the system didn't answer")))]), here = String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id); done({ video: s.find((x) => x.display_id === here) || s[0], ...(process.platform !== "linux" ? { audio: "loopback" } : {}) }); } catch { done({}); }
 	});
 	if (process.platform === "darwin") { systemPreferences.askForMediaAccess("microphone").catch(() => {}); systemPreferences.isTrustedAccessibilityClient(true); }
 	const pic = nativeImage.createFromPath(path.join(hands, "..", "icons", "icon-192.png")).resize({ width: process.platform === "darwin" ? 18 : 24 });

@@ -2,6 +2,8 @@
 // the same commands the Windows helper takes. A Mac asks the user once for Accessibility and Screen Recording.
 import { spawn, execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 const b64 = (s) => Buffer.from(String(s), "utf8").toString("base64"), unb64 = (s) => Buffer.from(String(s || ""), "base64").toString("utf8"), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (cmd, args, o = {}) => new Promise((ok, no) => execFile(cmd, args, { timeout: 15000, maxBuffer: 4e6, ...o }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split("\n").pop())) : ok(String(out)))));
 const MAC = process.platform === "darwin";
@@ -49,19 +51,31 @@ function one(line) { var a = line.split(" "), p;
  } throw new Error("There's no step called " + a[0]); }
 function run() { var I = $.NSFileHandle.fileHandleWithStandardInput, O = $.NSFileHandle.fileHandleWithStandardOutput, buf = ""; function say(s) { O.writeData($.NSString.alloc.initWithUTF8String(s + "\\n").dataUsingEncoding(4)); } say("READY");
  while (true) { var d = I.availableData; if (d.length == 0) break; buf += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, 4)) || ""; var i; while ((i = buf.indexOf("\\n")) >= 0) { var l = buf.slice(0, i); buf = buf.slice(i + 1); try { say("OK " + one(l)); } catch (e) { say("ERR " + String(e.message || e).replace(/\\n/g, " ")); } } } }`;
-let J = null;
-function mac(cmd) {
-	if (!J || J.dead) {
-		const c = spawn("osascript", ["-l", "JavaScript", "-e", JXA], { stdio: ["pipe", "pipe", "pipe"] });
-		J = { c, q: [], buf: "", dead: false, err: "" };
-		const j = J;
+// (the app brings its own finder of names, which sees inside web pages too; without it, macOS's scripting does it)
+const NATIVE = join(dirname(fileURLToPath(import.meta.url)), "hands-mac");
+let J = null, N = null;
+async function mac(cmd) {
+	const k = cmd.split(" ")[0];
+	if (!/^(find|spot|hit|at)$/.test(k)) return macLine(cmd, false);
+	if (!existsSync(NATIVE)) return k === "at" ? "" : macLine(cmd, false);
+	const r = await macLine(cmd, true);
+	if (k !== "hit" || r === "pressed") return r;
+	await macLine("tap " + (await macLine("spot " + cmd.split(" ")[1], true)) + " left 1", false);
+	return "clicked";
+}
+function macLine(cmd, native) {
+	let J1 = native ? N : J;
+	if (!J1 || J1.dead) {
+		const c = native ? spawn(NATIVE, [], { stdio: ["pipe", "pipe", "pipe"] }) : spawn("osascript", ["-l", "JavaScript", "-e", JXA], { stdio: ["pipe", "pipe", "pipe"] });
+		const j = (J1 = { c, q: [], buf: "", dead: false, err: "" });
+		if (native) N = j; else J = j;
 		j.ready = new Promise((ok) => { j.up = ok; });
 		c.stdout.on("data", (d) => { j.buf += d; for (let i; (i = j.buf.indexOf("\n")) >= 0; ) { const l = j.buf.slice(0, i); j.buf = j.buf.slice(i + 1); if (l === "READY") j.up(); else if (/^(OK|ERR)/.test(l)) { const w = j.q.shift(); if (w) w(l); } } });
 		c.stderr.on("data", (d) => { j.err = (j.err + d).slice(-500); });
 		const gone = () => { j.dead = true; j.up(); for (const w of j.q.splice(0)) w("ERR " + (j.err.trim() || "macOS stopped the helper.")); };
 		c.on("exit", gone); c.on("error", gone);
 	}
-	const j = J;
+	const j = J1;
 	return j.ready.then(() => new Promise((ok, no) => { if (j.dead) return no(new Error(j.err.trim() || "macOS didn't start the helper.")); const t = setTimeout(() => no(new Error("macOS didn't answer: allow Celestin under System Settings, Privacy & Security, Accessibility.")), 20000); j.q.push((l) => { clearTimeout(t); l.startsWith("ERR") ? no(new Error(/not allowed|assistive|1743|25211/i.test(l) ? "Your Mac hasn't allowed this yet: System Settings, Privacy & Security, Accessibility, and turn on Celestin." : l.slice(4))) : ok(l.replace(/^OK ?/, "")); }); j.c.stdin.write(cmd + "\n"); }));
 }
 // ---- Linux, through xdotool
@@ -104,7 +118,7 @@ export async function handUnix(cmd) {
 	// (the page's own bar has the X; with no bar of any kind, moving the mouse stops it, as the steps already know)
 	if (a[0] === "face") { if (a[2] === "0") return ""; throw new Error("no bar"); }
 	if (/^(faceoff|veil|ai|tray)$/.test(a[0])) return "";
-	if (a[0] === "at") return "";
+	if (a[0] === "at") return MAC ? mac(cmd).catch(() => "") : "";
 	if (a[0] === "shot") return shot(a);
 	if (!MAC) return linux(cmd);
 	if (a[0] === "key") { const k = MACK[+a[1]]; if (k == null) throw new Error("That key isn't on a Mac's keyboard."); return mac("key " + k + " " + a[2]); }

@@ -28,6 +28,9 @@ jobs:
       - name: What Linux needs (a pretend screen, a window manager, xdotool)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq xvfb openbox xdotool imagemagick scrot dbus-x11 > /dev/null
+      - name: A Mac's own finder of names
+        if: runner.os == 'macOS'
+        run: node app/desktop/prepare.cjs && cp app/desktop/hands/tools/hands-mac tools/
       - name: Its hands, with the real mouse and keyboard
         id: hands
         continue-on-error: true
@@ -94,7 +97,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: A pretend phone uses it
         uses: reactivecircus/android-emulator-runner@v2
-        with: { api-level: 35, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: true, emulator-options: "-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot", script: bash app/tests/android.sh out test.apk }
+        with: { api-level: 35, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: true, emulator-options: "-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -dns-server 8.8.8.8,1.1.1.1", script: bash app/tests/android.sh out test.apk }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: results-android, path: out }

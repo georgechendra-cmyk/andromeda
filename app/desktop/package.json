@@ -14,7 +14,7 @@
     "extraResources": [{ "from": "hands", "to": "hands" }],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "icon.png", "artifactName": "Celestin-Windows.exe" },
     "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true },
-    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "icon": "icon.png", "identity": "-", "hardenedRuntime": false, "artifactName": "Celestin-Mac.dmg", "extendInfo": { "NSMicrophoneUsageDescription": "So you can talk to Celestin.", "NSCameraUsageDescription": "Only when you choose to show it something.", "NSAudioCaptureUsageDescription": "So Celestin can hear what your Mac plays, when you share your screen.", "NSAppleEventsUsageDescription": "So Celestin can use apps for you." } },
+    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "icon": "icon.png", "identity": "-", "x64ArchFiles": "Contents/Resources/hands/tools/hands-mac", "hardenedRuntime": false, "artifactName": "Celestin-Mac.dmg", "extendInfo": { "NSMicrophoneUsageDescription": "So you can talk to Celestin.", "NSCameraUsageDescription": "Only when you choose to show it something.", "NSAudioCaptureUsageDescription": "So Celestin can hear what your Mac plays, when you share your screen.", "NSAppleEventsUsageDescription": "So Celestin can use apps for you." } },
     "linux": { "target": [{ "target": "AppImage", "arch": ["x64"] }], "icon": "icon.png", "category": "Utility", "artifactName": "Celestin-Linux.AppImage" }
   }
 }
