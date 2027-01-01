@@ -1,10 +1,10 @@
-// Celestin Connector: the apps on this computer, for Celestin in your browser.
+// Celestin Hands Off, on this computer: its hands and eyes here, and the apps on it, for Celestin in your browser.
 //
 // Any MCP server (the same ones Claude Desktop uses: Blender, Figma, Unity, your files, GitHub, a database...) runs here,
 // and Celestin talks to it over http://127.0.0.1:8765. Servers come from connections.json beside this file and, if you
 // use Claude Desktop, from its own config, so whatever you've set up for Claude works in Celestin too.
 //
-//   node tools/connector.mjs            (or double-click "CONNECT APPS.bat")
+//   double-click "HANDS OFF.vbs"        (no window: a small Celestin icon beside the clock says it's on; or: node tools/connector.mjs)
 //
 // connections.json looks like Claude Desktop's:
 //   { "mcpServers": { "blender": { "command": "uvx", "args": ["blender-mcp"] },
@@ -12,7 +12,7 @@
 //                     "some-online-one": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ..." } } } }
 //
 // Only Celestin can use it: it listens on this computer alone, answers only Celestin's own pages, and wants the
-// pairing code it prints (paste it into Celestin once, under Connect apps).
+// pairing code it makes (its icon's Open Celestin pairs the browser by itself).
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -32,6 +32,7 @@ const codeFile = join(here, ".connector-code");
 const CODE = existsSync(codeFile) ? readFileSync(codeFile, "utf8").trim() : randomBytes(9).toString("base64url");
 if (!existsSync(codeFile)) writeFileSync(codeFile, CODE);
 
+if (!existsSync(join(here, "connections.json"))) { try { writeFileSync(join(here, "connections.json"), JSON.stringify({ mcpServers: { browser: { command: "npx", args: ["-y", "@playwright/mcp@latest"] } } }) + "\n"); } catch {} }
 function readJson(p) { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
 function servers() {
 	const claude = process.platform === "win32" ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Claude", "claude_desktop_config.json")
@@ -93,7 +94,7 @@ async function relay(s, req, body) {
 }
 
 // (one thing going wrong never turns it off: said in its window, and it carries on)
-const oops = (e) => { if (e && e.code === "EADDRINUSE" && e.syscall === "listen") { console.log("\n  Celestin Connector is already on, in another window. This one can be closed.\n"); process.exit(0); } console.log("  (something went wrong, and it carries on: " + String((e && e.message) || e).slice(0, 200) + ")"); };
+const oops = (e) => { if (e && e.code === "EADDRINUSE" && e.syscall === "listen") { console.log("\n  Celestin Hands Off is already on.\n"); if (process.argv.includes("--open")) openCelestin(); setTimeout(() => process.exit(0), 300); return; } console.log("  (something went wrong, and it carries on: " + String((e && e.message) || e).slice(0, 200) + ")"); };
 process.on("uncaughtException", oops);
 process.on("unhandledRejection", oops);
 http.createServer(async (req, res) => {
@@ -102,12 +103,14 @@ http.createServer(async (req, res) => {
 	const cors = allowed && origin ? { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Headers": "authorization, content-type, accept, mcp-session-id, mcp-protocol-version", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Expose-Headers": "mcp-session-id", "Access-Control-Allow-Private-Network": "true" } : {};
 	const send = (status, obj, extra = {}) => { res.writeHead(status, { "Content-Type": "application/json", ...cors, ...extra }); res.end(obj == null ? "" : JSON.stringify(obj)); };
 	if (req.method === "OPTIONS") { res.writeHead(allowed ? 204 : 403, cors); return res.end(); }
-	if (!allowed) return send(403, { error: "Only Celestin can use this connector." });
+	if (!allowed) return send(403, { error: "Only Celestin can use this." });
 	const u0 = new URL(req.url, "http://x");
 	if (u0.pathname === "/vault" || u0.pathname.startsWith("/vault/")) return vaultRoute(req, res, u0);
-	if ((req.headers.authorization || "") !== "Bearer " + CODE) return send(401, { error: "Wrong pairing code. Copy it from the connector's window." });
+	if ((req.headers.authorization || "") !== "Bearer " + CODE) return send(401, { error: "Wrong pairing code. Open Celestin from its icon beside the clock to pair this browser." });
 	const url = new URL(req.url, "http://x");
 	if (url.pathname === "/far") return farRoute(req, send);
+	// (turned off from the page: the answer goes out first)
+	if (url.pathname === "/off" && req.method === "POST") { send(200, { off: true }); setTimeout(() => process.exit(0), 200); return; }
 	const all = servers();
 	if (req.method === "GET" && url.pathname === "/servers") return send(200, { servers: Object.entries(all).map(([name, s]) => ({ name, url: "http://127.0.0.1:" + PORT + "/" + name + "/mcp", kind: s.url ? "online" : "local" })) });
 	const m = url.pathname.match(/^\/([\w-]+)\/mcp$/);
@@ -141,11 +144,20 @@ http.createServer(async (req, res) => {
 		return send(500, { jsonrpc: "2.0", error: { code: -32603, message: String(e.message || e) } });
 	}
 }).listen(PORT, "127.0.0.1", () => {
-	const names = Object.keys(servers());
-	console.log("\n  Celestin Connector is on. Leave this window open while you use Celestin.\n");
-	console.log("  Pairing code (paste it into Celestin, under Connect apps):  " + CODE + "\n");
-	console.log("  Apps: " + (names.length ? names.join(", ") : "none yet. Add them to tools/connections.json (see connections.example.json)") + "\n");
+	console.log("\n  Celestin Hands Off is on.  Pairing code: " + CODE + "\n  Apps: " + Object.keys(servers()).join(", ") + "\n");
+	// (ready before it's first needed, so the first click doesn't wait for it; and its icon beside the clock)
+	if (WIN && !process.env.CELESTIN_HANDS_DRY && !process.env.CELESTIN_NO_TRAY) hand("tray " + b64(join(here, "..", "icons", "icon-192.png")) + " " + (existsSync(BOOT_LINK) ? 1 : 0)).catch(() => {});
+	if (process.argv.includes("--open")) openCelestin();
 });
+// Celestin in the browser, already paired with this computer (the part after # never leaves the browser)
+function openCelestin() { const u = "https://celestin.pages.dev/#pair=" + CODE; spawn(WIN ? "rundll32" : process.platform === "darwin" ? "open" : "xdg-open", WIN ? ["url.dll,FileProtocolHandler", u] : [u], { detached: true, stdio: "ignore", windowsHide: true }).unref(); }
+// on by itself when the computer starts: a shortcut in the user's own Startup folder, which they can see and delete
+const BOOT_LINK = join(process.env.APPDATA || homedir(), "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Celestin Hands Off.lnk");
+async function startWithWindows(on) {
+	if (!on) { try { unlinkSync(BOOT_LINK); } catch {} return; }
+	const q = (x) => "'" + String(x).replace(/'/g, "''") + "'", vbs = join(here, "..", "HANDS OFF.vbs");
+	await new Promise((done) => { const c = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + q(BOOT_LINK) + ");$s.TargetPath='wscript.exe';$s.Arguments=" + q('"' + vbs + '" quiet') + ";$s.WorkingDirectory=" + q(join(here, "..")) + ";$s.Save()"], { windowsHide: true }); c.on("close", done); c.on("error", done); });
+}
 
 // ------------------------------------------------------------------ this computer itself
 // What an engineer at this computer does: run commands and programs (and keep long ones going in the background), read,
@@ -165,7 +177,7 @@ const COMPUTER = [
 	["send_input", "Type a line into a running background job, as if typed into its console and Enter pressed (a command into a game server or a REPL, an answer to a prompt it's waiting on). Returns what it printed after; wait_for waits for the reply you expect.", { id: S("the job id"), text: S("what to type"), enter: { type: "boolean", description: "press Enter after it (default true)" }, wait_for: S("a regular expression to wait for in what it prints next"), timeout_seconds: N("how long to wait, default 3 (60 with wait_for), at most 600"), match: S("only return the lines matching this regular expression") }, ["id", "text"]],
 	["stop_job", "Stop a background job (and everything it started).", { id: S("the job id") }, ["id"]],
 	["read_file", "Read a text file, with line numbers (or look at an image file)." + (existsSync(join(here, "..", "CELESTIN.md")) ? " Celestin's own code is in " + resolve(here, "..") + ": to change Celestin itself, start with its CELESTIN.md." : ""), { path: S("the file (absolute, or from the user's home folder)"), offset: N("the first line, from 1"), limit: N("how many lines, default 2000") }, ["path"]],
-	["write_file", "Create a file or replace all of it (the folders are made as needed).", { path: S("the file"), content: S("everything that goes in it") }, ["path", "content"]],
+	["write_file", "Create a file or replace all of it (the folders are made as needed).", { path: S("the file"), content: S("everything that goes in it"), show: { type: "boolean", description: "write it in front of them: their code editor (VS Code) opens on it and the code appears as it's written. Use it when they're there watching you build" } }, ["path", "content"]],
 	["edit_file", "Change part of a file: old_text (exactly as it is in the file, appearing once unless replace_all) becomes new_text.", { path: S("the file"), old_text: S("the exact text to replace"), new_text: S("what it becomes"), replace_all: { type: "boolean", description: "replace every copy" } }, ["path", "old_text", "new_text"]],
 	["changes", "What Celestin has changed in files on this computer (with write_file and edit_file), newest first, each with an id: every one can be undone.", { path: S("only changes under this folder or file"), limit: N("how many, default 40") }, []],
 	["undo_changes", "Put files back exactly as they were before changes made with write_file or edit_file: the given change ids, every change since a change id (that one included), or the last N. A file that didn't exist before is removed. Undoing is kept too, so it can be undone the same way.", { ids: S("change ids, separated by commas"), since: S("a change id: it and everything after it"), last: N("the last this many changes"), path: S("with last: only changes under this folder or file") }, []],
@@ -175,7 +187,7 @@ const COMPUTER = [
 	["screenshot", "See the user's whole screen right now, as a picture whose pixels are what act's x and y mean. frames (2 to 8) watches it move: that many pictures, every_ms apart (a game, a video, a match: what changed between them). For something small, give x, y, w, h (a part of the last picture, in its pixels) to see just that part enlarged: act's x and y are then pixels in the enlarged one, so the aim is exact. Their camera, stream and photos windows are blacked out unless user_named.", { x: N("left edge of the part to enlarge"), y: N("its top edge"), w: N("its width"), h: N("its height"), user_named: { type: "boolean", description: "true only when the user's own words named their camera, stream, photos or screenshots" }, frames: N("2 to 8 pictures, to see movement"), every_ms: N("time between them, 100 to 3000 ms") }, []],
 	["recall_screen", "Celestin's memory of what it has seen on this screen: every screenshot it took, kept on this computer only (the newest 500). Find what was there by the window's title or app (query) and/or about how long ago (minutes_ago), up to 4 pictures. Use it instead of opening something again: to draw or describe someone or something that was on screen (never open their camera for that), remember a number, pick up where a job was. forget: true deletes all of it, when the user asks.", { query: S("words in the window's title or app, like twitch"), minutes_ago: N("about how long ago"), forget: { type: "boolean", description: "delete everything it remembers seeing" } }, []],
 	["windows", "The windows open on the user's computer right now: each one's title and app, and which one is in front. To work in one, give its title (or part of it) as act's window.", {}, []],
-	["act", "Use the mouse and keyboard on the user's computer, the way a person does: for any desktop app or game (Roblox, Minecraft, a program that has no website), or anything the browse tools can't reach. Look first with screenshot: x and y are pixels in the last screenshot. Steps run in order, each {do, ...}: click {name} presses the control with that name in the front window (a button, menu item, tab, link or setting, found through Windows' accessibility, so it can't miss: use it whenever the thing has a name; nth picks among several), or click {x, y, button: left|right|middle, count: 2 for a double click} at a spot; find {name} lists the controls named like that and where they are; expect {name, ms} waits until something with that name is there (the page, window, menu or setting asked for) and says so if it isn't: end with it, so it's proven it got where the user asked; move {x, y}; drag {x, y, to_x, to_y}; look {dx, dy, ms} turns a game's camera by moving the mouse that far (dx right, dy down), over ms; scroll {x, y, amount: notches, + down, - up}; type {text}; press {key} taps a key or combo (enter, esc, space, tab, ctrl+s, alt+tab, f5); hold {key, ms} holds keys down for that long (w for 2000 ms walks forward in most games; w+shift runs; w+a goes diagonally); down {key} / up {key} keep a key or mouse_left / mouse_right held across the steps that follow (hold mouse_left to mine in Minecraft while you look); wait {ms}. Everything held is let go at the end. It brings window to the front first when given, and returns a screenshot of how it ended: look at it before the next move. While it works, Celestin's own cursor (purple, marked Celestin) moves to each spot and a bar at the bottom of their screen says what it's doing, with an X that stops it at once; the user's own pointer stays theirs (after a click it's put back where they left it). Before clicking a spot it checks what's there. It never opens or clicks their camera, OBS or stream, photos or screenshots unless user_named. After acting, check the screenshot shows exactly what was asked (the right page, the setting changed); if not, fix it before saying it's done. Never buy anything, type a password or card, or accept terms with it.", { steps: { type: "array", description: "what to do, in order", items: { type: "object", properties: { do: { type: "string", enum: ["click", "find", "expect", "move", "drag", "look", "scroll", "type", "press", "hold", "down", "up", "wait"] }, name: S("click, find or expect: the control's name as it shows (Settings, Save, Wi-Fi)"), nth: N("which of several matches (1 is the best match)"), x: N("from the left of the last screenshot, in its pixels"), y: N("from the top of the last screenshot, in its pixels"), to_x: N("where a drag ends"), to_y: N("where a drag ends"), dx: N("look: how far right (negative: left)"), dy: N("look: how far down (negative: up)"), button: S("left, right or middle"), count: N("clicks (2: a double click)"), amount: N("scroll notches"), text: S("what to type"), key: S("a key or keys joined by +, like w, space, ctrl+c, w+shift, mouse_left"), ms: N("how long, in milliseconds") }, required: ["do"] } }, window: S("part of the title of the window to do it in (from windows), brought to the front first"), what: S("what this does, in a few words, as the user will see it on Celestin's bar (like: walk to the tree and mine it)"), user_named: { type: "boolean", description: "true only when the user's own words named the camera, OBS or stream app, photos or screenshots this needs" } }, ["what"]],
+	["act", "Use the mouse and keyboard on the user's computer, the way a person does: for any desktop app or game (Roblox, Minecraft, a program that has no website), or anything the browse tools can't reach. Look first with screenshot: x and y are pixels in the last screenshot. Steps run in order, each {do, ...}: click {name} presses the control with that name in the front window (a button, menu item, tab, link or setting, found through Windows' accessibility, so it can't miss: use it whenever the thing has a name; nth picks among several), or click {x, y, button: left|right|middle, count: 2 for a double click} at a spot; find {name} lists the controls named like that and where they are; expect {name, ms} waits until something with that name is there (the page, window, menu or setting asked for) and says so if it isn't: end with it, so it's proven it got where the user asked; move {x, y}; drag {x, y, to_x, to_y}; draw {svg, x, y, to_x, to_y} draws any picture with the mouse in an app or game: write it as an SVG of outlines (paths, lines, circles; no fills), and x, y to to_x, to_y is the canvas it's fitted into (pick a colour or brush with a click first, one draw for each colour); or strokes: [[x,y,x,y,...], ...] in screenshot pixels; look {dx, dy, ms} turns a game's camera by moving the mouse that far (dx right, dy down), over ms; scroll {x, y, amount: notches, + down, - up}; type {text}; press {key} taps a key or combo (enter, esc, space, tab, ctrl+s, alt+tab, f5); hold {key, ms} holds keys down for that long (w for 2000 ms walks forward in most games; w+shift runs; w+a goes diagonally); down {key} / up {key} keep a key or mouse_left / mouse_right held across the steps that follow (hold mouse_left to mine in Minecraft while you look); wait {ms}. Everything held is let go at the end. It brings window to the front first when given, and returns a screenshot of how it ended: look at it before the next move. While it works, Celestin's own cursor (purple, marked Celestin) moves to each spot and a bar at the bottom of their screen says what it's doing, with an X that stops it at once; the user's own pointer stays theirs (after a click it's put back where they left it). Before clicking a spot it checks what's there. It never opens or clicks their camera, OBS or stream, photos or screenshots unless user_named. After acting, check the screenshot shows exactly what was asked (the right page, the setting changed); if not, fix it before saying it's done. Never buy anything, type a password or card, or accept terms with it.", { steps: { type: "array", description: "what to do, in order", items: { type: "object", properties: { do: { type: "string", enum: ["click", "find", "expect", "move", "drag", "draw", "look", "scroll", "type", "press", "hold", "down", "up", "wait"] }, name: S("click, find or expect: the control's name as it shows (Settings, Save, Wi-Fi)"), nth: N("which of several matches (1 is the best match)"), x: N("from the left of the last screenshot, in its pixels"), y: N("from the top of the last screenshot, in its pixels"), to_x: N("where a drag ends"), to_y: N("where a drag ends"), dx: N("look: how far right (negative: left)"), dy: N("look: how far down (negative: up)"), button: S("left, right or middle"), count: N("clicks (2: a double click)"), amount: N("scroll notches"), svg: S("draw: the picture as SVG"), strokes: { type: "array", description: "draw: lines as [x,y,x,y,...]", items: { type: "array", items: { type: "number" } } }, text: S("what to type"), key: S("a key or keys joined by +, like w, space, ctrl+c, w+shift, mouse_left"), ms: N("how long, in milliseconds") }, required: ["do"] } }, window: S("part of the title of the window to do it in (from windows), brought to the front first"), what: S("what this does, in a few words, as the user will see it on Celestin's bar (like: walk to the tree and mine it)"), user_named: { type: "boolean", description: "true only when the user's own words named the camera, OBS or stream app, photos or screenshots this needs" } }, ["what"]],
 	["browse_open", "Open a website in Celestin's own browser window on the user's computer (they can see it; sites they've signed in to there stay signed in). Returns the page's words and its links, buttons and fields, numbered.", { url: S("the address") }, ["url"]],
 	["browse_read", "Read the open page again (after it changed), with its controls numbered.", {}, []],
 	["browse_click", "Click a link or button on the open page by its number (from browse_open or browse_read). Returns the page after.", { n: N("its number"), what: S("what it is, in a few words, as the user will see it when asked (like: the Post button)") }, ["n", "what"]],
@@ -1217,7 +1229,9 @@ async function useComputer1(name, a) {
 		const p = at(a.path);
 		mkdirSync(dirname(p), { recursive: true });
 		remember(p, "write");
+		const shown = a.show ? await writeInFront(p, String(a.content ?? "")) : "";
 		writeFileSync(p, String(a.content ?? ""));
+		if (a.show) return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines)" + (shown ? ", in front of them in " + shown : " (there's no code editor here to show it in)") + ".");
 		return text("Wrote " + p + " (" + String(a.content ?? "").split("\n").length + " lines).");
 	}
 	if (name === "edit_file") {
@@ -1328,7 +1342,7 @@ const HANDS_CS = [
 	" protected override CreateParams CreateParams { get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; if (through) p.ExStyle |= 0x20 | 0x80000; return p; } }",
 	"}",
 	"[DllImport(\"user32.dll\")] static extern short GetAsyncKeyState(int k);",
-	"public static Glass Bar, Arrow; static Label BarText; static volatile bool FaceUp; static float Dpi = 1f; static int AX = -1, AY = -1;",
+	"public static Glass Bar, Arrow; static Label BarText; static volatile bool FaceUp; static bool BarUp = true; static float Dpi = 1f; static int AX = -1, AY = -1;",
 	"static Thread FaceThread; static ManualResetEvent FaceReady = new ManualResetEvent(false);",
 	"static int Sc(double v) { return (int)Math.Round(v * Dpi); }",
 	"static void RoundTop(Form f, int r) { GraphicsPath p = new GraphicsPath(); int w = f.Width, h = f.Height; p.AddArc(0, 0, r * 2, r * 2, 180, 90); p.AddArc(w - r * 2, 0, r * 2, r * 2, 270, 90); p.AddLine(w, r, w, h); p.AddLine(w, h, 0, h); p.CloseFigure(); f.Region = new Region(p); }",
@@ -1340,7 +1354,7 @@ const HANDS_CS = [
 	" Label x = new Label(); x.Text = \"\\u2715\"; x.ForeColor = Color.FromArgb(200, 200, 210); x.BackColor = Color.FromArgb(44, 44, 54); x.Font = new Font(\"Segoe UI\", 9f, FontStyle.Bold); x.TextAlign = ContentAlignment.MiddleCenter; x.Cursor = Cursors.Hand; x.SetBounds(Sc(360 - 40), Sc(6), Sc(30), Sc(24));",
 	" x.MouseEnter += delegate { x.BackColor = Color.FromArgb(220, 50, 60); x.ForeColor = Color.White; };",
 	" x.MouseLeave += delegate { x.BackColor = Color.FromArgb(44, 44, 54); x.ForeColor = Color.FromArgb(200, 200, 210); };",
-	" x.Click += delegate { Console.Out.WriteLine(\"STOP\"); Console.Out.Flush(); BarText.Text = \"Stopped\"; };",
+	" x.Click += delegate { Halt = true; Console.Out.WriteLine(\"STOP\"); Console.Out.Flush(); BarText.Text = \"Stopped\"; };",
 	" Bar.Controls.Add(BarText); Bar.Controls.Add(x); RoundTop(Bar, Sc(12));",
 	" Arrow = new Glass(true); Arrow.BackColor = Color.FromArgb(255, 0, 255); Arrow.TransparencyKey = Arrow.BackColor; Arrow.Size = new Size(Sc(96), Sc(40));",
 	" Arrow.Paint += delegate (object s, PaintEventArgs e) {",
@@ -1356,15 +1370,51 @@ const HANDS_CS = [
 	"}",
 	"static void FaceMain() { try { FaceBuild(); } catch { } FaceReady.Set(); Application.Run(); }",
 	"static void OnUi(MethodInvoker m) { if (Bar == null || !Bar.IsHandleCreated) return; try { Bar.Invoke(m); } catch { } }",
-	"static void FaceOn(string what) {",
-	" if (FaceThread == null) { FaceThread = new Thread(FaceMain); FaceThread.SetApartmentState(ApartmentState.STA); FaceThread.IsBackground = true; FaceThread.Start(); }",
-	" if (!FaceReady.WaitOne(3000) || Bar == null) throw new Exception(\"Celestin's bar didn't start.\");",
+	"// ---- the small Celestin icon beside the clock: the only thing that shows that it's on. Open it, stop it, turn it off",
+	"static NotifyIcon Icon1; static ToolStripMenuItem Boot1;",
+	"static void Said(string s) { Console.Out.WriteLine(s); Console.Out.Flush(); }",
+	"static void UiUp() { if (FaceThread == null) { FaceThread = new Thread(FaceMain); FaceThread.SetApartmentState(ApartmentState.STA); FaceThread.IsBackground = true; FaceThread.Start(); } if (!FaceReady.WaitOne(3000) || Bar == null) throw new Exception(\"Celestin's bar didn't start.\"); }",
+	"static void TrayOn(string pic, bool boot) {",
+	" UiUp();",
+	" OnUi(delegate {",
+	"  if (Icon1 != null) { Boot1.Checked = boot; return; }",
+	"  Icon1 = new NotifyIcon(); Icon1.Text = \"Celestin Hands Off is on\";",
+	"  try { using (Bitmap b = new Bitmap(pic)) using (Bitmap s = new Bitmap(b, new Size(32, 32))) Icon1.Icon = System.Drawing.Icon.FromHandle(s.GetHicon()); } catch { Icon1.Icon = SystemIcons.Application; }",
+	"  ContextMenuStrip m = new ContextMenuStrip();",
+	"  m.Items.Add(\"Open Celestin\", null, delegate { Said(\"OPEN\"); });",
+	"  m.Items.Add(\"Stop what it's doing\", null, delegate { Halt = true; Said(\"STOP\"); });",
+	"  Boot1 = new ToolStripMenuItem(\"Start with Windows\"); Boot1.Checked = boot; Boot1.Click += delegate { Boot1.Checked = !Boot1.Checked; Said(Boot1.Checked ? \"BOOT 1\" : \"BOOT 0\"); }; m.Items.Add(Boot1);",
+	"  m.Items.Add(new ToolStripSeparator());",
+	"  m.Items.Add(\"Turn off\", null, delegate { Icon1.Visible = false; Said(\"QUIT\"); });",
+	"  Icon1.ContextMenuStrip = m; Icon1.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Said(\"OPEN\"); };",
+	"  Icon1.Visible = true;",
+	" });",
+	"}",
+	"static void TrayOff() { OnUi(delegate { if (Icon1 != null) { Icon1.Visible = false; Icon1.Dispose(); Icon1 = null; } }); }",
+	"// ---- one stroke of a drawing, along its points, smoothly and fast; the X (or the user's own button) ends it at once",
+	"static volatile bool Halt;",
+	"static string Stroke(string pts, double speed, string b) {",
+	" string[] ps = pts.Split(' '); uint f = b == \"right\" ? 0x0008u : b == \"middle\" ? 0x0020u : 0x0002u; double lx = 0, ly = 0; bool down = false; Halt = false;",
+	" try {",
+	"  for (int i = 0; i < ps.Length; i++) {",
+	"   string[] q = ps[i].Split(','); double x = double.Parse(q[0], System.Globalization.CultureInfo.InvariantCulture), y = double.Parse(q[1], System.Globalization.CultureInfo.InvariantCulture);",
+	"   if (!down) { SetCursorPos((int)Math.Round(x), (int)Math.Round(y)); Thread.Sleep(16); Send(Mouse(0, 0, 0, f)); down = true; Thread.Sleep(12); lx = x; ly = y; if (ps.Length == 1) { Send(Mouse(1, 0, 0, 1)); Thread.Sleep(10); } continue; }",
+	"   double d = Math.Sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly)); int n = Math.Max(1, (int)Math.Ceiling(d / speed));",
+	"   for (int k = 1; k <= n; k++) { if (Halt) return \"halted\"; double t = (double)k / n; int cx = (int)Math.Round(lx + (x - lx) * t), cy = (int)Math.Round(ly + (y - ly) * t); SetCursorPos(cx, cy); Send(Mouse(0, 0, 0, 1)); if (FaceUp && k % 3 == 0) { AX = cx; AY = cy; OnUi(delegate { Arrow.Location = new Point(cx + 2, cy + 2); }); } Thread.Sleep(4); }",
+	"   lx = x; ly = y;",
+	"  }",
+	"  Thread.Sleep(12);",
+	" } finally { if (down) Send(Mouse(0, 0, 0, f << 1)); }",
+	" return \"drawn\";",
+	"}",
+	"static void FaceOn(string what, bool bar) {",
+	" UiUp();",
 	" OnUi(delegate {",
 	"  BarText.Text = \"Celestin: \" + what;",
 	"  Rectangle wa = Screen.PrimaryScreen.WorkingArea; Bar.Location = new Point(wa.Left + (wa.Width - Bar.Width) / 2, wa.Bottom - Bar.Height);",
 	"  if (AX < 0) { AX = wa.Left + wa.Width / 2; AY = wa.Bottom - Bar.Height - Sc(60); }",
 	"  Arrow.Location = new Point(AX - 1, AY - 1);",
-	"  Bar.Visible = true; Arrow.Visible = true; Bar.TopMost = true; Arrow.TopMost = true;",
+	"  BarUp = bar; Bar.Visible = bar; Arrow.Visible = true; Bar.TopMost = true; Arrow.TopMost = true;",
 	" });",
 	" FaceUp = true;",
 	"}",
@@ -1461,9 +1511,11 @@ const HANDS_CS = [
 	"public static string Run(string line) {",
 	" string[] a = line.Split(' ');",
 	" switch (a[0]) {",
-	"  case \"face\": FaceOn(Un(a[1])); return \"OK\";",
+	"  case \"face\": FaceOn(Un(a[1]), a.Length < 3 || a[2] != \"0\"); return \"OK\";",
 	"  case \"faceoff\": FaceOff(); return \"OK\";",
-	"  case \"veil\": { if (FaceUp) { bool v = a[1] == \"1\"; OnUi(delegate { Bar.Visible = v; Arrow.Visible = v; }); if (!v) Thread.Sleep(40); } return \"OK\"; }",
+	"  case \"tray\": TrayOn(Un(a[1]), a[2] == \"1\"); return \"OK\";",
+	"  case \"stroke\": return \"OK \" + Stroke(Un(a[1]), double.Parse(a[2], System.Globalization.CultureInfo.InvariantCulture), a.Length > 3 ? a[3] : \"left\");",
+	"  case \"veil\": { if (FaceUp) { bool v = a[1] == \"1\"; OnUi(delegate { Bar.Visible = v && BarUp; Arrow.Visible = v; }); if (!v) Thread.Sleep(40); } return \"OK\"; }",
 	"  case \"ai\": Glide(int.Parse(a[1]), int.Parse(a[2])); return \"OK\";",
 	"  case \"tap\": Tap(int.Parse(a[1]), int.Parse(a[2]), a[3], int.Parse(a[4])); return \"OK\";",
 	"  case \"at\": return \"OK \" + B64(What(int.Parse(a[1]), int.Parse(a[2])));",
@@ -1507,6 +1559,9 @@ function hands() {
 			h.buf = h.buf.slice(i + 1);
 			if (line === "READY") { h.isReady(true); try { unlinkSync(file); } catch {} }
 			else if (line === "STOP") DESK.stopAt = Date.now();
+			else if (line === "OPEN") openCelestin();
+			else if (line === "QUIT") process.exit(0);
+			else if (/^BOOT [01]$/.test(line)) startWithWindows(line.endsWith("1")).catch(() => {});
 			else if (/^(OK|ERR)\b/.test(line)) { const w = h.q.shift(); if (w) w(line); }
 		}
 	});
@@ -1519,7 +1574,7 @@ function hands() {
 }
 async function hand(cmd) {
 	// (CELESTIN_HANDS_DRY: a test of the steps that sends nothing, the pointer kept in memory)
-	if (process.env.CELESTIN_HANDS_DRY && /^(move|to|btn|wheel|key|text|focus|pos|face|faceoff|veil|ai|tap|at|find|hit|fg|shot|spot)\b/.test(cmd)) {
+	if (process.env.CELESTIN_HANDS_DRY && /^(move|to|btn|wheel|key|text|focus|pos|face|faceoff|veil|ai|tap|at|find|hit|fg|shot|spot|stroke|tray)\b/.test(cmd)) {
 		const D = hand.dry || (hand.dry = { x: 500, y: 500, log: [] }), p = cmd.split(" ");
 		D.log.push(cmd.slice(0, 80));
 		if (p[0] === "to") { D.x = +p[1]; D.y = +p[2]; }
@@ -1651,6 +1706,82 @@ const keysOf = (k) => String(k || "").split("+").filter((x) => x.trim()).map(key
 const keyId = (k) => (k.mouse ? "m:" + k.mouse : "k:" + k.vk);
 async function keyDown(k) { if (k.mouse) await hand("btn " + k.mouse + " down"); else await hand("key " + k.vk + " down " + (EXTENDED.has(k.vk) ? 1 : 0)); }
 async function keyUp(k) { if (k.mouse) await hand("btn " + k.mouse + " up"); else await hand("key " + k.vk + " up " + (EXTENDED.has(k.vk) ? 1 : 0)); }
+// A drawing as strokes of the mouse: lines given as points, or an SVG (the way a model describes any picture best), fitted
+// into the part of the picture given, drawn one stroke at a time. Works in any app or game that draws with the mouse
+function strokesOf(st) {
+	const out = [], add = (pts) => { if (pts.length) out.push(pts); };
+	for (const s of Array.isArray(st.strokes) ? st.strokes : []) { const n = (Array.isArray(s) ? s.flat() : String(s).match(/-?[\d.]+/g) || []).map(Number).filter(Number.isFinite), p = []; for (let i = 0; i + 1 < n.length; i += 2) p.push([n[i], n[i + 1]]); add(p); }
+	const svg = String(st.svg || "");
+	const at = (tag, k, d = 0) => { const m = new RegExp("(?:^|\\s)" + k + "\\s*=\\s*[\"']([^\"']*)", "i").exec(tag); return m ? parseFloat(m[1]) : d; };
+	for (const m of svg.matchAll(/<(path|line|polyline|polygon|rect|circle|ellipse)\b([^>]*)>/gi)) {
+		const t = m[1].toLowerCase(), g = m[2];
+		if (t === "path") { const d = /(?:^|\s)d\s*=\s*["']([^"']*)/i.exec(g); if (d) for (const p of pathPoints(d[1])) add(p); }
+		else if (t === "line") add([[at(g, "x1"), at(g, "y1")], [at(g, "x2"), at(g, "y2")]]);
+		else if (t === "rect") { const x = at(g, "x"), y = at(g, "y"), w = at(g, "width"), h = at(g, "height"); add([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]); }
+		else if (t === "circle" || t === "ellipse") { const cx = at(g, "cx"), cy = at(g, "cy"), rx = at(g, t === "circle" ? "r" : "rx"), ry = at(g, t === "circle" ? "r" : "ry"), p = []; for (let i = 0; i <= 40; i++) p.push([cx + rx * Math.cos((i / 20) * Math.PI), cy + ry * Math.sin((i / 20) * Math.PI)]); add(p); }
+		else { const n = (/points\s*=\s*["']([^"']*)/i.exec(g) || ["", ""])[1].match(/-?[\d.]+/g) || [], p = []; for (let i = 0; i + 1 < n.length; i += 2) p.push([+n[i], +n[i + 1]]); if (t === "polygon" && p.length) p.push(p[0]); add(p); }
+	}
+	// (the SVG's own frame, so a picture keeps its shape and its margins)
+	const vb = /viewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(svg);
+	return { strokes: out.slice(0, 600), box: vb ? vb.slice(1).map(Number) : null };
+}
+// an SVG path as points: every command it has (moves, lines, curves, arcs), curves cut into short lines
+function pathPoints(d) {
+	const tk = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [], out = [];
+	let i = 0, c = "", x = 0, y = 0, sx = 0, sy = 0, px = 0, py = 0, pc = "", cur = [];
+	const n = () => Number(tk[i++]), put = (a, b) => { x = a; y = b; cur.push([x, y]); };
+	const cubic = (x1, y1, x2, y2, ex, ey) => { const X = x, Y = y, k = Math.max(4, Math.min(40, Math.ceil((Math.hypot(x1 - X, y1 - Y) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(ex - x2, ey - y2)) / 6))); for (let j = 1; j <= k; j++) { const t = j / k, u = 1 - t; put(u * u * u * X + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * ex, u * u * u * Y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * ey); } px = x2; py = y2; };
+	while (i < tk.length && out.length < 600) {
+		if (/[a-zA-Z]/.test(tk[i])) c = tk[i++]; else if (!c) { i++; continue; }
+		const C = c.toUpperCase(), rel = c !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+		if (C === "Z") { if (cur.length) put(sx, sy); pc = "Z"; c = ""; continue; }
+		if (i >= tk.length) break;
+		if (C === "M") { if (cur.length > 0) out.push(cur); cur = []; put(ox + n(), oy + n()); sx = x; sy = y; c = rel ? "l" : "L"; }
+		else if (C === "L") put(ox + n(), oy + n());
+		else if (C === "H") put(ox + n(), y);
+		else if (C === "V") put(x, oy + n());
+		else if (C === "C") { const a = [n(), n(), n(), n(), n(), n()]; cubic(ox + a[0], oy + a[1], ox + a[2], oy + a[3], ox + a[4], oy + a[5]); }
+		else if (C === "S") { const a = [n(), n(), n(), n()], r = /[CS]/.test(pc); cubic(r ? 2 * x - px : x, r ? 2 * y - py : y, ox + a[0], oy + a[1], ox + a[2], oy + a[3]); }
+		else if (C === "Q" || C === "T") { const r = /[QT]/.test(pc), qx = C === "Q" ? ox + n() : r ? 2 * x - px : x, qy = C === "Q" ? oy + n() : r ? 2 * y - py : y, ex = ox + n(), ey = oy + n(), X = x, Y = y; cubic(X + (2 / 3) * (qx - X), Y + (2 / 3) * (qy - Y), ex + (2 / 3) * (qx - ex), ey + (2 / 3) * (qy - ey), ex, ey); px = qx; py = qy; }
+		else if (C === "A") {
+			let rx = Math.abs(n()), ry = Math.abs(n()); const ph = (n() * Math.PI) / 180, la = n(), sw = n(), ex = ox + n(), ey = oy + n(), X = x, Y = y;
+			if (!rx || !ry) { put(ex, ey); pc = C; continue; }
+			const co = Math.cos(ph), si = Math.sin(ph), dx = (X - ex) / 2, dy = (Y - ey) / 2, x1 = co * dx + si * dy, y1 = -si * dx + co * dy, l = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+			if (l > 1) { rx *= Math.sqrt(l); ry *= Math.sqrt(l); }
+			const k = (la === sw ? -1 : 1) * Math.sqrt(Math.max(0, (rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1) / (rx * rx * y1 * y1 + ry * ry * x1 * x1))), cx1 = (k * rx * y1) / ry, cy1 = (-k * ry * x1) / rx, cx = co * cx1 - si * cy1 + (X + ex) / 2, cy = si * cx1 + co * cy1 + (Y + ey) / 2;
+			const a0 = Math.atan2((y1 - cy1) / ry, (x1 - cx1) / rx); let da = Math.atan2((-y1 - cy1) / ry, (-x1 - cx1) / rx) - a0;
+			if (sw && da < 0) da += 2 * Math.PI; if (!sw && da > 0) da -= 2 * Math.PI;
+			const m = Math.max(4, Math.ceil(Math.abs(da) / 0.16));
+			for (let j = 1; j <= m; j++) { const t = a0 + (da * j) / m; put(cx + rx * Math.cos(t) * co - ry * Math.sin(t) * si, cy + rx * Math.cos(t) * si + ry * Math.sin(t) * co); }
+		} else { i++; }
+		pc = C;
+	}
+	if (cur.length) out.push(cur);
+	return out;
+}
+async function drawing(st, px) {
+	const { strokes, box } = strokesOf(st);
+	if (!strokes.length) throw new Error("draw needs svg (a picture as SVG lines and paths) or strokes ([[x,y,x,y,...], ...]).");
+	const num = (k) => Number(st[k]), fit = [num("x"), num("y"), num("to_x"), num("to_y")].every(Number.isFinite);
+	let map = ([x, y]) => px(x, y);
+	if (st.svg || fit) {
+		if (!fit) throw new Error("draw needs x, y, to_x and to_y: the part of the screenshot to draw in (the canvas).");
+		const all = strokes.flat(), b = box || (() => { const X = all.map((p) => p[0]), Y = all.map((p) => p[1]); return [Math.min(...X), Math.min(...Y), Math.max(1, Math.max(...X) - Math.min(...X)), Math.max(1, Math.max(...Y) - Math.min(...Y))]; })();
+		const [x0, y0] = px(Math.min(num("x"), num("to_x")), Math.min(num("y"), num("to_y"))), [x1, y1] = px(Math.max(num("x"), num("to_x")), Math.max(num("y"), num("to_y"))), k = Math.min((x1 - x0) / b[2], (y1 - y0) / b[3]), ox = x0 + (x1 - x0 - b[2] * k) / 2, oy = y0 + (y1 - y0 - b[3] * k) / 2;
+		map = ([x, y]) => [Math.max(x0, Math.min(x1, ox + (x - b[0]) * k)), Math.max(y0, Math.min(y1, oy + (y - b[1]) * k))];
+	}
+	const speed = Math.max(3, Math.min(60, Number(st.speed) || 14)), end = Date.now() + 110000;
+	let n = 0;
+	for (const s of strokes) {
+		if (halted()) throw stopErr();
+		if (Date.now() > end) return "Drew " + n + " of " + strokes.length + " strokes in the time there was: carry on with the rest in a new act.";
+		const pts = s.map(map).map((p) => p.map((v) => Math.round(v * 10) / 10));
+		for (let i = 0; i < pts.length; i += 120) if ((await hand("stroke " + b64(pts.slice(i ? i - 1 : 0, i + 120).map((p) => p.join(",")).join(" ")) + " " + speed + " " + (/^(right|middle)$/.test(st.button || "") ? st.button : "left"))) === "halted") throw stopErr();
+		n++;
+		await sleep(12);
+	}
+	return "Drew " + n + " stroke" + (n === 1 ? "" : "s") + ".";
+}
 async function act(a) {
 	const steps = Array.isArray(a.steps) ? a.steps.slice(0, 80) : [];
 	if (!steps.length && !a.window) throw new Error("Give the steps to do.");
@@ -1659,7 +1790,7 @@ async function act(a) {
 	if (DESK.stopAt) return text(stopErr().message);
 	if (a.window && touchy(a.window) && !a.user_named) throw touchyErr("the window \"" + a.window + "\"");
 	clearTimeout(DESK.idle);
-	DESK.up = await hand("face " + b64(String(a.what || "working").replace(/\s+/g, " ").slice(0, 90))).then(() => true, () => false);
+	DESK.up = await hand("face " + b64(String(a.what || "working").replace(/\s+/g, " ").slice(0, 90)) + (a.no_bar ? " 0" : "")).then(() => true, () => false);
 	if (a.window) said.push("Brought \"" + unb64(await hand("focus " + b64(a.window))) + "\" to the front.");
 	if (steps.length && !SHOT) await shotNow({ keep: false });
 	const held = new Map(), t0 = Date.now();
@@ -1713,6 +1844,10 @@ async function act(a) {
 				for (let i = 1; i <= 16; i++) { if (halted()) throw stopErr(); await goTo(Math.round(x0 + ((x1 - x0) * i) / 16), Math.round(y0 + ((y1 - y0) * i) / 16)); await sleep(18); }
 				await hand("btn " + b + " up");
 				held.delete("m:" + b);
+			} else if (d === "draw") {
+				const r = await drawing(st, px);
+				at = null;
+				said.push(r);
 			} else if (d === "look") {
 				// (a game's camera: the mouse moved by that much, a little at a time, so it turns smoothly; the game keeps the
 				// pointer where it wants it, so where it ends up isn't checked)
@@ -1766,6 +1901,37 @@ async function act(a) {
 	if (await cardOnScreen()) return text(said.join("\n") + "\n(No screenshot: a card is typed on the open page.)");
 	const pic = await shotNow({ named: !!a.user_named });
 	return [pic[0], { type: "text", text: said.join("\n") + "\n" + pic[1].text }];
+}
+// The user's code editor, opened on a file, with the code appearing in it line by line as it's written: the editor shows
+// what's on the disk as it changes, so their keyboard and mouse stay free and nothing is typed over
+let EDITOR;
+function editorHere() {
+	if (EDITOR !== undefined) return EDITOR;
+	const L = process.env.LOCALAPPDATA || "", P = process.env.ProgramFiles || "", on = (...x) => x.find((f) => f && existsSync(f));
+	const code = WIN ? on(join(L, "Programs", "Microsoft VS Code", "bin", "code.cmd"), join(P, "Microsoft VS Code", "bin", "code.cmd")) : on("/usr/local/bin/code", "/usr/bin/code", "/opt/homebrew/bin/code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code", "/snap/bin/code");
+	const cur = WIN ? on(join(L, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd")) : on("/usr/local/bin/cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor");
+	return (EDITOR = code ? { bin: code, name: "VS Code" } : cur ? { bin: cur, name: "Cursor" } : null);
+}
+const SHOWN = new Set();
+async function writeInFront(p, content) {
+	const ed = editorHere(), dir = dirname(p);
+	if (!ed) return "";
+	if (process.env.CELESTIN_HANDS_DRY) return ed.name;
+	// (a .cmd is run by cmd, and a path is only ever passed quoted: one with a quote or a percent sign isn't shown)
+	const go = (args) => new Promise((done) => { if (args.some((x) => /["%\r\n]/.test(x))) return done(); const c = WIN ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", '"' + [ed.bin, ...args].map((x) => '"' + x + '"').join(" ") + '"'], { windowsHide: true, windowsVerbatimArguments: true, stdio: "ignore" }) : spawn(ed.bin, args, { stdio: "ignore" }); const t = setTimeout(done, 8000); c.on("close", () => { clearTimeout(t); done(); }); c.on("error", done); });
+	const lines = content.split("\n"), total = Math.min(9000, Math.max(700, lines.length * 45)), ticks = Math.max(1, Math.round(total / 160));
+	writeFileSync(p, "");
+	await go(SHOWN.has(dir) ? ["-r", "-g", p + ":1"] : [dir, "-g", p + ":1"]);
+	SHOWN.add(dir);
+	let moved = Date.now();
+	for (let i = 1; i < ticks; i++) {
+		if (halted()) break;
+		const n = Math.ceil((lines.length * i) / ticks);
+		writeFileSync(p, lines.slice(0, n).join("\n"));
+		if (Date.now() - moved > 1500 && n > 30) { moved = Date.now(); go(["-r", "-g", p + ":" + n]); }
+		await sleep(160);
+	}
+	return ed.name;
 }
 async function computer(msg) {
 	if (msg.id == null) return null;

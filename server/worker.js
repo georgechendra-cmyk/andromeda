@@ -333,6 +333,7 @@ async function route(req, env, ctx, url) {
 	if (p === "/api/tools/fetch" && m === "POST") return toolFetch(req, env);
 	if (p === "/api/tools/search" && m === "POST") return toolSearch(req, env, user);
 	if (p === "/api/tools/videos" && m === "POST") return toolVideos(req);
+	if (p === "/api/tools/video" && m === "POST") return toolVideo(req);
 	if (p === "/api/tools/wikis" && m === "POST") return toolWikis(req);
 	if (p === "/api/payments/qris" && m === "POST") return qrisPayment(req, env, user);
 	if ((tk = p.match(/^\/api\/payments\/([a-f0-9]{24})$/)) && m === "GET") return paymentState(env, user, tk[1]);
@@ -3284,6 +3285,43 @@ async function ytSearch(q, n) {
 	}
 	return [...own, ...out.filter((v) => !own.some((x) => x.id === v.id))].slice(0, Math.max(1, Math.min(20, Number(n) || 12)));
 }
+// One YouTube video, as anyone's player gets it: its title, its captions with their times, and the little pictures it shows
+// along its timeline (one for every second or few), on sheets. Free, so a video can be watched with no model that plays video
+async function toolVideo(req) {
+	const b = await body(req), id = (/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([\w-]{11})/.exec(String(b.url || "")) || [])[1];
+	if (!id) return json({ error: "That isn't a YouTube video's link." }, 400);
+	const r = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context: { client: { clientName: "IOS", clientVersion: "20.10.4", deviceModel: "iPhone16,2", hl: "en" } }, videoId: id }), signal: AbortSignal.timeout(15000) }).catch(() => null);
+	const j = r && r.ok ? await r.json().catch(() => null) : null, d = j && j.videoDetails;
+	if (!d) return json({ error: "YouTube didn't give this video just now." }, 502);
+	const out = { id, title: d.title || "", channel: d.author || "", seconds: Number(d.lengthSeconds) || 0, views: Number(d.viewCount) || 0, about: String(d.shortDescription || "").slice(0, 1500), captions: "", made: false, sheets: [] };
+	const tracks = (j.captions && j.captions.playerCaptionsTracklistRenderer && j.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+	const want = String(b.lang || "").slice(0, 2), t = tracks.find((x) => want && x.languageCode.startsWith(want) && x.kind !== "asr") || tracks.find((x) => x.kind !== "asr" && /^en/.test(x.languageCode)) || tracks.find((x) => x.kind === "asr") || tracks[0];
+	const caps = async () => {
+		if (!t || !/^https:\/\/www\.youtube\.com\/api\/timedtext/.test(t.baseUrl)) return;
+		const c = await fetch(t.baseUrl.replace(/&fmt=\w+/, "") + "&fmt=json3", { signal: AbortSignal.timeout(12000) }).then((x) => x.json()).catch(() => null);
+		let line = "", at = 0;
+		const put = () => { if (line.trim()) out.captions += "[" + Math.floor(at / 60) + ":" + String(Math.floor(at % 60)).padStart(2, "0") + "] " + line.replace(/\s+/g, " ").trim() + "\n"; line = ""; };
+		for (const e of (c && c.events) || []) { if (!e.segs) continue; const s = e.tStartMs / 1000; if (line && (s - at > 6 || line.length > 140)) put(); if (!line) at = s; line += " " + e.segs.map((x) => x.utf8 || "").join(""); if (out.captions.length > 120000) break; }
+		put();
+		out.made = t.kind === "asr"; out.lang = t.languageCode;
+	};
+	const pics = async () => {
+		const n = Math.max(0, Math.min(6, Number(b.sheets) || 0)), spec = String((j.storyboards && j.storyboards.playerStoryboardSpecRenderer && j.storyboards.playerStoryboardSpecRenderer.spec) || "");
+		if (!n || !/^https:\/\/i\d*\.ytimg\.com\//.test(spec)) return;
+		const [base, ...levels] = spec.split("|"), i = levels.length - 1, [w, h, count, cols, rows, ms, name, sigh] = (levels[i] || "").split("#");
+		const per = cols * rows, all = Math.ceil(count / per), pick = [...new Set(Array.from({ length: Math.min(n, all) }, (_, k) => Math.round((k * (all - 1)) / Math.max(1, Math.min(n, all) - 1))))];
+		const each = Number(ms) / 1000 || out.seconds / Math.max(1, count);
+		out.sheets = (await Promise.all(pick.map(async (k) => {
+			const g = await fetch(base.replace("$L", i).replace("$N", name.replace("$M", k)) + "&sigh=" + sigh, { signal: AbortSignal.timeout(12000) }).catch(() => null);
+			if (!g || !g.ok) return null;
+			const u = new Uint8Array(await g.arrayBuffer());
+			let bin = ""; for (let q = 0; q < u.length; q += 8192) bin += String.fromCharCode.apply(null, u.subarray(q, q + 8192));
+			return { from: Math.round(k * per * each), to: Math.round(Math.min(count, (k + 1) * per) * each), every: each, cols: +cols, rows: +rows, w: +w, h: +h, data: btoa(bin) };
+		}))).filter(Boolean);
+	};
+	await Promise.all([caps(), pics()]);
+	return json(out);
+}
 // a YouTube page's own data (ytInitialData), or null
 async function ytPage(url) {
 	const r = await fetch(url, { headers: { "User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9", Cookie: "CONSENT=YES+1; SOCS=CAI" }, signal: AbortSignal.timeout(15000) }).catch(() => null);
@@ -4275,8 +4313,8 @@ async function connTest(env, user, kind) {
 // (the same topic however it's worded: word order, "a", "the", "for", plurals; an occasion's look is "mood: ...")
 const TOPIC_STOP = new Set(["a", "an", "the", "for", "of", "my", "our", "your", "their", "at", "in", "on", "to", "with", "about", "some"]);
 const craftK = (k) => {
-	const raw = String(k || ""), pre = (raw.match(/^\s*(mood|where):/i) || [])[1];
-	const words = [...new Set(raw.replace(/^\s*(mood|where):/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
+	const raw = String(k || ""), pre = (raw.match(/^\s*(mood|where|how):/i) || [])[1];
+	const words = [...new Set(raw.replace(/^\s*(mood|where|how):/i, "").toLowerCase().replace(/[^a-z0-9 &+-]/g, " ").split(/\s+/).filter((w) => w && !TOPIC_STOP.has(w)).map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)))].sort();
 	return ((pre ? pre.toLowerCase() + ": " : "") + words.join(" ")).slice(0, 60);
 };
 // ------------------------------------------------------------------ starters: the best build so far of each kind of thing
@@ -4372,7 +4410,7 @@ const researchDay = () => "research:" + new Date(now()).toISOString().slice(0, 1
 async function counter(env, k) { const r = await env.DB.prepare("SELECT v FROM config WHERE k = ?").bind(k).first().catch(() => null); return Number(r && r.v) || 0; }
 async function bump(env, k, by) { await env.DB.prepare("INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = CAST(v AS REAL) + ?").bind(k, String(by), by).run().catch(() => {}); }
 const lessonsOf = (r) => { try { return JSON.parse((r && r.lessons) || "[]") || []; } catch { return []; } };
-const topicName = (k) => String(k || "").replace(/^\s*(mood|where):\s*/i, "").toLowerCase().replace(/[^a-z0-9 &+'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+const topicName = (k) => String(k || "").replace(/^\s*(mood|where|how):\s*/i, "").toLowerCase().replace(/[^a-z0-9 &+'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 const modelsIn = (b) => (Array.isArray(b.models) ? b.models : []).map(String).filter((m) => /^[\w.:\/@-]{3,120}$/.test(m)).slice(0, 3);
 // who pays: the person asking, through the public gateways (what's kept for everyone is made the way anyone's work is,
 // even when the owner asks)
@@ -4392,9 +4430,11 @@ const CRAFT_ASK = (name, web) => "You are the most experienced professional in t
 const MOOD_ASK = (name, web) => "You are a senior colourist and art director. The occasion or feeling: " + name + ". From what you reliably know" + (web ? " and the search results below" : "") + ", write what a designer needs to give anything this look: (1) what it should feel like, and where that comes from in the real world (its light, its materials, its time of day, its place); (2) four palettes that truly fit it, varied (light and dark, warmer and cooler), each as five hex colours with their roles (background, surface, text, accent, second) and why; (3) the character of the typefaces that fit it, described, not named (\"a rounded, friendly sans\", \"a breezy script, one word at most\"); (4) the colours and type that would be wrong for it, and why (dark red for a sunny beach morning reads heavy and formal); (5) any cultural meaning to respect. 300 words at most, no filler, no names of people, nothing about any one user. Only lasting knowledge, true for years and for every one of these: never this year's trends, prices, news, or anything about one business." + (web ? "\n\nSearch results:\n" + web : "");
 // (Dec 7: where a kind of product gets seen, for "promote it" in Together: the platforms, best first, and what works on each)
 const WHERE_ASK = (name, web) => "You are a senior growth marketer who has launched many products of this kind: " + name + ". From what you reliably know" + (web ? " and the search results below" : "") + ", write where to promote one on social media so the people who'd use it see it: (1) the platforms, best first, each with why its people fit and the format that works there (a short vertical video, a thread, a demo clip, a post in a community), only from: X, Bluesky, Telegram, Discord, Instagram, TikTok, YouTube, LinkedIn, Threads, Facebook, Reddit; (2) what makes a post about it work there (the first seconds, the hook, showing it working); (3) what gets it ignored or removed (spam, communities' rules on self-promotion); (4) how often to post. 300 words at most, no filler, no names of people, nothing about any one business. Only lasting knowledge, true for years: never this year's numbers, trends or news. End with one line: ORDER: those platform names, best first, separated by commas." + (web ? "\n\nSearch results:\n" + web : "");
+// (Jan 1: how to use an app or play a game, for Hands Off: an assistant that doesn't know you can move in GeoGuessr plays it badly)
+const HOW_ASK = (name, web) => "You have used this more than anyone and teach it for a living: " + name + " (an app, a site or a game). From what you reliably know" + (web ? " and the search results below" : "") + ", write the card someone needs to use or play it well from the very first minute: (1) what it is and how you win or get the result; (2) every rule, and everything it lets you do that a newcomer misses (can you move, zoom, undo, trade, use items, take your time; what ends a round); (3) the exact default controls and where the important buttons and settings are, on a computer and on a phone; (4) how good players or users do it, step by step, from the opening on, with the knowledge that decides it (for a game of finding places: what to read from roads, signs, plants, sun; for a builder: the quickest sound order); (5) what its rules forbid (bots, help in ranked matches, trading for others) and what gets accounts banned. 450 words at most, no filler. Only what's true for years; say \"check in the game\" where it changes or you aren't sure, never a guess." + (web ? "\n\n" + web : "");
 async function craftResearch(req, env, ctx, user) {
-	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
-	if (name.length < 3 || k.replace(/^(mood|where): /, "").length < 3) throw fail(400, "Which kind of thing?");
+	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), how = /^\s*how:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
+	if (name.length < 3 || k.replace(/^(mood|where|how): /, "").length < 3) throw fail(400, "Which kind of thing?");
 	const have = await env.DB.prepare("SELECT brief, lessons FROM craft WHERE k = ?").bind(k).first().catch(() => null);
 	// (researched already: nobody pays for it again)
 	if (have && have.brief) return json({ brief: have.brief, lessons: lessonsOf(have), kept: true });
@@ -4406,8 +4446,8 @@ async function craftResearch(req, env, ctx, user) {
 	await env.DB.prepare("INSERT INTO config (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(lock, String(now())).run().catch(() => {});
 	try {
 		const payer = researchPayer(user);
-		const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood design typography" : where ? " marketing which social media platforms work best to promote, launch" : " professional best practices common mistakes"));
-		const got = await researchAsk(env, ctx, payer, models, (mood ? MOOD_ASK : where ? WHERE_ASK : CRAFT_ASK)(name, web), 1200);
+		const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood design typography" : where ? " marketing which social media platforms work best to promote, launch" : how ? " how to play or use: rules, controls, tips, guide" : " professional best practices common mistakes"));
+		const got = await researchAsk(env, ctx, payer, models, (mood ? MOOD_ASK : where ? WHERE_ASK : how ? HOW_ASK : CRAFT_ASK)(name, web), 1500);
 		const brief = got.out.slice(0, 4000);
 		if (brief.length < 200) return json({ brief: null, lessons: lessonsOf(have), broke: !!got.broke });
 		await env.DB.prepare("INSERT INTO craft (k, brief, lessons, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET brief = excluded.brief, updated_at = excluded.updated_at").bind(k, brief, JSON.stringify(lessonsOf(have)), now()).run();
@@ -4415,7 +4455,7 @@ async function craftResearch(req, env, ctx, user) {
 	} finally { await env.DB.prepare("DELETE FROM config WHERE k = ?").bind(lock).run().catch(() => {}); }
 }
 async function craftRecheck(req, env, ctx, user) {
-	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
+	const b = await body(req), mood = /^\s*mood:/i.test(String(b.key || "")), where = /^\s*where:/i.test(String(b.key || "")), how = /^\s*how:/i.test(String(b.key || "")), k = craftK(b.key), name = topicName(b.key);
 	const complaint = String(b.complaint || "").replace(/\s+/g, " ").trim().slice(0, 300);
 	if (name.length < 3 || complaint.length < 2) throw fail(400, "What's wrong with it?");
 	const made = String(b.made || "").replace(/\s+/g, " ").trim().slice(0, 600);
@@ -4429,7 +4469,7 @@ async function craftRecheck(req, env, ctx, user) {
 	await bump(env, topic, 1);
 	const payer = researchPayer(user);
 	const web = await researchWeb(env, payer.who, name + (mood ? " colour palette mood " : " ") + complaint.slice(0, 80));
-	const got = await researchAsk(env, ctx, payer, models, "You keep Celestin's knowledge about " + (mood ? "giving anything the look of this occasion: " : where ? "where to promote this kind of product, and how: " : "making this kind of thing: ") + name + ". Someone who used it criticised what was made with it: \"" + complaint + "\"" + (made ? "\nWhat was made: " + made : "") + "\n\nWhat Celestin knows now:\n" + have.brief + (web ? "\n\nFresh search results:\n" + web : "") +
+	const got = await researchAsk(env, ctx, payer, models, "You keep Celestin's knowledge about " + (mood ? "giving anything the look of this occasion: " : where ? "where to promote this kind of product, and how: " : how ? "how to use or play this: " : "making this kind of thing: ") + name + ". Someone who used it criticised what was made with it: \"" + complaint + "\"" + (made ? "\nWhat was made: " + made : "") + "\n\nWhat Celestin knows now:\n" + have.brief + (web ? "\n\nFresh search results:\n" + web : "") +
 		"\n\nJudge it honestly, for this kind of thing in general, not one person's taste: is what Celestin knows wrong, or missing something, in a way that led to this? A vague criticism (\"it looks bad\", \"meh\") counts when the knowledge really led to it; when the knowledge is right and it was only used badly, it isn't wrong. Keep only lasting knowledge, true for years and for every one of these. Reply with ONLY this JSON: {\"right\": true or false, \"why\": \"one sentence\", \"brief\": \"only when right: the whole corrected version, in the same form, 350 words at most\", \"lesson\": \"only when right: the general rule, one line\"}", 1500);
 	const j = jsonIn(got.out) || {}, right = j.right === true || j.right === "true";
 	let brief = have.brief, lessons = lessonsOf(have);
