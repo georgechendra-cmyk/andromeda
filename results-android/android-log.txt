@@ -1,0 +1,1 @@
+01-01 15:48:19.594  4255  4432 I CELESTIN-TEST: ok   sees the screen (375 ms, picture 43k) The phone's screen (Celestin in front), 495 x 1100: x and y are pixels in it.

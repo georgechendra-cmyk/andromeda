@@ -1,0 +1,12 @@
+--------- beginning of main
+hands on
+ok   sees the screen (375 ms, picture 43k) The phone's screen (Celestin in front), 495 x 1100: x and y are pixels in it.
+page "{\"phone\":true,\"bridgeInFrames\":\"n/a\",\"rec\":true,\"handsOff\":\"function\",\"hands\":true,\"voices\":255}"
+PAGE DONE
+ok   opens an app by its name, and proves it's there (2590 ms, picture 44k) Opened Settings. | Checked: "Network & internet" is there. | Did all 2 steps. | The phone's screen (Settings in front), 495 x 1100: x and y are pixels in it.
+ok   presses by name, and gets there (2239 ms, picture 42k) Pressed "Network & internet". | Checked: "Hotspot & tethering" is there. | Did all 2 steps. | The phone's screen (Settings in front), 495 x 1100: x and y are pixels in it.
+ok   goes back (1043 ms, picture 44k) Checked: "Network & internet" is there. | Did all 2 steps. | The phone's screen (Settings in front), 495 x 1100: x and y are pixels in it.
+ok   swipes and draws (1889 ms, picture 51k) Drew 2 strokes. | Did all 2 steps. | The phone's screen (Settings in front), 495 x 1100: x and y are pixels in it.
+ok   says plainly what isn't there (525 ms, picture 51k) Did 0 of 1 steps, then: There's nothing called "Nothing called this" on the screen: look at the picture, or scroll to it. What's there by name: Search settings; Assistant, recent apps, default apps; Notifications; Notification history, conversations; Battery; 100%; Storage; 37% used - 5.03 GB free; Sound & vibration; Volume, haptics, Do Not Disturb; Display & touch; Dark theme, font size, touch; Wallpaper & style; Colors, themed icons, app grid; Accessibility; Display, interaction, audio; Security & privacy; App security, device lock, permissions; Location. (Not everything gives its name: the picture shows the rest.) | The phone's screen (Settings in front), 495 x 1100: x and y are pixels in it.
+ok   the X stops it at once (26 ms)
+HANDS DONE

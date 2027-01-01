@@ -1,0 +1,14 @@
+Openbox-Message: Unable to find a valid menu file "/var/lib/openbox/debian-menu.xml"
+ok   the helper started and made its own pairing code
+ok   the practice page is open
+ok   it sees the screen (193 ms)
+ok   it lists the open windows
+ok   a click lands where it aimed (off by 2.8 px, 607 ms with the picture after)
+ok   it types exactly what it means to (809 ms)
+ok   key combos work: select all, type over it, enter
+ok   it draws a round circle (81 points, at most 3.5 px off, 813 ms)
+ok   it scrolls down
+ok   double click and right click
+ok   stopped half way: the key is let go and nothing after it happens
+ALL PASSED on linux
+X connection to :99 broken (explicit kill or server shutdown).

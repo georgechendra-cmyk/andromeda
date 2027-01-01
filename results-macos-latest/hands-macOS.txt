@@ -1,0 +1,13 @@
+ok   the helper started and made its own pairing code
+ok   the practice page is open
+ok   it sees the screen (1077 ms)
+ok   it lists the open windows
+ok   a click lands where it aimed (off by 2.8 px, 1303 ms with the picture after)
+ok   it types exactly what it means to (1221 ms)
+ok   key combos work: select all, type over it, enter
+ok   it draws a round circle (81 points, at most 3.4 px off, 8136 ms)
+ok   it scrolls down
+ok   double click and right click
+ok   it presses a button by its name (1745 ms)
+ok   stopped half way: the key is let go and nothing after it happens
+ALL PASSED on darwin

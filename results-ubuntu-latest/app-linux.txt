@@ -1,0 +1,10 @@
+ok   its hands started with the app
+ok   Celestin knows it's in its app, and uses its own ears
+ok   paired with this computer's hands by itself, nothing to type
+ok   its page knows how many screens there are (1)
+ok   it sees the screen (the computer's sound: not on this system) with no window to pick from
+ok   turned on: its bar floats over everything
+ok   the bar says what it's doing and has an X
+ok   a job, start to end: it looked at the real screen, moved the real mouse, and said so
+ok   ended: the bar is gone
+APP ALL PASSED
